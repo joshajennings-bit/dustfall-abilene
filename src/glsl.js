@@ -25,7 +25,7 @@ uniform vec3 uSunDir;
 uniform vec3 uHaze;
 vec3 skyCol(vec3 d){
   float t=clamp(d.y,0.,1.);
-  vec3 zen=S3(0.13,0.30,0.62), mid=S3(0.46,0.62,0.80), hor=S3(1.0,0.80,0.56);
+  vec3 zen=S3(0.24,0.37,0.60), mid=S3(0.54,0.64,0.76), hor=S3(1.0,0.80,0.56);
   vec3 c=mix(hor,mid,smoothstep(0.0,0.24,t));
   c=mix(c,zen,smoothstep(0.14,0.8,t));
   float sd=max(dot(d,uSunDir),0.);
@@ -299,7 +299,16 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
   col*=mix(0.76,1.10,gr);
   float streak=fbm(vec2(g.x*2.6,g.y*0.22)+seed*7.);
   col*=mix(1.0,0.80,smoothstep(0.52,0.82,streak));
-  col*=mix(0.80,1.0,smoothstep(0.0,1.1,g.y));
+  col*=mix(0.74,1.0,smoothstep(0.0,1.2,g.y));
+  if(hasWin){
+    col*=mix(0.80,1.0,smoothstep(0.0,0.16,sd));                               // contact shade around the opening
+    if(!store){
+      float under=step(ax,hw+0.12)*step(uv.y,yb-0.13)*smoothstep(yb-0.95,yb-0.13,uv.y);
+      float run=0.45+0.55*vnoise(vec2(g.x*11.,g.y*0.8)+seed*3.);
+      col*=1.-0.26*under*run;                                                  // dirt washed down from the sill
+    }
+  }
+  if(top&&style!=1&&style!=2) col*=mix(0.70,1.0,smoothstep(1.42,2.25,t)+step(t,1.42));  // shade under the cornice
   sAlbedo=col; sBump=bump; sRough=0.9;
 }
 
@@ -561,13 +570,24 @@ void groundSurface(){
   // asphalt
   float road=smoothstep(0.40,0.60,m.r);
   float an=vnoise(p*13.)*0.6+vnoise(p*43.)*0.4;
-  vec3 asph=mix(S3(0.31,0.31,0.32),S3(0.44,0.43,0.42),fbm(p*0.12+5.));
-  asph*=0.80+0.4*an*near+0.2*(1.-near);
-  float crack=near>0.02?smoothstep(0.035,0.0,crackV(p*0.42+9.))*near*smoothstep(0.50,0.66,vnoise(p*0.07+3.)):0.;
-  asph=mix(asph,S3(0.14,0.14,0.14),crack*0.35);
-  float ptch=smoothstep(0.66,0.70,fbm(p*0.22+17.)); asph=mix(asph,S3(0.17,0.17,0.18),ptch*0.7);
-  float oil=smoothstep(0.72,0.9,fbm(p*0.6+41.)); asph*=1.-0.25*oil;
-  col=mix(col,asph,road); bump=mix(bump,0.004*an*near,road); rough=mix(rough,0.86-0.25*oil,road);
+  vec3 asph=mix(S3(0.33,0.32,0.31),S3(0.46,0.44,0.41),fbm(p*0.12+5.));
+  asph*=0.82+0.36*an*near+0.18*(1.-near);
+  float seal=0.;
+  if(near>0.02){
+    // hairline cracks follow the contour lines of a slow noise field, so they wander instead of forming cells
+    // short hairline cracks: pieces of the contour lines of a noise field, broken up so none runs on like a hose,
+    // and dropped entirely once a line would be thinner than a pixel
+    float cv=fbm(p*0.8+9.)-0.5; float cf=fwidth(cv);
+    float crack=(1.-smoothstep(0.004,0.009,abs(cv)))*(1.-smoothstep(0.004,0.009,cf));
+    crack*=smoothstep(0.50,0.62,vnoise(p*0.45+3.))*smoothstep(0.45,0.60,vnoise(p*0.07+31.));
+    asph=mix(asph,S3(0.16,0.16,0.16),crack*0.6);
+    seal=crack*0.3;
+    vec2 sfw=fwidth(p*55.); float stone=vnoise(p*55.)*(1.0-smoothstep(0.25,0.9,max(sfw.x,sfw.y)));
+    asph*=1.0+0.22*smoothstep(0.62,0.9,stone)*near;
+  }
+  float ptch=smoothstep(0.66,0.70,fbm(p*0.22+17.)); asph=mix(asph,S3(0.19,0.19,0.19),ptch*0.6);
+  float oil=smoothstep(0.72,0.9,fbm(p*0.6+41.)); asph*=1.-0.22*oil;
+  col=mix(col,asph,road); bump=mix(bump,0.004*an*near,road); rough=mix(rough,0.86-0.25*oil-0.35*seal*near,road);
   // kerb stone along the sidewalk edge + shadowed gutter
   float kerb=smoothstep(0.30,0.42,m.g)*(1.-smoothstep(0.58,0.72,m.g))*smoothstep(0.15,0.4,m.r+m.g);
   col=mix(col,S3(0.80,0.77,0.70)*(0.9+0.1*vnoise(p*9.)),kerb*0.85);

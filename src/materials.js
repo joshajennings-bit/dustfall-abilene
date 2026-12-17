@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { NOISE, SKYFN, FOGFN, BUMPFN, SEG_VERT_PARS, SEG_VERT, SEG_FRAG_PARS, GROUND_FRAG_PARS } from './glsl.js';
 import { G } from './ctx.js';
 
-export const SUN_DIR = new THREE.Vector3(-0.80, 0.40, 0.44).normalize(); // late-afternoon sun, low in the WSW
+export const SUN_DIR = new THREE.Vector3(-0.72, 0.52, 0.46).normalize(); // late-afternoon sun in the WSW, high enough to reach across a street
 export const HAZE = new THREE.Color().setRGB(0.98, 0.80, 0.58, THREE.SRGBColorSpace);
-export const FOG_DENSITY = 0.00095;
+export const FOG_DENSITY = 0.00082;
 
 export const shared = {
   uTime: { value: 0 },
@@ -79,10 +79,16 @@ export function makeSky() {
         // high cirrus streaks catching the low sun
         if(d.y>0.01){
           vec2 q=d.xz/(d.y+0.12);
-          float cl=fbm(q*vec2(0.9,2.6)+vec2(uTime*0.004,3.0));
-          cl=smoothstep(0.50,0.82,cl)*smoothstep(0.02,0.18,d.y);
-          vec3 cc=mix(S3(1.0,0.86,0.70),S3(1.0,0.62,0.36),pow(sd,2.0));
-          c=mix(c,cc,cl*0.55);
+          vec2 w=q*vec2(1.7,2.3)+vec2(uTime*0.004,3.0);
+          w+=0.55*vec2(fbm(w*1.6+5.),fbm(w*1.6+11.))-0.27;
+          float base=fbm(w);
+          float det=fbm(w*4.1+7.);
+          float cov=base+0.20*(det-0.5);
+          float cl=smoothstep(0.56,0.72,cov)*smoothstep(0.02,0.18,d.y);
+          float thick=smoothstep(0.62,0.86,cov);
+          vec3 lit=mix(S3(1.0,0.91,0.78),S3(1.0,0.68,0.42),pow(sd,2.0));
+          vec3 under=mix(S3(0.70,0.66,0.70),S3(0.86,0.58,0.44),pow(sd,2.0));
+          c=mix(c,mix(lit,under,thick*0.65),cl*0.72);
         }
         c+=vec3(1.0,0.90,0.72)*smoothstep(0.99935,0.9998,sd)*26.0;
         gl_FragColor=vec4(c,1.0);
@@ -140,7 +146,8 @@ export function makeGlassMaterial() {
         }
         refl=min(refl,vec3(0.60,0.56,0.49));                   // the sun's halo must not blank a whole pane
         vec3 col=mix(inter,refl,fres);
-        col+=vec3(1.0,0.86,0.62)*pow(max(dot(R,uSunDir),0.),600.)*2.5;
+        vec3 Rg=reflect(-V,normalize(N+0.05*vec3(vnoise(p*3.1+seed*50.)-.5,vnoise(p*3.7+seed*20.)-.5,vnoise(p*2.7+seed*9.)-.5)));
+        col+=vec3(1.0,0.86,0.62)*pow(max(dot(Rg,uSunDir),0.),420.)*2.2;
         // sash / mullions
         // bars keep at least ~1.3 px of width (and fade instead) so distant mullions do not break into dashes
         float bw=0.055; float fr=0.; vec2 px=fwidth(p);
@@ -227,7 +234,7 @@ export function makeVehicleMaterial() {
 // ---- particles (instanced billboards) ----------------------------------------------------------
 export function makeParticleMaterial(additive) {
   return new THREE.ShaderMaterial({
-    uniforms: { uFogColor: shared.uFogColor, uFogDensity: shared.uFogDensity },
+    uniforms: { uFogColor: shared.uFogColor, uFogDensity: shared.uFogDensity, uSunDir: shared.uSunDir },
     transparent: true,
     depthWrite: false,
     blending: THREE.CustomBlending,
@@ -239,30 +246,42 @@ export function makeParticleMaterial(additive) {
     defines: additive ? { ADDITIVE: 1 } : {},
     vertexShader: /* glsl */ `
       attribute vec3 iPos; attribute vec4 iPar; attribute vec4 iCol;
-      varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying float vDist; varying float vKind;
+      uniform vec3 uSunDir;
+      varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying float vDist; varying float vKind; varying vec3 vL;
       void main(){
         vUv=uv; vCol=iCol; vSeed=fract(iPar.z); vKind=floor(iPar.z);
         vec4 mv=viewMatrix*vec4(iPos,1.0);
         float c=cos(iPar.y), s=sin(iPar.y);
+        vec3 lv=(viewMatrix*vec4(uSunDir,0.0)).xyz;
+        vL=vec3(lv.xy*mat2(c,-s,s,c),lv.z);          // sun direction in the rotated billboard's frame
         vec2 o=mat2(c,-s,s,c)*(position.xy*vec2(1.0,iPar.w))*iPar.x;
         mv.xy+=o; vDist=-mv.z;
         gl_Position=projectionMatrix*mv;
       }`,
     fragmentShader:
       NOISE + FOGFN + /* glsl */ `
-      varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying float vDist; varying float vKind;
+      varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying float vDist; varying float vKind; varying vec3 vL;
       void main(){
         vec2 q=vUv-0.5; float r=length(q)*2.0;
-        float a;
+        float a; float lum=1.0; vec3 lit=vec3(0.0);
         if(vKind>0.5){ a=step(abs(q.x)+abs(q.y)*0.8,0.42); }           // hard chip (glass shard / pebble)
         else {
           float n=vnoise(vUv*3.5+vSeed*37.)*0.6+vnoise(vUv*8.+vSeed*11.)*0.4;
+          #ifdef ADDITIVE
           a=smoothstep(1.0,0.15,r+ (n-0.5)*0.7)*smoothstep(1.0,0.72,r);
+          #else
+          a=smoothstep(1.0,0.34,r+(n-0.5)*0.85)*smoothstep(1.0,0.74,r);
+            // billowing volume: a lumpy sphere normal, lit by the sun with a soft wrap and darker hollows
+            vec2 gq=q*2.0+(vec2(vnoise(vUv*4.5+vSeed*91.),vnoise(vUv*4.5+vSeed*53.+7.))-0.5)*0.9;
+            vec3 nn=normalize(vec3(gq,sqrt(max(1.0-dot(gq,gq),0.04))));
+            float wrap=dot(nn,normalize(vL))*0.5+0.5;
+            lum=wrap*wrap; lit=vec3(1.0,0.80,0.58)*0.085*lum*lum; lum=mix(0.50,1.12,lum)*(0.78+0.44*n);
+          #endif
         }
         a*=vCol.a;
         if(vKind<0.5) a*=smoothstep(0.5,4.5,vDist);        // soft puffs thin out near the lens instead of filling the frame
         if(a<0.003) discard;
-        vec3 c=vCol.rgb;
+        vec3 c=vCol.rgb*lum+lit;
         #ifdef ADDITIVE
           float f=exp(-uFogDensity*uFogDensity*vDist*vDist);
           gl_FragColor=vec4(c*a*f,a*f);

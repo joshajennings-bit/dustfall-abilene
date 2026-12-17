@@ -53,4 +53,4 @@ export function updateHUD(dt, rawDt) {
   for (let i = 0; i < s.length; i++) s[i].classList.toggle('on', i === W.cur);
 }
 export const hudFps = () => fpsS;
-export function setScaleHUD(pct, tier) { if (el.rscale) el.rscale.textContent = Math.round(pct) + '%' + (tier ? ' \u00b7 SHADOWS ' + (tier > 1 ? 'LOW' : 'MED') : ''); }
+export function setScaleHUD(pct, tier) { if (el.rscale) el.rscale.textContent = Math.round(pct) + '%' + (tier ? ' \u00b7 ' + (tier > 2 ? 'DETAIL MIN' : tier > 1 ? 'SHADOWS LOW' : 'SHADOWS MED') : ''); }

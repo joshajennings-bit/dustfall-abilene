@@ -29,7 +29,7 @@ much cheaper simulation, and 14,000 pieces of rubble stay on the ground before t
 
 The game picks its own render resolution. It measures frame times while you play and lowers the render scale (shown
 as RENDER SCALE in the HUD, 100% = the display's native resolution) until it holds 60 FPS, dropping shadow-map
-resolution as a last step; with headroom it climbs back up. On displays faster than 60 Hz it will go down to 80% of a
+resolution and then ambient occlusion as last steps; with headroom it climbs back up. On displays faster than 60 Hz it will go down to 80% of a
 CSS pixel to reach the display's refresh rate. The chosen scale is remembered for the next visit.
 
 Buildings are drawn as one batch each and skipped when they are off screen.
@@ -39,6 +39,14 @@ Buildings are drawn as one batch each and skipped when they are off screen.
 | `?scale=0.7` | pin the render scale (pixels per CSS pixel) and turn automatic scaling off |
 | `?dpr=1` | upper limit for automatic scaling (default: the display's pixel ratio, at most 2) |
 | `?shadow=2048` | shadow-map size (default 4096) |
+| `?post=0` | turn the post-processing (ambient occlusion, bloom, colour grade) off |
+
+## Rendering
+
+The scene is drawn once into a multisampled HDR target. `src/post.js` then adds half-resolution ambient occlusion
+computed from the depth buffer, bloom from a small mip chain (so fire, sparks, lamps and sun glints glow), and a final
+pass that tone-maps, grades the colour and adds a light vignette. Everything else is procedural shading: brick,
+stone, glass, asphalt, sky and smoke are all computed in GLSL.
 
 ## Building
 

@@ -14,6 +14,7 @@ import { player, input, initPlayer, updatePlayer, applyCamera, bindInput, knock,
 import { initWeapons, updateWeapons, selectWeapon, fireOnce, altOnce, W, WEAPONS, resizeVM } from './weapons.js';
 import { initHUD, setStatus, showReady, setOverlay, updateHUD, hudFlash, setScaleHUD } from './hud.js';
 import { makeDRS } from './drs.js';
+import { makePost } from './post.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -102,9 +103,11 @@ function tick(dt) {
   updateSun();
 }
 const draw = { calls: 0, tris: 0 };
+let post = null;
+const drawStats = () => { draw.calls = renderer.info.render.calls; draw.tris = renderer.info.render.triangles; };
 function render() {
-  renderer.render(scene, camera);
-  draw.calls = renderer.info.render.calls; draw.tris = renderer.info.render.triangles;
+  if (post) post.render(scene, camera, drawStats);
+  else { renderer.render(scene, camera); drawStats(); }
   if (photo) return;
   renderer.autoClear = false;
   renderer.clearDepth();
@@ -119,7 +122,8 @@ const SCALE_KEY = 'dustfall.render.v1';
 let drs = null, gpuTimer = null, shadowBase = 4096, appliedTier = 0, saveT = 0, hiddenSkip = 0;
 function setShadowTier(t) {
   appliedTier = t;
-  const size = Math.min(shadowBase, SHADOW_TIERS[t]);
+  if (post) post.ao = t < SHADOW_TIERS.length;      // last tier: ambient occlusion goes too
+  const size = Math.min(shadowBase, SHADOW_TIERS[Math.min(t, SHADOW_TIERS.length - 1)]);
   if (sun.shadow.mapSize.x === size) return;
   sun.shadow.mapSize.set(size, size);
   if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -162,7 +166,7 @@ function initScaling(refreshMs) {
   drs = makeDRS({
     maxScale: cap, minScale: Math.min(0.5, cap), softFloor: Math.min(0.8, cap), refreshMs,
     startScale: fresh ? mem.scale : Math.min(1, cap), startTier: fresh ? mem.tier : 0,
-    shadowTiers: SHADOW_TIERS.filter((s) => s < shadowBase).length,
+    shadowTiers: SHADOW_TIERS.filter((s) => s < shadowBase).length + (post ? 1 : 0),
   });
   gpuTimer = makeGpuTimer(renderer.getContext());
   document.addEventListener('visibilitychange', () => { hiddenSkip = 3; });
@@ -242,6 +246,7 @@ async function boot() {
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  if (params.get('post') !== '0') post = makePost(renderer);
   scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(HAZE, FOG_DENSITY);
   camera = new THREE.PerspectiveCamera(74, innerWidth / innerHeight, 0.12, 5000);
@@ -255,7 +260,10 @@ async function boot() {
   sun.shadow.camera.near = 50; sun.shadow.camera.far = 2200;
   sunTarget = new THREE.Object3D();
   scene.add(sunTarget); sun.target = sunTarget; scene.add(sun);
-  scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.74, 0.82, 0.98, THREE.SRGBColorSpace), new THREE.Color().setRGB(0.86, 0.66, 0.46, THREE.SRGBColorSpace), 2.3));
+  // cool sky fill from the side away from the sun: gives shaded walls some form and lets their relief read
+  const fill = new THREE.DirectionalLight(new THREE.Color().setRGB(0.80, 0.86, 1.0, THREE.SRGBColorSpace), 0.5);
+  fill.position.set(0.62, 0.50, -0.60); scene.add(fill);
+  scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.80, 0.85, 0.96, THREE.SRGBColorSpace), new THREE.Color().setRGB(0.86, 0.66, 0.46, THREE.SRGBColorSpace), 2.5));
 
   setStatus('Loading physics engine…');
   await RAPIER.init();
@@ -327,6 +335,7 @@ async function boot() {
     setView(x, y, z, yaw, pitch) { player.fly = true; teleport(x, y - player.eye, z); player.yaw = yaw; player.pitch = pitch; },
     activate,
     culling(on) { setCulling(on); },
+    post: () => post,
     rubble: rubbleStats,
     scaling: () => (drs ? { scale: drs.scale, tier: drs.tier, pixelRatio: renderer.getPixelRatio(), shadow: sun.shadow.mapSize.x, gpuTimer: !!gpuTimer, ...drs.stats } : { scale: renderer.getPixelRatio(), pixelRatio: renderer.getPixelRatio(), off: true }),
     lookAt(x, y, z) { const dx = x - player.pos.x, dy = y - (player.pos.y + player.eye), dz = z - player.pos.z; player.yaw = Math.atan2(-dx, -dz); player.pitch = Math.atan2(dy, Math.hypot(dx, dz)); applyCamera(camera, 0); camera.updateMatrixWorld(); },

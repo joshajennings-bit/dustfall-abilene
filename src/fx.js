@@ -67,12 +67,19 @@ export function initFX(scene) {
     scene.add(w); waves.push(w);
   }
   // scorch decals
-  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
   const c = cv.getContext('2d');
-  const gr = c.createRadialGradient(64, 64, 4, 64, 64, 64);
+  const gr = c.createRadialGradient(128, 128, 8, 128, 128, 128);
   gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  c.fillStyle = gr; c.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 400; i++) { c.fillStyle = `rgba(0,0,0,${Math.random() * 0.35})`; const a = Math.random() * 6.283, r = 20 + Math.random() * 44; c.fillRect(64 + Math.cos(a) * r, 64 + Math.sin(a) * r, 2 + Math.random() * 5, 2 + Math.random() * 5); }
+  c.fillStyle = gr; c.fillRect(0, 0, 256, 256);
+  // ragged, soft-edged burn: darker soft blotches (alphaMap reads the green channel)
+  for (let i = 0; i < 260; i++) {
+    const a = Math.random() * 6.283, r = 30 + Math.random() * 96, rad = 5 + Math.random() * 17;
+    const x = 128 + Math.cos(a) * r, y = 128 + Math.sin(a) * r;
+    const bg = c.createRadialGradient(x, y, 0, x, y, rad);
+    bg.addColorStop(0, `rgba(0,0,0,${0.12 + Math.random() * 0.3})`); bg.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = bg; c.beginPath(); c.arc(x, y, rad, 0, 6.283); c.fill();
+  }
   const tex = new THREE.CanvasTexture(cv);
   const dg = new THREE.PlaneGeometry(1, 1); dg.rotateX(-Math.PI / 2);
   decals = new THREE.InstancedMesh(dg, new THREE.MeshBasicMaterial({ color: 0x17130f, alphaMap: tex, opacity: 0.62, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 64);

@@ -26,8 +26,8 @@
           "render": 0
         },
         "draw": {
-          "calls": 109,
-          "tris": 1287582
+          "calls": 99,
+          "tris": 1244022
         },
         "spawn": [
           -42.5,
@@ -36,21 +36,21 @@
         ]
       },
       "rubble": {
-        "pieces": 9738,
-        "bits": 8458,
-        "under25cm": 5354,
-        "to60cm": 2571,
-        "to120cm": 1160,
-        "over120cm": 653,
+        "pieces": 11975,
+        "bits": 10469,
+        "under25cm": 6479,
+        "to60cm": 3353,
+        "to120cm": 1431,
+        "over120cm": 712,
         "smallest": 0.07,
-        "largest": 3.41
+        "largest": 3.42
       },
       "perf": {
-        "simMsMidCollapse": 6.73,
-        "liveBodiesMidCollapse": 498,
-        "simMsIdle": 0.37,
-        "activeColliders": 1599,
-        "peakLiveBodies": 498
+        "simMsMidCollapse": 5.69,
+        "liveBodiesMidCollapse": 480,
+        "simMsIdle": 0.36,
+        "activeColliders": 1534,
+        "peakLiveBodies": 480
       },
       "audio": "running",
       "culling": {
@@ -60,24 +60,24 @@
             "name": "street",
             "same": true,
             "on": {
-              "calls": 132,
-              "tris": 1724728
+              "calls": 123,
+              "tris": 1717210
             },
             "off": {
               "calls": 349,
-              "tris": 2777548
+              "tris": 2811778
             }
           },
           {
             "name": "up",
             "same": true,
             "on": {
-              "calls": 96,
-              "tris": 1486038
+              "calls": 88,
+              "tris": 1515034
             },
             "off": {
               "calls": 349,
-              "tris": 2777550
+              "tris": 2811778
             }
           },
           {
@@ -85,83 +85,83 @@
             "same": true,
             "on": {
               "calls": 343,
-              "tris": 2813238
+              "tris": 2847464
             },
             "off": {
               "calls": 368,
-              "tris": 2829426
+              "tris": 2863652
             }
           },
           {
             "name": "wreck0",
             "same": true,
             "on": {
-              "calls": 134,
-              "tris": 1714268
+              "calls": 124,
+              "tris": 1722094
             },
             "off": {
               "calls": 349,
-              "tris": 2777552
+              "tris": 2811778
             }
           },
           {
             "name": "away0",
             "same": true,
             "on": {
-              "calls": 196,
-              "tris": 2000780
+              "calls": 185,
+              "tris": 2008366
             },
             "off": {
               "calls": 362,
-              "tris": 2812148
+              "tris": 2846374
             }
           },
           {
             "name": "wreck1",
             "same": true,
             "on": {
-              "calls": 112,
-              "tris": 1551560
+              "calls": 107,
+              "tris": 1602296
             },
             "off": {
               "calls": 349,
-              "tris": 2777552
+              "tris": 2811776
             }
           },
           {
             "name": "away1",
             "same": true,
             "on": {
-              "calls": 203,
-              "tris": 2091970
+              "calls": 193,
+              "tris": 2105334
             },
             "off": {
               "calls": 362,
-              "tris": 2812150
+              "tris": 2846370
             }
           },
           {
             "name": "wreck2",
             "same": true,
             "on": {
-              "calls": 132,
-              "tris": 1692994
+              "calls": 127,
+              "tris": 1729998
             },
             "off": {
               "calls": 349,
-              "tris": 2777554
+              "tris": 2811774
             }
           },
           {
             "name": "away2",
             "same": true,
             "on": {
-              "calls": 197,
-              "tris": 2000902
+              "calls": 184,
+              "tris": 1978626
             },
             "off": {
               "calls": 362,
-              "tris": 2812150
+              "tris": 2846370
             }
           }
         ]
@@ -178,21 +178,21 @@
         "dyn": 0,
         "ghosts": 0,
         "pending": 0,
-        "fixed": 5246,
-        "cells": 452,
+        "fixed": 4834,
+        "cells": 426,
         "batches": 164,
         "stats": {
-          "segsDestroyed": 478,
+          "segsDestroyed": 507,
           "collapsed": 1,
-          "glass": 274
+          "glass": 292
         },
         "perf": {
           "sim": 0,
           "render": 0
         },
         "draw": {
-          "calls": 197,
-          "tris": 2000902
+          "calls": 184,
+          "tris": 1978626
         },
         "spawn": [
           -42.5,
@@ -233,8 +233,8 @@
           "render": 0
         },
         "draw": {
-          "calls": 130,
-          "tris": 1242830
+          "calls": 121,
+          "tris": 1208882
         },
         "spawn": [
           -38.41480027311661,
@@ -251,50 +251,50 @@
     "live": {
       "pointerLock": true,
       "pitch": 0.07,
-      "t": 5.416666666666658,
+      "t": 5.516666666666658,
       "fps": 7,
       "w": 0,
       "shots": 1,
       "perf": {
-        "sim": 18.855127456093655,
-        "render": 5.876174120483241
+        "sim": 15.534731734093201,
+        "render": 5.16785981676966
       },
       "hud": "1",
       "scaling": {
         "before": {
           "scale": 0.5,
-          "tier": 2,
+          "tier": 3,
           "pixelRatio": 0.5,
           "shadow": 1024,
           "gpuTimer": false,
-          "ms": 633.3333333333334,
-          "cpu": 6.5,
+          "ms": 661.0999999999985,
+          "cpu": 7.866666666645972,
           "gpu": null,
           "target": 16.666666666666668,
-          "firstMs": 1383.2999999999993,
+          "firstMs": 1749.9333333333332,
           "refreshMs": 16.666666666666668,
-          "changes": 3,
+          "changes": 4,
           "probing": false,
           "cool": 0,
-          "fps": 7
+          "fps": 6
         },
         "after": {
           "scale": 0.5,
-          "tier": 2,
+          "tier": 3,
           "pixelRatio": 0.5,
           "shadow": 1024,
           "gpuTimer": false,
-          "ms": 572.2333333333348,
-          "cpu": 5.888888888888889,
+          "ms": 611.0999999999985,
+          "cpu": 7.822222222263615,
           "gpu": null,
           "target": 16.666666666666668,
-          "firstMs": 1383.2999999999993,
+          "firstMs": 1749.9333333333332,
           "refreshMs": 16.666666666666668,
-          "changes": 3,
+          "changes": 4,
           "probing": false,
           "cool": 0,
           "fps": 5,
-          "label": "50% · SHADOWS LOW",
+          "label": "50% · DETAIL MIN",
           "cw": 960,
           "ch": 540
         },
