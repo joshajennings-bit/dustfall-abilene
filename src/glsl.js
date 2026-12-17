@@ -482,7 +482,7 @@ void segSurface(){
       float chase=step(0.34,fract(per/0.96-uTime*1.6));
       float flick=0.92+0.08*sin(uTime*31.+seed*40.);
       sAlbedo=mix(body,S3(0.85,0.75,0.45),band*0.5);
-      sEmis=S3(1.0,0.16,0.10)*tx*7.0*flick + S3(1.0,0.86,0.72)*pow(tx,3.)*3.0 + S3(1.0,0.78,0.40)*bulb*chase*6.0;
+      sEmis=S3(1.0,0.16,0.10)*tx*2.6*flick + S3(1.0,0.86,0.72)*pow(tx,3.)*0.9 + S3(1.0,0.78,0.40)*bulb*chase*2.4;   // lit, but still legible in daylight
       sRough=0.45;
     } else { sAlbedo=S3(0.80,0.70,0.40)*(0.7+0.3*vnoise(lp.yz*5.)); sRough=0.5; }
   } else if(kind==10){
@@ -491,7 +491,7 @@ void segSurface(){
       vec2 q=lp.xz/0.34; vec2 f=fract(q)-0.5;
       float bulb=smoothstep(0.30,0.10,length(f));
       float tw=0.75+0.25*sin(uTime*5.+hash21(floor(q))*40.);
-      sAlbedo=S3(0.75,0.68,0.50); sEmis=S3(1.0,0.80,0.46)*bulb*5.5*tw;
+      sAlbedo=S3(0.62,0.56,0.42); sEmis=S3(1.0,0.80,0.46)*bulb*2.4*tw;
     } else if(n.y>0.5){ sAlbedo=S3(0.25,0.24,0.23); }
     else {
       float a=abs(n.x)>0.5?lp.z/sz.z+0.5:lp.x/sz.x+0.5;
@@ -500,9 +500,9 @@ void segSurface(){
       float rep=abs(n.x)>0.5?0.42:1.0;
       float tx=texture2D(uSignTex,vec2(0.25+clamp(a,0.,1.)*0.75,yy*0.125)).r*step(abs(n.x),0.5);
       float border=step(yy,0.12)+step(0.88,yy);
-      vec3 panel=S3(0.95,0.92,0.80);
+      vec3 panel=S3(0.66,0.64,0.56);
       sAlbedo=mix(panel,S3(0.05,0.05,0.05),tx);
-      sEmis=panel*(1.-tx)*(1.-border)*1.25 + S3(1.0,0.2,0.1)*border*5.0*(0.85+0.15*sin(uTime*9.+a*40.));
+      sEmis=panel*(1.-tx)*(1.-border)*0.45 + S3(1.0,0.2,0.1)*border*2.4*(0.85+0.15*sin(uTime*9.+a*40.));
       sRough=0.4;
     }
   } else if(kind==12){
@@ -559,11 +559,13 @@ void groundSurface(){
   float near=1.-smoothstep(30.,140.,dist);
   // dry caliche dirt and scrub grass
   float n1=fbm(p*0.045), n2=fbm(p*0.9+31.);
-  vec3 dirt=mix(S3(0.60,0.46,0.31),S3(0.74,0.62,0.45),n1);
+  vec3 dirt=mix(S3(0.52,0.41,0.29),S3(0.66,0.56,0.42),n1);
   dirt*=0.84+0.3*n2;
-  float gr=smoothstep(0.50,0.72,fbm(p*0.03+7.));
-  vec3 grass=mix(S3(0.50,0.47,0.24),S3(0.63,0.56,0.30),vnoise(p*0.6))*(0.7+0.5*vnoise(p*7.)*near+0.15);
-  dirt=mix(dirt,grass,gr*0.75);
+  // dry prairie grass takes over away from the centre: olive where it holds water, straw where it has burnt off
+  float gr=smoothstep(0.36,0.60,fbm(p*0.03+7.)+0.25*smoothstep(260.,520.,length(p)));
+  vec3 grass=mix(S3(0.30,0.34,0.16),S3(0.55,0.50,0.27),clamp(0.55*vnoise(p*0.6)+0.75*fbm(p*0.011+19.)-0.1,0.,1.))*(0.72+0.5*vnoise(p*7.)*near+0.12);
+  grass*=0.86+0.28*fbm(p*0.19+53.);
+  dirt=mix(dirt,grass,gr*0.88);
   float bump=(n2-0.5)*0.01;
   vec3 col=dirt; float rough=0.97;
   // gravel ballast

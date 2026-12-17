@@ -99,7 +99,7 @@ function tick(dt) {
   fx.update(dt);
   G.shake = Math.max(0, G.shake - dt * 2.4);
   const th = city.landmarks.theater;
-  if (th) th.light.intensity = sState[th.marqueeSeg] === ST.STATIC ? 260 + Math.sin(G.time * 7) * 25 : 0;
+  if (th) th.light.intensity = sState[th.marqueeSeg] === ST.STATIC ? 46 + Math.sin(G.time * 7) * 5 : 0;
   updateSun();
 }
 const draw = { calls: 0, tris: 0 };

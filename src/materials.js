@@ -3,8 +3,8 @@ import { NOISE, SKYFN, FOGFN, BUMPFN, SEG_VERT_PARS, SEG_VERT, SEG_FRAG_PARS, GR
 import { G } from './ctx.js';
 
 export const SUN_DIR = new THREE.Vector3(-0.72, 0.52, 0.46).normalize(); // late-afternoon sun in the WSW, high enough to reach across a street
-export const HAZE = new THREE.Color().setRGB(0.98, 0.80, 0.58, THREE.SRGBColorSpace);
-export const FOG_DENSITY = 0.00082;
+export const HAZE = new THREE.Color().setRGB(0.95, 0.83, 0.67, THREE.SRGBColorSpace);
+export const FOG_DENSITY = 0.00066;
 
 export const shared = {
   uTime: { value: 0 },
@@ -63,7 +63,7 @@ export function makeGroundMaterial(maskTex, ext) {
 // ---- sky dome ----------------------------------------------------------------------------------
 export function makeSky() {
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uSunDir: shared.uSunDir, uHaze: shared.uHaze, uTime: shared.uTime },
+    uniforms: { uSunDir: shared.uSunDir, uHaze: shared.uHaze, uTime: shared.uTime, uFogDensity: shared.uFogDensity },
     side: THREE.BackSide,
     depthWrite: false,
     depthTest: true,
@@ -71,11 +71,18 @@ export function makeSky() {
     vertexShader: /* glsl */ `varying vec3 vDir; void main(){ vDir=position; vec4 p=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.0); gl_Position=p.xyww; }`,
     fragmentShader:
       NOISE + SKYFN + /* glsl */ `
-      uniform float uTime; varying vec3 vDir;
+      uniform float uTime; uniform float uFogDensity; varying vec3 vDir;
       void main(){
         vec3 d=normalize(vDir);
         vec3 c=skyCol(d);
         float sd=max(dot(d,uSunDir),0.);
+        // a low line of mesquite and far rooftops along the horizon, mostly lost in the haze
+        vec2 hd=normalize(d.xz+1e-5);
+        float rh=0.002+0.007*fbm(hd*5.+3.)+0.004*vnoise(hd*46.+9.);
+        // below it, the prairie carries on past the modelled ground, fading into the haze like the fogged terrain does
+        float gt=max(cameraPosition.y,1.5)/max(-d.y,0.004), gf=1.-exp(-uFogDensity*uFogDensity*gt*gt);
+        vec3 land=mix(S3(0.47,0.45,0.30)*1.45,uHaze,max(gf,0.72*step(0.,d.y)));
+        c=mix(c,land,1.-smoothstep(rh-0.0015,rh+0.0015,d.y));
         // high cirrus streaks catching the low sun
         if(d.y>0.01){
           vec2 q=d.xz/(d.y+0.12);
@@ -398,7 +405,17 @@ export function makeVehicleMaterial() {
             if(kind==1) tl=smoothstep(0.80*hw-e,0.80*hw+e,ax)*vbox(vec2(rz,vOp.y),vec2(0.,yT-0.04),vec2(0.12,0.17),e);
             else tl=(1.-smoothstep(0.036-e,0.036+e,abs(vOp.y-yT)))*(1.-smoothstep(0.34,0.38,rz));
             float plate=vbox(vec2(ax,vOp.y),vec2(0.,yT-(kind==1?0.34:0.21)),vec2(0.26,0.075),e)*(1.-smoothstep(0.10,0.16,rz));
-            c=mix(c,grc,max(gm,im)); c=mix(c,lamp,hl); c=mix(c,S3(0.46,0.025,0.02),tl); c=mix(c,S3(0.82,0.82,0.78),plate);
+            // number plates front and back: a pale plate with a row of dark characters
+            float py=yT-(kind==1?0.34:0.21);
+            if(y1>y0+0.03){ float fp=vbox(vec2(ax,vOp.y),vec2(0.,(y0+y1)*0.5),vec2(0.26,0.075),e)*nose; if(fp>plate){ plate=fp; py=(y0+y1)*0.5; } }
+            // seven characters, each a 3x5 block glyph picked by a hash; they blur to grey with distance
+            float pu=(vOp.x+0.21)/0.42*7., pw=fwidth(pu), pv=(vOp.y-py+0.042)/0.084*5.;
+            vec2 gc=vec2(floor((fract(pu)-0.2)/0.2),floor(pv));
+            float on=step(0.38,fract(sin(dot(vec3(floor(pu),gc)+vDmg.z*7.,vec3(12.9898,78.233,37.719)))*43758.5453));
+            float ch=on*step(0.2,fract(pu))*step(fract(pu),0.8)*step(0.,pu)*step(pu,7.)*step(0.,pv)*step(pv,5.);
+            ch=mix(ch,0.3*step(0.,pu)*step(pu,7.)*step(0.,pv)*step(pv,5.),smoothstep(0.08,0.25,pw));
+            vec3 plc=mix(S3(0.84,0.84,0.80),S3(0.10,0.11,0.16),ch);
+            c=mix(c,grc,max(gm,im)); c=mix(c,lamp,hl); c=mix(c,S3(0.46,0.025,0.02),tl); c=mix(c,plc,plate);
             float fit=max(max(gm,im),max(hl,tl));
             sRough=mix(sRough,mix(0.5,0.12,max(hl,tl)),fit); sGloss=mix(sGloss,max(hl,tl)*1.6,fit);
             sEmis=S3(0.9,0.05,0.03)*tl*0.10*(1.-vDmg.y);

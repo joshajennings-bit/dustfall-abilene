@@ -119,7 +119,7 @@ function carGeo(C, far) {
   const add = (z, must) => need.push([z, must ? 1 : 0]);
   for (const p of C.top) add(p[0]);
   for (const u of far ? [0.5, 0.88, 1] : [0.3, 0.55, 0.75, 0.9, 0.98, 1]) { add(C.zf - RC * (1 - u), u === 1); add(C.zr + RC * (1 - u), u === 1); }
-  for (const zw of wheelZ) for (const k of far ? [-1.06, -0.90, -0.45, 0.45, 0.90, 1.06] : [-1.06, -0.97, -0.78, -0.42, 0, 0.42, 0.78, 0.97, 1.06]) add(zw + k * Ra, Math.abs(k) > 1);
+  for (const zw of wheelZ) for (const k of far ? [-1.06, -0.90, -0.45, 0.45, 0.90, 1.06] : [-1.06, -0.97, -0.86, -0.66, -0.36, 0, 0.36, 0.66, 0.86, 0.97, 1.06]) add(zw + k * Ra, Math.abs(k) > 1);
   for (const z of [...C.windshield, ...C.rearGlass, ...C.sideGlass]) add(z, true);
   for (const p of C.pillars) { add(p - (far ? 0.06 : 0.045), true); add(p + (far ? 0.06 : 0.045), true); }
   if (C.bed) for (const z of [C.bed[0] - 0.05, C.bed[0], C.bed[1], C.bed[1] + 0.05]) add(z, true);

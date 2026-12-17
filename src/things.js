@@ -411,7 +411,7 @@ export function buildProps(scene) {
   // overhead string lights zig-zagging between lamp posts
   const BPS = 16;
   const nStr = pairs.length;
-  bulbMesh = mk(new THREE.SphereGeometry(0.075, 6, 4), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 1.0) }), nStr * BPS);
+  bulbMesh = mk(new THREE.SphereGeometry(0.05, 6, 4), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.45, 0.8) }), nStr * BPS);
   bulbMesh.castShadow = false; bulbMesh.receiveShadow = false;
   const wp = new Float32Array(nStr * BPS * 6);
   const m = new THREE.Matrix4();
