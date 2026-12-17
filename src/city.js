@@ -1,0 +1,903 @@
+// City generation: turns map data (OSM or fallback) into ground, rails and destructible buildings.
+import * as THREE from 'three';
+import { G, MAP_EXT, CODE_GROUND, GRP_WORLD } from './ctx.js';
+import { rng, hashInt, clamp, polyArea, polyCentroid, pointInPoly, distSeg, simplifyRing, qYaw, qMul, qAxis } from './util.js';
+import { RADIUS } from './map.js';
+import { T, addSeg, addDep, setGlass, buildings } from './segs.js';
+import { makeGroundMaterial, makeGlassMaterial } from './materials.js';
+
+const lin = (r, g, b) => { const c = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); return [c.r, c.g, c.b]; };
+const ROADW = { motorway: 16, trunk: 16, primary: 15, secondary: 14, tertiary: 13, residential: 11, unclassified: 11, living_street: 9, service: 5.5, pedestrian: 6, track: 4 };
+const FOOT = { footway: 2.4, path: 2.0, cycleway: 2.4, steps: 2.2 };
+
+export const city = { roads: [], streets: [], rails: [], blds: [], landmarks: {}, intersections: [], context: [] };
+export function inContext(x, z, m = 2) {
+  for (const c of city.context) if (Math.abs(x - c[0]) < c[2] + m && Math.abs(z - c[1]) < c[3] + m) return true;
+  return false;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// spatial helpers
+// ---------------------------------------------------------------------------------------------------
+const RC = 48;
+const roadHash = new Map();
+const bldHash = new Map();
+const hk = (x, z) => Math.floor(x / RC) * 4096 + Math.floor(z / RC);
+function hashSeg(map, ax, az, bx, bz, pad, item) {
+  const x0 = Math.floor((Math.min(ax, bx) - pad) / RC), x1 = Math.floor((Math.max(ax, bx) + pad) / RC);
+  const z0 = Math.floor((Math.min(az, bz) - pad) / RC), z1 = Math.floor((Math.max(az, bz) + pad) / RC);
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+    const k = x * 4096 + z;
+    let a = map.get(k);
+    if (!a) map.set(k, (a = []));
+    a.push(item);
+  }
+}
+// distance to nearest road centreline of given kinds; returns {d, s} (s = segment) or null
+export function nearestRoad(x, z, streetsOnly) {
+  const a = roadHash.get(hk(x, z));
+  if (!a) return null;
+  let best = null, bd = 1e9;
+  for (const s of a) {
+    if (streetsOnly && s.kind !== 'street') continue;
+    const d = distSeg(x, z, s.ax, s.az, s.bx, s.bz);
+    if (d < bd) { bd = d; best = s; }
+  }
+  return best ? { d: bd, s: best } : null;
+}
+export function onRoad(x, z, margin = 0) {
+  const a = roadHash.get(hk(x, z));
+  if (!a) return false;
+  for (const s of a) {
+    if (s.kind === 'foot') continue;
+    if (distSeg(x, z, s.ax, s.az, s.bx, s.bz) < s.w / 2 + margin) return true;
+  }
+  return false;
+}
+export function onRail(x, z, margin = 0) {
+  for (const r of city.rails) for (let i = 0; i < r.length - 1; i++) {
+    if (distSeg(x, z, r[i][0], r[i][1], r[i + 1][0], r[i + 1][1]) < 2.2 + margin) return true;
+  }
+  return false;
+}
+export function insideBuilding(x, z, margin = 0, except = null) {
+  const a = bldHash.get(hk(x, z));
+  if (!a) return null;
+  for (const b of a) {
+    if (b === except) continue;
+    if (x < b.minx - margin || x > b.maxx + margin || z < b.minz - margin || z > b.maxz + margin) continue;
+    if (pointInPoly(x, z, b.poly)) return b;
+    if (margin > 0) {
+      const p = b.poly;
+      for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; if (distSeg(x, z, p[i][0], p[i][1], q[0], q[1]) < margin) return b; }
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// preparation
+// ---------------------------------------------------------------------------------------------------
+function prepare(map) {
+  for (const r of map.roads) {
+    const hw = r.tags.highway;
+    let kind, w;
+    if (FOOT[hw]) { kind = 'foot'; w = FOOT[hw]; }
+    else if (ROADW[hw]) { kind = hw === 'service' || hw === 'track' || hw === 'pedestrian' ? 'service' : 'street'; w = ROADW[hw]; }
+    else if (/_link$/.test(hw)) { kind = 'street'; w = 8; }
+    else continue;
+    const tw = parseFloat(r.tags.width);
+    if (tw > 2 && tw < 40) w = tw;
+    else if (kind === 'street' && r.tags.lanes) w = clamp(parseFloat(r.tags.lanes) * 3.5 + 4, 9, 22);
+    const pts = r.pts;
+    const road = { pts, kind, w, name: r.tags.name || '' };
+    city.roads.push(road);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const s = { ax: pts[i][0], az: pts[i][1], bx: pts[i + 1][0], bz: pts[i + 1][1], w, kind, name: road.name, road };
+      hashSeg(roadHash, s.ax, s.az, s.bx, s.bz, 40, s);
+    }
+  }
+  city.streets = city.roads.filter((r) => r.kind === 'street');
+  for (const r of map.rails) {
+    // clip to a generous radius
+    const pts = r.pts.filter((p) => Math.hypot(p[0], p[1]) < 1900);
+    if (pts.length >= 2) city.rails.push(pts);
+  }
+  let idx = 0;
+  for (const b of map.buildings) {
+    let poly = simplifyRing(b.pts, 0.5);
+    if (poly.length > 28) poly = simplifyRing(poly, 1.6);
+    if (poly.length < 3) continue;
+    let area = polyArea(poly);
+    if (area < 0) { poly.reverse(); area = -area; }
+    if (area < 16) continue;
+    const [cx, cz] = polyCentroid(poly);
+    if (Math.hypot(cx, cz) > RADIUS + 150) continue;
+    let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
+    for (const p of poly) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); minz = Math.min(minz, p[1]); maxz = Math.max(maxz, p[1]); }
+    if (maxx - minx < 3 || maxz - minz < 3) continue;
+    const B = { id: b.id, tags: b.tags || {}, poly, area, cx, cz, minx, maxx, minz, maxz, order: idx++ };
+    city.blds.push(B);
+    hashSeg(bldHash, minx, minz, maxx, maxz, 4, B);
+  }
+}
+
+// intersections of named streets (for signals, crosswalks, parking exclusion)
+function findIntersections() {
+  const seen = new Map();
+  const S = city.streets;
+  const segs = [];
+  for (const r of S) for (let i = 0; i < r.pts.length - 1; i++) segs.push({ r, a: r.pts[i], b: r.pts[i + 1] });
+  const out = [];
+  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+    const s = segs[i], t = segs[j];
+    if (s.r === t.r) continue;
+    if (s.r.name && s.r.name === t.r.name) continue;
+    const d1x = s.b[0] - s.a[0], d1z = s.b[1] - s.a[1], d2x = t.b[0] - t.a[0], d2z = t.b[1] - t.a[1];
+    const den = d1x * d2z - d1z * d2x;
+    const l1 = Math.hypot(d1x, d1z), l2 = Math.hypot(d2x, d2z);
+    if (Math.abs(den) < 0.25 * l1 * l2) continue; // near-parallel
+    const u = ((t.a[0] - s.a[0]) * d2z - (t.a[1] - s.a[1]) * d2x) / den;
+    const v = ((t.a[0] - s.a[0]) * d1z - (t.a[1] - s.a[1]) * d1x) / den;
+    const e1 = 1.5 / l1, e2 = 1.5 / l2;
+    if (u < -e1 || u > 1 + e1 || v < -e2 || v > 1 + e2) continue;
+    const x = s.a[0] + d1x * u, z = s.a[1] + d1z * u;
+    if (Math.abs(x) > MAP_EXT || Math.abs(z) > MAP_EXT) continue;
+    const key = Math.round(x / 9) + ',' + Math.round(z / 9);
+    if (seen.has(key)) continue;
+    const it = { x, z, d1: [d1x / l1, d1z / l1], w1: s.r.w, d2: [d2x / l2, d2z / l2], w2: t.r.w, n1: s.r.name, n2: t.r.name };
+    seen.set(key, it);
+    out.push(it);
+  }
+  city.intersections = out;
+}
+export function nearIntersection(x, z, r) {
+  for (const it of city.intersections) if (Math.abs(it.x - x) < r && Math.abs(it.z - z) < r) return it;
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// ground
+// ---------------------------------------------------------------------------------------------------
+function buildGround(scene, map, renderer) {
+  const maxT = renderer.capabilities.maxTextureSize || 4096;
+  const N = Math.min(4096, maxT);
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const c = cv.getContext('2d');
+  const s = N / (2 * MAP_EXT);
+  const X = (x) => (x + MAP_EXT) * s, Z = (z) => (z + MAP_EXT) * s;
+  c.fillStyle = '#000'; c.fillRect(0, 0, N, N);
+  c.lineJoin = 'round';
+  const path = (pts, close) => { c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(X(p[0]), Z(p[1])) : c.moveTo(X(p[0]), Z(p[1])))); if (close) c.closePath(); };
+  const stroke = (pts, w, col, cap) => { c.lineCap = cap || 'butt'; c.strokeStyle = col; c.lineWidth = w * s; path(pts, false); c.stroke(); };
+  const fill = (pts, col, grow) => { c.fillStyle = col; path(pts, true); c.fill(); if (grow) { c.strokeStyle = col; c.lineWidth = grow * 2 * s; c.stroke(); } };
+  // rail ballast bed (merged corridor reads as one gravel strip)
+  for (const r of city.rails) stroke(r, 5.6, '#00f');
+  for (const b of city.blds) fill(b.poly, '#0f0', 2.4);
+  for (const p of map.parking) fill(p.pts, '#f00', 0);
+  for (const r of city.roads) if (r.kind === 'street') stroke(r.pts, r.w + 6.8, '#0f0', 'round');
+  for (const r of city.roads) if (r.kind === 'foot') stroke(r.pts, r.w, '#0f0', 'round');
+  for (const r of city.roads) if (r.kind === 'service') stroke(r.pts, r.w, '#f00', 'butt');
+  for (const r of city.roads) if (r.kind === 'street') stroke(r.pts, r.w, '#f00', 'round');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.flipY = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  tex.generateMipmaps = true;
+  const geo = new THREE.PlaneGeometry(9000, 9000, 1, 1);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, makeGroundMaterial(tex, MAP_EXT));
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  const col = G.world.createCollider(G.RAPIER.ColliderDesc.cuboid(4500, 2, 4500).setTranslation(0, -2, 0).setCollisionGroups(GRP_WORLD).setFriction(0.9));
+  G.collMap.set(col.handle, CODE_GROUND);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// rails: steel rails, wooden ties (ballast is painted into the ground mask)
+// ---------------------------------------------------------------------------------------------------
+function buildRails(scene) {
+  const pos = [], colr = [], idx = [];
+  const steelTop = lin(0.78, 0.76, 0.74), rust = lin(0.33, 0.20, 0.14);
+  const ties = [];
+  const pushQuad = (a, b, c2, d, col) => {
+    const n = pos.length / 3;
+    pos.push(...a, ...b, ...c2, ...d);
+    for (let i = 0; i < 4; i++) colr.push(...col);
+    idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  };
+  for (const r of city.rails) {
+    let acc = 0;
+    for (let i = 0; i < r.length - 1; i++) {
+      const ax = r[i][0], az = r[i][1], bx = r[i + 1][0], bz = r[i + 1][1];
+      const L = Math.hypot(bx - ax, bz - az);
+      if (L < 0.01) continue;
+      const ex = (bx - ax) / L, ez = (bz - az) / L, nx = -ez, nz = ex;
+      for (const side of [-0.7175, 0.7175]) {
+        const y0 = 0.14, y1 = 0.30, hw = 0.036;
+        const p = (t, o, y) => [ax + ex * t + nx * (side + o), y, az + ez * t + nz * (side + o)];
+        pushQuad(p(0, -hw, y1), p(0, hw, y1), p(L, hw, y1), p(L, -hw, y1), steelTop);
+        pushQuad(p(0, hw, y0), p(L, hw, y0), p(L, hw, y1), p(0, hw, y1), rust);
+        pushQuad(p(L, -hw, y0), p(0, -hw, y0), p(0, -hw, y1), p(L, -hw, y1), rust);
+      }
+      // ties
+      const step = 0.62;
+      let t = step - (acc % step);
+      for (; t < L; t += step) {
+        const x = ax + ex * t, z = az + ez * t;
+        if (Math.abs(x) > 560 || Math.abs(z) > 560) continue;
+        if (onRoad(x, z, 3.2)) continue;   // grade crossings: no ties across the roadway or its sidewalks
+        ties.push(x, z, Math.atan2(ex, ez));
+      }
+      acc += L;
+    }
+  }
+  if (pos.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.75, side: THREE.DoubleSide }));
+    m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+    scene.add(m);
+  }
+  const n = ties.length / 3;
+  if (n) {
+    const g = new THREE.BoxGeometry(0.23, 0.17, 2.6);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+    const im = new THREE.InstancedMesh(g, mat, n);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c3 = new THREE.Color();
+    const R = rng(77);
+    for (let i = 0; i < n; i++) {
+      q.setFromAxisAngle(up, ties[i * 3 + 2] + Math.PI / 2 + (R() - 0.5) * 0.04);   // box is long in Z: turn it square to the rails
+      m4.compose(new THREE.Vector3(ties[i * 3], 0.06, ties[i * 3 + 1]), q, new THREE.Vector3(1, 1, 1 + (R() - 0.5) * 0.06));
+      im.setMatrixAt(i, m4);
+      const k = 0.75 + R() * 0.5;
+      c3.setRGB(0.30 * k, 0.21 * k, 0.15 * k, THREE.SRGBColorSpace);
+      im.setColorAt(i, c3);
+    }
+    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+    scene.add(im);
+  }
+  city.tieCount = n;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// painted road markings (instanced decal quads with polygon offset: no z-fighting)
+// ---------------------------------------------------------------------------------------------------
+function buildMarkings(scene) {
+  const items = []; // x,z,yaw,len,wid,colorIdx
+  const R = rng(5);
+  for (const r of city.streets) {
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i], b = r.pts[i + 1];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 6) continue;
+      const ex = (b[0] - a[0]) / L, ez = (b[1] - a[1]) / L, yaw = Math.atan2(ex, ez);
+      for (let t = 3; t < L - 3; t += 9) {
+        const x = a[0] + ex * (t + 1.5), z = a[1] + ez * (t + 1.5);
+        if (Math.abs(x) > 520 || Math.abs(z) > 520) continue;
+        if (nearIntersection(x, z, 13)) continue;
+        if (onRail(x, z, 2)) continue;
+        items.push(x, z, yaw, 3.2, 0.14, 1);
+      }
+      // kerb-side parking bay ticks
+      if (r.w >= 12) for (let t = 4; t < L - 4; t += 6.4) for (const side of [-1, 1]) {
+        const x = a[0] + ex * t - ez * side * (r.w / 2 - 1.25), z = a[1] + ez * t + ex * side * (r.w / 2 - 1.25);
+        if (Math.abs(x) > 420 || Math.abs(z) > 420) continue;
+        if (nearIntersection(x, z, 16) || onRail(x, z, 4)) continue;
+        items.push(x, z, yaw + Math.PI / 2, 2.4, 0.1, 0);
+      }
+    }
+  }
+  for (const it of city.intersections) {
+    if (Math.hypot(it.x, it.z) > 470) continue;
+    for (const [d, w, wo] of [[it.d1, it.w1, it.w2], [it.d2, it.w2, it.w1]]) {
+      for (const sgn of [-1, 1]) {
+        const off = wo / 2 + 2.4;
+        const cx = it.x + d[0] * off * sgn, cz = it.z + d[1] * off * sgn;
+        if (!onRoad(cx, cz, 0)) continue;
+        const yaw = Math.atan2(d[0], d[1]);
+        const nS = Math.floor((w - 1.5) / 1.1);
+        for (let k = 0; k < nS; k++) {
+          const o = (k - (nS - 1) / 2) * 1.1;
+          items.push(cx - d[1] * o, cz + d[0] * o, yaw, 2.6, 0.5, 0);
+        }
+        items.push(cx + d[0] * 2.3 * sgn, cz + d[1] * 2.3 * sgn, yaw + Math.PI / 2, w * 0.46, 0.35, 0);
+      }
+    }
+  }
+  const n = items.length / 6;
+  if (!n) return;
+  const g = new THREE.PlaneGeometry(1, 1);
+  g.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, transparent: true, opacity: 0.82, depthWrite: false });
+  const im = new THREE.InstancedMesh(g, mat, n);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c3 = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    const o = i * 6;
+    q.setFromAxisAngle(up, items[o + 2]);
+    m4.compose(new THREE.Vector3(items[o], 0.012, items[o + 1]), q, new THREE.Vector3(items[o + 4], 1, items[o + 3]));
+    im.setMatrixAt(i, m4);
+    const k = 0.7 + R() * 0.3;
+    if (items[o + 5]) c3.setRGB(0.92 * k, 0.72 * k, 0.16 * k, THREE.SRGBColorSpace);
+    else c3.setRGB(0.88 * k, 0.87 * k, 0.82 * k, THREE.SRGBColorSpace);
+    im.setColorAt(i, c3);
+  }
+  im.receiveShadow = true; im.frustumCulled = false; im.renderOrder = 1;
+  scene.add(im);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// building styling
+// ---------------------------------------------------------------------------------------------------
+const RED = [[0.52, 0.21, 0.15], [0.45, 0.17, 0.12], [0.58, 0.26, 0.18], [0.41, 0.19, 0.14], [0.49, 0.25, 0.18], [0.37, 0.22, 0.16]];
+const BUFF = [[0.72, 0.58, 0.40], [0.76, 0.65, 0.48], [0.66, 0.50, 0.34]];
+const PAINT = [[0.84, 0.79, 0.66], [0.78, 0.76, 0.70], [0.70, 0.64, 0.52], [0.62, 0.66, 0.64], [0.80, 0.70, 0.55]];
+
+function inferLevels(B, R) {
+  const t = B.tags, name = (t.name || '').toLowerCase();
+  let lv = parseFloat(t['building:levels']);
+  if (lv > 0) return clamp(Math.round(lv), 1, 22);
+  const h = parseFloat(t.height);
+  if (h > 2) return clamp(Math.round(h / 3.8), 1, 22);
+  if (/wooten/.test(name)) return 16;
+  if (/enterprise|first financial|tower/.test(name)) return 14;
+  if (/windsor/.test(name)) return 10;
+  if (/paramount/.test(name)) return 3;
+  if (/grace/.test(name)) return 4;
+  if (/depot|station/.test(name) || t.building === 'train_station') return 1;
+  if (/courthouse|city hall/.test(name)) return 5;
+  if (/^(house|residential|garage|garages|shed|roof|carport|hut|detached|kiosk)$/.test(t.building || '')) return 1;
+  if (/^(warehouse|industrial|retail|supermarket)$/.test(t.building || '')) return 1 + (R() < 0.3 ? 1 : 0);
+  const a = B.area;
+  if (a < 90) return 1;
+  if (a > 2800) return 1 + Math.floor(R() * 2.4);
+  // mid-century high-rises punctuate the historic 2-4 storey fabric
+  const tallBias = /hotel|bank|building|plaza|center|centre|office/.test(name) ? 0.3 : 0.07;
+  if (a > 330 && a < 2600 && R() < tallBias) return 8 + Math.floor(R() * 9);
+  const r = R();
+  return r < 0.10 ? 1 : r < 0.48 ? 2 : r < 0.83 ? 3 : 4;
+}
+
+function pickStyle(B, F, R) {
+  const t = B.tags, name = (t.name || '').toLowerCase();
+  const pick = (a) => lin(...a[Math.floor(R() * a.length)]);
+  if (B.isDepot) return { type: 3, tint: lin(0.55, 0.22, 0.15), arch: 2, groundH: 5.4, floorH: 4.0, parapet: 0, cornice: false, storefront: false, awning: false, belt: false, ps: 0.78, panelW: 3.7, tile: true };
+  if (B.isTheater) return { type: 4, tint: lin(0.74, 0.60, 0.42), arch: 2, groundH: 4.8, floorH: 4.2, parapet: 1.0, cornice: true, storefront: true, awning: false, belt: true, ps: 0.8, panelW: 3.4 };
+  if (F >= 7) return { type: 1, tint: pick([...BUFF, RED[3], RED[5], [0.60, 0.42, 0.30]]), arch: 0, groundH: 5.0, floorH: 3.6, parapet: 1.2, cornice: false, storefront: true, awning: false, belt: false, ps: 0.95, panelW: 3.4 };
+  const util = /^(warehouse|industrial|garage|garages|shed|roof|retail|supermarket|carport|service)$/.test(t.building || '') || B.area < 70 || B.area > 3200;
+  if (util || R() < 0.13) return { type: 2, tint: pick(PAINT), arch: 0, groundH: F === 1 ? 5.0 : 4.2, floorH: 3.6, parapet: 0.55, cornice: false, storefront: R() < 0.35, awning: false, belt: false, ps: 0.55, panelW: 4.2 };
+  const r = R();
+  const tint = r < 0.72 ? pick(RED) : r < 0.9 ? pick(BUFF) : pick(PAINT);
+  const ar = R();
+  return { type: 0, tint, arch: ar < 0.38 ? 0 : ar < 0.74 ? 1 : 2, groundH: 4.4, floorH: 3.8, parapet: 1.0, cornice: true, storefront: true, awning: R() < 0.55, belt: R() < 0.6, ps: 0.72, panelW: 3.5 };
+}
+
+// classify each footprint edge: 0 = faces a street, 1 = open side / alley, 2 = party wall
+function classifyEdges(B) {
+  const p = B.poly, n = p.length, cls = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = p[i], b = p[(i + 1) % n];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const ex = (b[0] - a[0]) / L, ez = (b[1] - a[1]) / L, nx = ez, nz = -ex;
+    const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
+    if (insideBuilding(mx + nx * 0.9, mz + nz * 0.9, 0, B)) { cls[i] = 2; continue; }
+    cls[i] = 1;
+    for (let k = 3; k <= 27; k += 3) {
+      const qx = mx + nx * k, qz = mz + nz * k;
+      if (insideBuilding(qx, qz, 0, B)) break;
+      const r = nearestRoad(qx, qz, true);
+      if (r && r.d < r.s.w / 2 + 1.5) { cls[i] = 0; break; }
+    }
+  }
+  return cls;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// glass panes
+// ---------------------------------------------------------------------------------------------------
+const glassM = [], glassA = [];
+function addGlass(host, x, y, z, yaw, w, h, type, seed) {
+  const gi = glassA.length / 4;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  glassM.push(c * w, 0, -s * w, 0, 0, h, 0, 0, s, 0, c, 0, x, y, z, 1);
+  glassA.push(w, h, type, seed);
+  setGlass(host, gi);
+  return gi;
+}
+function finishGlass(scene) {
+  const n = glassA.length / 4;
+  const g = new THREE.PlaneGeometry(1, 1);
+  g.setAttribute('aG', new THREE.InstancedBufferAttribute(new Float32Array(glassA), 4));
+  const im = new THREE.InstancedMesh(g, makeGlassMaterial(), Math.max(n, 1));
+  im.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(glassM.length ? glassM : new Array(16).fill(0)), 16);
+  im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  im.count = n;
+  im.frustumCulled = false;
+  scene.add(im);
+  const arr = im.instanceMatrix.array;
+  let dmin = 1e9, dmax = -1;
+  G.glass = {
+    mesh: im,
+    count: n,
+    shatter(gi, bx, by, bz) {
+      const o = gi * 16;
+      const x = arr[o + 12], y = arr[o + 13], z = arr[o + 14];
+      const w = glassA[gi * 4], h = glassA[gi * 4 + 1];
+      const nx = arr[o + 8], nz = arr[o + 10];
+      for (let i = 0; i < 12; i++) arr[o + i] = 0;
+      arr[o + 13] = -1000;
+      if (gi < dmin) dmin = gi; if (gi > dmax) dmax = gi;
+      if (G.fx) G.fx.glass(x, y, z, w, h, nx, nz, bx, by, bz);
+      if (G.audio) G.audio.glass(x, y, z);
+    },
+    flush() {
+      if (dmax >= dmin) { im.instanceMatrix.addUpdateRange(dmin * 16, (dmax - dmin + 1) * 16); im.instanceMatrix.needsUpdate = true; dmin = 1e9; dmax = -1; }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// building generator
+// ---------------------------------------------------------------------------------------------------
+const TH = 0.38, PROT = 0.06;
+
+function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
+  const n = poly.length;
+  const B = {
+    idx: buildings.length, name: src.tags.name || '', src, poly, cx: 0, cz: 0, baseY, F, parent, children: [],
+    ring: [], ringW: null, ringX: null, ringZ: null, icol: [], slab: [], cellNbr: new Int32Array(0), cellAnch: [], cellAnchC: [],
+    origCap: new Float32Array(F), collapsing: false, roofOK: true, lost: 0, leanX: 0, leanZ: 0, failFloor: 0, dynBudget: 0, dustUntil: 0, segs: null, style: st,
+  };
+  buildings.push(B);
+  if (parent) parent.children.push(B);
+  const [cx, cz] = polyCentroid(poly);
+  B.cx = cx; B.cz = cz;
+  let rad = 0;
+  for (const p of poly) rad = Math.max(rad, Math.hypot(p[0] - cx, p[1] - cz));
+  B.rad = rad;
+  const segIds = [];
+  const add = (o) => { o.bld = B.idx; const id = addSeg(o); if (id >= 0) segIds.push(id); return id; };
+  const seed = R();
+  const floorH = [], floorY = [];
+  let yy = 0;
+  for (let f = 0; f < F; f++) { floorY.push(yy); const h = f === 0 && !parent ? st.groundH : st.floorH; floorH.push(h); yy += h; }
+  const roofY = baseY + yy;
+  B.height = yy + st.parapet; B.topY = roofY + st.parapet;
+  const ps = st.ps;
+
+  // ---- perimeter slots (corner pillars, bay pillars, wall panels) ----
+  const E = [];
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % n];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    E.push({ a, b, L, ex: (b[0] - a[0]) / L, ez: (b[1] - a[1]) / L, nx: (b[1] - a[1]) / L, nz: -(b[0] - a[0]) / L });
+  }
+  const slots = [];
+  let perim = 0;
+  for (let i = 0; i < n; i++) {
+    const e = E[i], ep = E[(i + n - 1) % n];
+    const dot = ep.nx * e.nx + ep.nz * e.nz;
+    const k = (ps / 2 - PROT) / Math.max(1 + dot, 0.35);
+    slots.push({ P: 1, corner: 1, x: e.a[0] - (ep.nx + e.nx) * k, z: e.a[1] - (ep.nz + e.nz) * k, yaw: Math.atan2(e.nx, e.nz), w: ps, nx: e.nx, nz: e.nz, cls: Math.min(cls[i], cls[(i + n - 1) % n]), s: perim, edge: i });
+    const s0 = ps - PROT - 0.02;
+    const usable = e.L - 2 * s0;
+    if (usable >= 0.7) {
+      const nb = usable > 13 ? Math.max(1, Math.round(usable / 10.5)) : 1;
+      const bay = (usable - (nb - 1) * ps) / nb;
+      for (let kb = 0; kb < nb; kb++) {
+        const start = s0 + kb * (bay + ps);
+        const np = Math.max(1, Math.round(bay / st.panelW));
+        const pw = bay / np;
+        for (let p = 0; p < np; p++) {
+          const sc = start + (p + 0.5) * pw;
+          slots.push({ P: 0, x: e.a[0] + e.ex * sc - e.nx * TH / 2, z: e.a[1] + e.ez * sc - e.nz * TH / 2, yaw: Math.atan2(e.nx, e.nz), w: pw, nx: e.nx, nz: e.nz, cls: cls[i], s: perim + sc, edge: i, k: slots.length });
+        }
+        if (kb < nb - 1) {
+          const sc = start + bay + ps / 2;
+          slots.push({ P: 1, corner: 0, x: e.a[0] + e.ex * sc - e.nx * (ps / 2 - PROT), z: e.a[1] + e.ez * sc - e.nz * (ps / 2 - PROT), yaw: Math.atan2(e.nx, e.nz), w: ps, nx: e.nx, nz: e.nz, cls: cls[i], s: perim + sc, edge: i });
+        }
+      }
+    }
+    perim += e.L;
+  }
+  const nS = slots.length;
+  B.ringW = new Float32Array(nS); B.ringX = new Float32Array(nS); B.ringZ = new Float32Array(nS);
+  slots.forEach((s, j) => { B.ringW[j] = s.P ? 5 : 1; B.ringX[j] = s.x; B.ringZ[j] = s.z; });
+  const archBits = st.arch * 2;
+  const isTall = st.type === 1;
+  const topRing = [];
+  const groundPanels = [];
+  for (let f = 0; f < F; f++) {
+    const ring = new Int32Array(nS);
+    const top = f === F - 1, ground = f === 0 && !parent;
+    const fh = floorH[f];
+    const h = fh + (top ? st.parapet : 0);
+    const y0 = baseY + floorY[f];
+    for (let j = 0; j < nS; j++) {
+      const s = slots[j];
+      let flags = (top ? 16 : 0) | (ground ? 128 : 0);
+      if (s.P) {
+        if (ground && s.cls === 0 && st.storefront) flags |= 8;
+        ring[j] = add({ type: T.PILLAR, floor: f, x: s.x, y: y0 + h / 2, z: s.z, q: qYaw(s.yaw), sx: ps, sy: h, sz: ps, style: st.type, flags, seed, u0: -s.s, y0, tint: st.tint });
+      } else {
+        let win = null, gtype = 0;
+        // towers clear their neighbours after a few storeys, so blind party walls only run that high
+        if (s.cls === 2 && !(isTall && f >= 3)) flags |= 64;
+        else if (ground && s.cls === 0 && st.storefront && s.w >= 2.0) {
+          const door = hashInt(src.order * 131 + j) % 9 === 0;
+          const sill = door ? 0.1 : isTall ? 0.5 : 0.55;
+          win = [s.w / 2, sill, s.w / 2 - (isTall ? 0.5 : 0.24), fh - sill - (isTall ? 1.0 : 1.05)];
+          flags |= 1 | 8; gtype = 1;
+        } else if (s.w >= 1.9 && (!ground || s.cls === 0 || (j % 2 === 0 && st.type !== 2) || (st.type === 2 && j % 3 === 0)) && !(st.type === 2 && !ground && j % 2 === 1 && s.cls !== 0)) {
+          if (isTall) { const sill = 1.0; win = [s.w / 2, sill, Math.min((s.w - 1.25) / 2, 1.35), fh - sill - 0.55]; gtype = 2; flags |= 1; }
+          else if (st.type === 3) { win = [s.w / 2, 1.05, Math.min(0.8, (s.w - 1.2) / 2), Math.min(fh - 2.0, 3.0)]; flags |= 1 | archBits; }
+          else if (st.type === 2) { win = [s.w / 2, 1.1, clamp((s.w - 1.6) / 2, 0.4, 1.0), Math.min(fh - 1.1 - 0.9, 1.5)]; flags |= 1; gtype = 2; }
+          else { const hw = clamp((s.w - 1.5) / 2, 0.42, s.w > 4.3 ? 0.95 : 0.74); win = [s.w / 2, 0.95, hw, Math.min(fh - 0.95 - 0.8, 2.25)]; flags |= 1 | archBits; }
+        }
+        if (st.belt && f >= 1) flags |= 32;
+        const id = add({ type: T.WALL, floor: f, x: s.x, y: y0 + h / 2, z: s.z, q: qYaw(s.yaw), sx: s.w, sy: h, sz: TH, style: st.type, flags, seed, u0: -s.s, y0, win, tint: st.tint });
+        ring[j] = id;
+        if (win && id >= 0) {
+          const off = TH / 2 - 0.2;
+          addGlass(id, s.x + s.nx * off, y0 + win[1] + win[3] / 2, s.z + s.nz * off, s.yaw, win[2] * 2, win[3], gtype, R());
+          if (ground && (flags & 8)) groundPanels.push({ id, s, win });
+        }
+      }
+      if (top) topRing.push(ring[j]);
+    }
+    B.ring.push(ring);
+  }
+  // ---- cornice on the parapet ----
+  if (st.cornice) {
+    const cy = B.topY - 0.5;
+    const ct = [st.tint[0] * 0.5 + 0.3, st.tint[1] * 0.5 + 0.28, st.tint[2] * 0.5 + 0.22];
+    for (let j = 0; j < nS; j++) {
+      const s = slots[j], host = B.ring[F - 1][j];
+      let id;
+      if (s.P && s.corner) id = add({ type: T.CORNICE, floor: F - 1, x: s.x, y: cy, z: s.z, q: qYaw(s.yaw), sx: ps + 0.74, sy: 0.46, sz: ps + 0.74, seed, u0: -s.s, tint: ct });
+      else {
+        const o = (s.P ? ps / 2 - PROT : TH / 2) + 0.21;
+        id = add({ type: T.CORNICE, floor: F - 1, x: s.x + s.nx * o, y: cy, z: s.z + s.nz * o, q: qYaw(s.yaw), sx: s.w, sy: 0.42, sz: 0.42, seed, u0: -s.s, tint: ct });
+      }
+      addDep(host, id);
+    }
+  }
+  // ---- awnings over storefront bays ----
+  if (st.awning && groundPanels.length) {
+    for (const gp of groundPanels) {
+      const s = gp.s, a = 0.4, d = 1.5;
+      const yTop = baseY + gp.win[1] + gp.win[3] + 0.3;
+      const o = TH / 2 + Math.cos(a) * d / 2 + 0.03;
+      const id = add({ type: T.AWNING, floor: 0, x: s.x + s.nx * o, y: yTop - Math.sin(a) * d / 2, z: s.z + s.nz * o, q: qMul(qYaw(s.yaw), qAxis(1, 0, 0, a)), sx: s.w - 0.08, sy: 0.06, sz: d, seed, u0: -s.s, tint: st.tint });
+      addDep(gp.id, id);
+    }
+  }
+  // ---- floor slabs + interior columns on a grid aligned to the longest edge ----
+  let le = E[0];
+  for (const e of E) if (e.L > le.L) le = e;
+  const ux = le.ex, uz = le.ez, vx = -uz, vz = ux;
+  const toU = (p) => p[0] * ux + p[1] * uz, toV = (p) => p[0] * vx + p[1] * vz;
+  const maxCell = clamp(Math.sqrt(polyArea(poly)) / 4.5, 4.5, 9);
+  const lines = (vals) => {
+    vals.sort((a, b) => a - b);
+    const m = [vals[0]];
+    for (const v of vals) if (v - m[m.length - 1] > 1.6) m.push(v);
+    m[m.length - 1] = vals[vals.length - 1];
+    const out = [];
+    for (let i = 0; i < m.length - 1; i++) {
+      const k = Math.max(1, Math.ceil((m[i + 1] - m[i]) / maxCell));
+      for (let j = 0; j < k; j++) out.push(m[i] + ((m[i + 1] - m[i]) * j) / k);
+    }
+    out.push(m[m.length - 1]);
+    return out;
+  };
+  const us = lines(poly.map(toU)), vs = lines(poly.map(toV));
+  const nu = us.length - 1, nv = vs.length - 1;
+  const cellIdx = new Int32Array(nu * nv).fill(-1);
+  const cells = [];
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const uc = (us[i] + us[i + 1]) / 2, vc = (vs[j] + vs[j + 1]) / 2;
+    if (pointInPoly(uc * ux + vc * vx, uc * uz + vc * vz, poly)) { cellIdx[i * nv + j] = cells.length; cells.push({ i, j }); }
+  }
+  const nC = cells.length;
+  const gyaw = Math.atan2(-uz, ux);
+  B.cellNbr = new Int32Array(nC * 4).fill(-1);
+  const cget = (i, j) => (i < 0 || j < 0 || i >= nu || j >= nv ? -1 : cellIdx[i * nv + j]);
+  const slotUV = slots.map((s) => [s.x * ux + s.z * uz, s.x * vx + s.z * vz]);
+  // interior columns at grid nodes fully surrounded by floor
+  const cols = [], colAt = new Map();
+  const stride = maxCell >= 7 ? 1 : 2;
+  for (let i = 1; i < nu; i++) for (let j = 1; j < nv; j++) {
+    if ((i % stride) || (j % stride)) continue;
+    if (cget(i - 1, j - 1) < 0 || cget(i, j - 1) < 0 || cget(i - 1, j) < 0 || cget(i, j) < 0) continue;
+    colAt.set(i * 1000 + j, cols.length);
+    cols.push({ u: us[i], v: vs[j] });
+  }
+  for (let f = 0; f < F; f++) {
+    const ic = new Int32Array(cols.length);
+    const y0 = baseY + floorY[f];
+    cols.forEach((c, k) => {
+      ic[k] = add({ type: T.PILLAR, floor: f, x: c.u * ux + c.v * vx, y: y0 + floorH[f] / 2, z: c.u * uz + c.v * vz, q: qYaw(gyaw), sx: 0.6, sy: floorH[f], sz: 0.6, style: st.type, flags: 256, seed, y0, tint: st.tint });
+    });
+    B.icol.push(ic);
+  }
+  cells.forEach((c, k) => {
+    const L = cget(c.i - 1, c.j), Rr = cget(c.i + 1, c.j), D = cget(c.i, c.j - 1), U = cget(c.i, c.j + 1);
+    B.cellNbr[k * 4] = L; B.cellNbr[k * 4 + 1] = Rr; B.cellNbr[k * 4 + 2] = D; B.cellNbr[k * 4 + 3] = U;
+    const ins = 0.2;
+    c.u0 = us[c.i] + (L < 0 ? ins : 0); c.u1 = us[c.i + 1] - (Rr < 0 ? ins : 0);
+    c.v0 = vs[c.j] + (D < 0 ? ins : 0); c.v1 = vs[c.j + 1] - (U < 0 ? ins : 0);
+    const an = [];
+    for (let s = 0; s < nS; s++) {
+      const p = slotUV[s];
+      if (p[0] > us[c.i] - 1.4 && p[0] < us[c.i + 1] + 1.4 && p[1] > vs[c.j] - 1.4 && p[1] < vs[c.j + 1] + 1.4) an.push(s);
+    }
+    B.cellAnch.push(Int32Array.from(an));
+    const ac = [];
+    for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const q = colAt.get((c.i + di) * 1000 + (c.j + dj)); if (q !== undefined) ac.push(q); }
+    B.cellAnchC.push(Int32Array.from(ac));
+  });
+  for (let f = 0; f < F; f++) {
+    const ids = new Int32Array(nC);
+    const level = baseY + floorY[f] + floorH[f];
+    const roof = f === F - 1;
+    cells.forEach((c, k) => {
+      const uc = (c.u0 + c.u1) / 2, vc = (c.v0 + c.v1) / 2;
+      ids[k] = add({ type: T.SLAB, floor: f, x: uc * ux + vc * vx, y: level - 0.165, z: uc * uz + vc * vz, q: qYaw(gyaw), sx: c.u1 - c.u0, sy: 0.3, sz: c.v1 - c.v0, style: st.type, flags: roof ? 16 : 0, seed, u0: uc, w0: vc, tint: st.tint });
+    });
+    B.slab.push(ids);
+  }
+  for (let f = 0; f < F; f++) {
+    let cap = cols.length * 5;
+    for (let j = 0; j < nS; j++) cap += B.ringW[j];
+    B.origCap[f] = cap;
+  }
+  // ---- rooftop mechanical units ----
+  if (!st.tile && nC > 2 && R() < 0.7 && !B.noRoofUnits) {
+    const k = 1 + Math.floor(R() * Math.min(3, nC / 4));
+    for (let i = 0; i < k; i++) {
+      const ci = Math.floor(R() * nC), c = cells[ci];
+      const w = Math.min(1.4 + R() * 2.2, (c.u1 - c.u0) * 0.7), d = Math.min(1.2 + R() * 2.0, (c.v1 - c.v0) * 0.7), h = 1.0 + R() * 1.4;
+      const uc = (c.u0 + c.u1) / 2, vc = (c.v0 + c.v1) / 2;
+      const id = add({ type: T.METAL, floor: F - 1, x: uc * ux + vc * vx, y: roofY + h / 2 - 0.015, z: uc * uz + vc * vz, q: qYaw(gyaw), sx: w, sy: h, sz: d, seed: R(), tint: lin(0.6, 0.6, 0.58) });
+      addDep(B.slab[F - 1][ci], id);
+    }
+  }
+  B.frame = { ux, uz, vx, vz, us, vs, gyaw };
+  B.slots = slots; B.roofY = roofY; B.floorH = floorH; B.floorY = floorY; B.E = E;
+  B.addSeg = add;
+  B.segIds = segIds;
+  return B;
+}
+
+// Spanish Revival roof: terracotta barrel tiles on a low gable with stepped mission parapets.
+function addTileRoof(B, R) {
+  const { ux, uz, vx, vz, us, vs, gyaw } = B.frame;
+  const u0 = us[0], u1 = us[us.length - 1], v0 = vs[0], v1 = vs[vs.length - 1];
+  const L = u1 - u0 + 1.2, W = v1 - v0 + 2.0;
+  const uc = (u0 + u1) / 2, vc = (v0 + v1) / 2;
+  const pitch = 0.44, rise = (W / 2) * Math.tan(pitch), slope = W / 2 / Math.cos(pitch);
+  const eave = B.roofY + 0.18;
+  const nL = Math.max(2, Math.round(L / 3.3)), rows = 2;
+  const top = B.ring[B.F - 1];
+  const nearestTop = (x, z) => { let b = -1, bd = 1e9; B.slots.forEach((s, j) => { const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; b = top[j]; } }); return b; };
+  const tint = lin(0.72, 0.36, 0.2);
+  for (const side of [-1, 1]) {
+    const yawS = side > 0 ? gyaw : gyaw + Math.PI;
+    for (let i = 0; i < nL; i++) for (let r = 0; r < rows; r++) {
+      const along = uc - L / 2 + ((i + 0.5) * L) / nL;
+      const a = ((r + 0.5) * (W / 2)) / rows;
+      const v = vc + side * a;
+      const y = eave + rise * (1 - a / (W / 2));
+      const x = along * ux + v * vx, z = along * uz + v * vz;
+      const id = B.addSeg({ type: T.TILE, floor: B.F - 1, x, y, z, q: qMul(qYaw(yawS), qAxis(1, 0, 0, pitch)), sx: L / nL, sy: 0.16, sz: slope / rows + 0.02, seed: R(), u0: along * side, w0: a / Math.cos(pitch), tint });
+      addDep(nearestTop(x, z), id);
+    }
+  }
+  // stepped mission gables at both ends + a cross gable over the entrance
+  const gable = (cu, cv, yaw, width, height) => {
+    const steps = [[1.0, 0.42], [0.68, 0.34], [0.36, 0.34]];
+    let y = B.roofY;
+    for (const [wk, hk2] of steps) {
+      const h = height * hk2;
+      const x = cu * ux + cv * vx, z = cu * uz + cv * vz;
+      const id = B.addSeg({ type: T.WALL, floor: B.F - 1, x, y: y + h / 2, z, q: qYaw(yaw), sx: width * wk, sy: h, sz: 0.42, style: 3, flags: 16, seed: 0.3, u0: 0, y0: y, tint: B.style.tint });
+      addDep(nearestTop(x, z), id);
+      y += h;
+    }
+  };
+  const gh = rise + 1.5;
+  gable(u0 + 0.2, vc, gyaw - Math.PI / 2, v1 - v0, gh);
+  gable(u1 - 0.2, vc, gyaw + Math.PI / 2, v1 - v0, gh);
+  // which long side faces the street? put the cross gable there (both if unknown)
+  for (const side of [-1, 1]) gable(uc, side > 0 ? v1 - 0.2 : v0 + 0.2, side > 0 ? gyaw : gyaw + Math.PI, Math.min(9, (u1 - u0) * 0.22), gh * 0.9);
+}
+
+// Vertical neon blade sign + marquee canopy on the theatre's street facade.
+function addTheaterSign(B, scene) {
+  let best = null, bl = 0;
+  B.E.forEach((e, i) => {
+    if (B.cls[i] !== 0) return;
+    const mx = (e.a[0] + e.b[0]) / 2 + e.nx * 8, mz = (e.a[1] + e.b[1]) / 2 + e.nz * 8;
+    const r = nearestRoad(mx, mz, true);
+    const bonus = r && /cypress/i.test(r.s.name) ? 100 : 0;
+    if (e.L + bonus > bl) { bl = e.L + bonus; best = e; }
+  });
+  if (!best) { best = B.E[0]; for (const e of B.E) if (e.L > best.L) best = e; }
+  const e = best;
+  const mx = (e.a[0] + e.b[0]) / 2, mz = (e.a[1] + e.b[1]) / 2;
+  const yaw = Math.atan2(e.nx, e.nz);
+  const hostAt = (f, x, z) => { let b = -1, bd = 1e9; B.slots.forEach((s, j) => { const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; b = B.ring[Math.min(f, B.F - 1)][j]; } }); return b; };
+  const mw = Math.min(e.L - 1.5, 9.5), md = 3.4;
+  const my = B.baseY + B.floorH[0] - 0.25;
+  const mId = B.addSeg({ type: T.MARQUEE, floor: 0, x: mx + e.nx * (md / 2 + 0.08), y: my, z: mz + e.nz * (md / 2 + 0.08), q: qYaw(yaw), sx: mw, sy: 1.1, sz: md, seed: 0.5, tint: [1, 1, 1] });
+  addDep(hostAt(0, mx, mz), mId);
+  const sh = Math.max(9.5, B.height - 4.2), sd = 1.7;
+  const sy = my + 0.9 + sh / 2;
+  const sId = B.addSeg({ type: T.SIGN, floor: 1, x: mx + e.nx * (sd / 2 + 0.12), y: sy, z: mz + e.nz * (sd / 2 + 0.12), q: qYaw(yaw), sx: 0.55, sy: sh, sz: sd, seed: 0.7, tint: [1, 1, 1] });
+  addDep(hostAt(1, mx, mz), sId);
+  const light = new THREE.PointLight(0xffb060, 0, 34, 1.6);
+  light.position.set(mx + e.nx * 3.4, my - 1.2, mz + e.nz * 3.4);
+  scene.add(light);
+  city.landmarks.theater = { x: mx, z: mz, nx: e.nx, nz: e.nz, name: B.name, bld: B.idx, signSeg: sId, marqueeSeg: mId, light, signY: sy, signH: sh };
+}
+
+function makeSignTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 1024;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#000'; c.fillRect(0, 0, 1024, 1024);
+  c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  const word = 'PARAMOUNT';
+  c.font = '900 92px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif';
+  const top = 70, cell = (1024 - 2 * top) / word.length;
+  for (let i = 0; i < word.length; i++) c.fillText(word[i], 128, top + cell * (i + 0.5));
+  c.font = '900 66px "Arial Black", Impact, Arial, sans-serif';
+  c.fillText('NOW SHOWING \u2605 GIANT \u2605', 256 + 384, 1024 - 64);
+  // fourteen storefront signboard rows (768 x 64 px each) to the right of the blade sign
+  const shops = ['ABILENE DRUG CO.', 'WESTERN WEAR', 'CYPRESS ST. CAFE', 'HARDWARE & FEED', 'BOOTS & SADDLES', 'FRONTIER BANK', 'DRY GOODS', 'LONE STAR BAKERY', 'BARBER SHOP', 'T&P LUNCH ROOM', 'MERCANTILE CO.', 'FURNITURE', 'PINE ST. RECORDS', 'JEWELERS'];
+  for (let r = 0; r < shops.length; r++) {
+    c.font = (r % 3 === 1 ? 'italic ' : '') + '700 44px ' + (r % 2 ? 'Georgia, "Times New Roman", serif' : '"Arial Black", "Helvetica Neue", Arial, sans-serif');
+    const w = c.measureText(shops[r]).width, k = Math.min(1, 640 / w);
+    c.save(); c.translate(256 + 384, r * 64 + 33); c.scale(k, 1); c.fillText(shops[r], 0, 0); c.restore();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  return tex;
+}
+export { makeSignTexture };
+
+// Inset a convex-ish quad footprint for a tower's stepped crown.
+function insetPoly(poly, d) {
+  const n = poly.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = poly[(i + n - 1) % n], b = poly[i], c = poly[(i + 1) % n];
+    const e1x = b[0] - a[0], e1z = b[1] - a[1], e2x = c[0] - b[0], e2z = c[1] - b[1];
+    const l1 = Math.hypot(e1x, e1z), l2 = Math.hypot(e2x, e2z);
+    const n1x = e1z / l1, n1z = -e1x / l1, n2x = e2z / l2, n2z = -e2x / l2;
+    const k = d / Math.max(1 + n1x * n2x + n1z * n2z, 0.4);
+    out.push([b[0] - (n1x + n2x) * k, b[1] - (n1z + n2z) * k]);
+  }
+  return out;
+}
+
+function buildBuildings(scene) {
+  const lm = city.landmarks;
+  // landmark detection (by name, else by proximity to the real-world location)
+  let depot = city.blds.find((b) => /depot|texas (and|&) pacific|t ?& ?p\b/i.test(b.tags.name || '') || b.tags.building === 'train_station' || b.tags.railway === 'station');
+  let theater = city.blds.find((b) => /paramount/i.test(b.tags.name || '')) || city.blds.find((b) => b.tags.amenity === 'theatre' || b.tags.amenity === 'cinema');
+  if (!theater) {
+    // closest mid-size building fronting Cypress Street
+    let bd = 1e9;
+    for (const b of city.blds) {
+      if (b.area < 250 || b.area > 2500) continue;
+      const r = nearestRoad(b.cx, b.cz, true);
+      const onCy = r && /cypress/i.test(r.s.name);
+      const d = Math.hypot(b.cx - (-20), b.cz - (-300)) - (onCy ? 400 : 0);
+      if (d < bd) { bd = d; theater = b; }
+    }
+  }
+  if (!depot) {
+    // closest long building next to the rail corridor north side
+    let bd = 1e9;
+    for (const b of city.blds) {
+      if (b === theater) continue;
+      const w = b.maxx - b.minx, d = b.maxz - b.minz;
+      if (Math.max(w, d) < 28 || b.area > 1600) continue;
+      let rd = 1e9;
+      for (const r of city.rails) for (let i = 0; i < r.length - 1; i++) rd = Math.min(rd, distSeg(b.cx, b.cz, r[i][0], r[i][1], r[i + 1][0], r[i + 1][1]));
+      const sc = rd + Math.hypot(b.cx + 90, b.cz + 20) * 0.15;
+      if (rd < 60 && sc < bd) { bd = sc; depot = b; }
+    }
+  }
+  if (depot) depot.isDepot = true;
+  if (theater && theater !== depot) theater.isTheater = true;
+
+  // rough segment budget so absurdly dense data cannot blow the instance cap
+  let est = 0;
+  for (const b of city.blds) {
+    let per = 0;
+    for (let i = 0; i < b.poly.length; i++) { const q = b.poly[(i + 1) % b.poly.length]; per += Math.hypot(q[0] - b.poly[i][0], q[1] - b.poly[i][1]); }
+    b.per = per;
+    est += (per / 3.5 + b.poly.length) * 3 + (b.area / 36) * 3;
+  }
+  const scale = est > 105000 ? est / 105000 : 1;
+
+  for (const b of city.blds) {
+    const R = rng(hashInt((b.id | 0) ^ 0x9e3779b9) + b.order * 7919);
+    let F = inferLevels(b, R);
+    if (b.isDepot) F = 1;
+    if (b.isTheater) F = Math.max(F, 3);
+    const st = pickStyle(b, F, R);
+    if (scale > 1) st.panelW *= Math.min(scale, 2.2);
+    const cls = classifyEdges(b);
+    b.levels = F;
+    // tall towers step back near the top
+    let crown = 0;
+    if (F >= 8 && b.poly.length === 4 && Math.min(b.maxx - b.minx, b.maxz - b.minz) > 17) crown = Math.max(1, Math.round(F * 0.16));
+    const B = genBuilding(b, b.poly, 0, F - crown, st, cls, null, R);
+    B.cls = cls;
+    if (crown) {
+      const st2 = Object.assign({}, st, { parapet: 1.2 });
+      const C = genBuilding(b, insetPoly(b.poly, 3.2), B.roofY, crown, st2, new Uint8Array(4).fill(1), B, R);
+      C.cls = new Uint8Array(4).fill(1);
+      B.totalHeight = C.topY;
+    } else B.totalHeight = B.topY;
+    if (st.tile) addTileRoof(B, R);
+    if (b.isTheater) addTheaterSign(B, scene);
+    if (b.isDepot) lm.depot = { x: b.cx, z: b.cz, name: B.name, bld: B.idx };
+  }
+  for (const B of buildings) { B.segs = Int32Array.from(B.segIds); delete B.segIds; delete B.addSeg; }
+  // tallest building (for HUD / tests)
+  let tall = null;
+  for (const B of buildings) if (!B.parent && (!tall || B.totalHeight > tall.totalHeight)) tall = B;
+  if (tall) lm.tallest = { x: tall.cx, z: tall.cz, h: tall.totalHeight, name: tall.name, bld: tall.idx };
+}
+
+// low-rise context blocks outside the destructible core so the town doesn't end at the query radius
+function buildContext() {
+  const R = rng(4242);
+  const cols = [...RED, ...BUFF, ...PAINT];
+  let n = 0;
+  for (let gx = -660; gx <= 660; gx += 58) for (let gz = -660; gz <= 660; gz += 58) {
+    const x = gx + (R() - 0.5) * 26, z = gz + (R() - 0.5) * 26;
+    const d = Math.hypot(x, z);
+    if (d < RADIUS + 95 || d > 690 || R() < 0.3) continue;
+    const w = 10 + R() * 24, dp = 10 + R() * 22, h = 4 + R() * R() * 9;
+    let bad = false;
+    for (const [ox, oz] of [[0, 0], [-w / 2, -dp / 2], [w / 2, -dp / 2], [-w / 2, dp / 2], [w / 2, dp / 2], [0, -dp / 2], [0, dp / 2], [-w / 2, 0], [w / 2, 0]]) {
+      if (onRoad(x + ox, z + oz, 4) || onRail(x + ox, z + oz, 7) || insideBuilding(x + ox, z + oz, 3)) { bad = true; break; }
+    }
+    if (bad) continue;
+    addSeg({ type: T.CONTEXT, x, y: h / 2, z, q: [0, 0, 0, 1], sx: w, sy: h, sz: dp, seed: R(), tint: lin(...cols[Math.floor(R() * cols.length)]) });
+    city.context.push([x, z, w / 2, dp / 2]);
+    n++;
+  }
+  city.contextCount = n;
+}
+
+export function buildCity(scene, map, renderer, onStatus) {
+  prepare(map);
+  findIntersections();
+  onStatus('Paving streets…');
+  buildGround(scene, map, renderer);
+  buildRails(scene);
+  buildMarkings(scene);
+  onStatus('Raising ' + city.blds.length + ' buildings…');
+  buildBuildings(scene);
+  buildContext();
+  finishGlass(scene);
+  city.parking = map.parking;
+  city.treesHint = map.trees;
+  city.source = map.source;
+}

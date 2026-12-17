@@ -1,0 +1,578 @@
+// Shared GLSL snippets (all procedural: no image textures anywhere).
+export const NOISE = /* glsl */ `
+#define S3(r,g,b) pow(vec3(r,g,b), vec3(2.2))
+float hash11(float p){p=fract(p*.1031);p*=p+33.33;p*=p+p;return fract(p);}
+float hash21(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+vec2 hash22(vec2 p){vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));p3+=dot(p3,p3.yzx+33.33);return fract((p3.xx+p3.yz)*p3.zy);}
+float hash31(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vnoise(p);p=p*2.03+vec2(17.1,9.7);a*=.5;}return s;}
+// distance to the nearest Voronoi cell border: a network of straight-ish fracture lines
+float crackV(vec2 p){
+  vec2 ip=floor(p), fp=fract(p); float d1=8., d2=8.;
+  for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+    vec2 o=vec2(float(i),float(j)); vec2 r=o+hash22(ip+o)-fp; float d=dot(r,r);
+    if(d<d1){ d2=d1; d1=d; } else if(d<d2) d2=d;
+  }
+  return sqrt(d2)-sqrt(d1);
+}
+`;
+
+// Golden-hour West Texas sky. uSunDir points toward the sun, uHaze is the dusty horizon/fog colour.
+export const SKYFN = /* glsl */ `
+uniform vec3 uSunDir;
+uniform vec3 uHaze;
+vec3 skyCol(vec3 d){
+  float t=clamp(d.y,0.,1.);
+  vec3 zen=S3(0.13,0.30,0.62), mid=S3(0.46,0.62,0.80), hor=S3(1.0,0.80,0.56);
+  vec3 c=mix(hor,mid,smoothstep(0.0,0.24,t));
+  c=mix(c,zen,smoothstep(0.14,0.8,t));
+  float sd=max(dot(d,uSunDir),0.);
+  c+=S3(1.0,0.74,0.44)*pow(sd,6.)*0.40*(1.-0.8*t);
+  c+=S3(1.0,0.82,0.55)*pow(sd,48.)*0.9;
+  c=mix(c,uHaze,smoothstep(0.16,0.0,d.y));
+  return c;
+}
+`;
+
+export const FOGFN = /* glsl */ `
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+vec3 applyFog(vec3 c, float dist){
+  float f=1.-exp(-uFogDensity*uFogDensity*dist*dist);
+  return mix(c,uFogColor,f);
+}
+`;
+
+// Derivative-based bump (same maths as three's bumpmap chunk) usable with procedural heights.
+export const BUMPFN = /* glsl */ `
+vec3 perturbBump(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDir){
+  vec3 vSigmaX=dFdx(surf_pos), vSigmaY=dFdy(surf_pos);
+  float px=0.8*max(length(vSigmaX),length(vSigmaY)); dHdxy=clamp(dHdxy,vec2(-px),vec2(px));
+  vec3 R1=cross(vSigmaY,surf_norm), R2=cross(surf_norm,vSigmaX);
+  float fDet=dot(vSigmaX,R1)*faceDir;
+  vec3 vGrad=sign(fDet)*(dHdxy.x*R1+dHdxy.y*R2);
+  return normalize(abs(fDet)*surf_norm-vGrad);
+}
+`;
+
+// ------------------------------------------------------------------------------------------
+// Destructible building segments: one instanced unit box, shaded per "kind".
+// ------------------------------------------------------------------------------------------
+export const SEG_VERT_PARS = /* glsl */ `
+attribute vec4 aInfo;   // kind, style, flags, seed
+attribute vec4 aUV;     // u offset along wall, base height, damage, spare
+attribute vec4 aWin;    // window: centre u, sill v, half width, height (panel-local metres)
+attribute vec3 aTint;
+varying vec3 vLp; varying vec3 vLn; varying vec3 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
+float segHash(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+`;
+export const SEG_VERT = /* glsl */ `
+{
+  vec3 sz=max(vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz)),vec3(1e-5));
+  int kd=int(aInfo.x+0.5);
+  if(kd==4||kd==5){
+    // irregular rubble: jitter the 8 box corners per instance
+    vec3 j=vec3(segHash(position*7.3+aInfo.w*19.),segHash(position*5.1+aInfo.w*31.+3.),segHash(position*9.7+aInfo.w*7.+5.))-0.5;
+    transformed+=j*0.42;
+  }
+  vSz=sz; vLp=transformed*sz; vLn=normal; vInfo=aInfo; vUVo=aUV; vWin=aWin; vTint=aTint;
+  mat3 Rm=mat3(instanceMatrix[0].xyz/sz.x,instanceMatrix[1].xyz/sz.y,instanceMatrix[2].xyz/sz.z);
+  vCamL=(cameraPosition-instanceMatrix[3].xyz)*Rm;
+}
+`;
+
+export const SEG_FRAG_PARS = /* glsl */ `
+varying vec3 vLp; varying vec3 vLn; varying vec3 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
+uniform float uTime;
+uniform sampler2D uSignTex;
+vec3 sAlbedo; float sRough; float sBump; vec3 sEmis; float sAO;
+
+bool fb(float f,float bit){return mod(floor(f/bit+0.001),2.0)>0.5;}
+float det2(vec2 p){vec2 q=p/vec2(0.22,0.078);vec2 fw=fwidth(q);return 1.0-smoothstep(0.10,0.42,max(fw.x,fw.y));}
+// 1 while a periodic pattern (phase in cycles) is resolvable, fading to 0 before it can alias into moire
+float aaf(float ph){return 1.0-smoothstep(0.22,0.55,fwidth(ph));}
+float detN(vec2 p,float scale){vec2 fw=fwidth(p*scale);return 1.0-smoothstep(0.25,0.9,max(fw.x,fw.y));}
+
+vec3 brickTex(vec2 p,vec3 base,float seed,float dt,out float h){
+  vec2 q=p/vec2(0.22,0.078);
+  float row=floor(q.y); q.x+=0.5*mod(row,2.0);
+  vec2 id=floor(q), f=fract(q);
+  float r1=hash21(id+seed*37.), r2=hash21(id*1.7+3.1+seed*11.);
+  vec2 bw=fwidth(p/vec2(0.22,0.078));
+  float ex=max(0.04,bw.x*1.2), ey=max(0.11,bw.y*1.2);
+  float mx=smoothstep(0.,ex,f.x)*smoothstep(0.,ex,1.-f.x);
+  float my=smoothstep(0.,ey,f.y)*smoothstep(0.,ey,1.-f.y);
+  float m=mx*my;
+  vec3 bc=base*(0.70+0.55*r1);
+  bc=mix(bc,bc*vec3(0.52,0.48,0.52),step(0.89,r2));
+  bc=mix(bc,bc*vec3(1.28,1.14,1.0),step(r2,0.07));
+  float grain=vnoise(p*83.)*0.5+vnoise(p*29.)*0.5;
+  bc*=0.86+0.28*grain;
+  vec3 mortar=S3(0.63,0.59,0.52)*(0.85+0.3*vnoise(p*37.));
+  vec3 detailed=mix(mortar,bc,m);
+  vec3 avg=mix(mortar,base*0.97,0.80);
+  h=m*(0.007+0.003*grain)*dt;
+  return mix(avg,detailed,dt);
+}
+vec3 limestone(vec2 p,float seed){
+  float n=fbm(p*1.7+seed*9.);
+  vec3 c=mix(S3(0.69,0.64,0.54),S3(0.86,0.81,0.70),n);
+  return c*(0.92+0.12*vnoise(p*26.));
+}
+vec3 concreteTex(vec2 p){
+  float n=fbm(p*1.3);
+  vec3 c=mix(S3(0.50,0.49,0.46),S3(0.68,0.66,0.61),n);
+  c*=0.9+0.16*vnoise(p*40.);
+  return c;
+}
+vec3 accentCol(float s){
+  float k=floor(fract(s*5.37)*6.0);
+  // painted trim: kept light enough that it still shows colour on the shaded side of the street
+  if(k<0.5) return S3(0.20,0.40,0.31);
+  if(k<1.5) return S3(0.52,0.17,0.14);
+  if(k<2.5) return S3(0.20,0.30,0.47);
+  if(k<3.5) return S3(0.30,0.29,0.28);
+  if(k<4.5) return S3(0.22,0.46,0.47);
+  return S3(0.62,0.45,0.19);
+}
+float winSD(vec2 p,float arch){
+  float cx=vWin.x,y0=vWin.y,hw=vWin.z,wh=vWin.w;
+  vec2 q=vec2(abs(p.x-cx),p.y-y0);
+  if(arch<0.5) return max(q.x-hw,max(-q.y,q.y-wh));
+  float rise=arch<1.5?hw*0.38:hw;
+  float spring=wh-rise;
+  float R=(hw*hw+rise*rise)/(2.*rise);
+  float dc=length(q-vec2(0.,wh-R))-R;
+  float dbox=max(q.x-hw,max(-q.y,q.y-spring));
+  float dtop=max(dc,max(q.x-hw,spring-q.y));
+  return min(dbox,dtop);
+}
+// pseudo lettering for shop fascias
+float fauxText(vec2 p,float seed){
+  // p.x in glyph cells, p.y in 0..1 of line height
+  float cell=floor(p.x);
+  float word=hash21(vec2(floor(cell/7.),seed*91.));
+  float on=step(0.28,hash21(vec2(cell,seed*53.)))*step(0.2,word);
+  vec2 f=vec2(fract(p.x),p.y);
+  float inside=step(0.16,f.x)*step(f.x,0.84)*step(0.,f.y)*step(f.y,1.);
+  vec2 sub=floor(vec2((f.x-0.16)/0.68*3.,f.y*5.));
+  float g=step(0.38,hash21(sub+cell*7.3+seed*17.));
+  g=max(g,step(sub.x,0.5));
+  return on*inside*g;
+}
+
+void wallFront(vec2 uv,vec2 g,vec3 vdir){
+  float w=vSz.x,h=vSz.y; float fl=vInfo.z; float seed=vInfo.w; int style=int(vInfo.y+0.5);
+  bool hasWin=fb(fl,1.); float arch=mod(floor(fl/2.+0.001),4.);
+  bool store=fb(fl,8.),top=fb(fl,16.),belt=fb(fl,32.),party=fb(fl,64.),groundF=fb(fl,128.);
+  vec3 accent=accentCol(seed);
+  float sd=hasWin?winSD(uv,arch):10.;
+  if(sd<0.){
+    vec2 p2=uv-vdir.xy/max(abs(vdir.z),0.05)*0.20;
+    if(winSD(p2,arch)<0.) discard;
+    vec3 rc=store?accent*0.75:((style==1||style==2)?limestone(uv,seed)*0.8:vTint*0.7);
+    sAlbedo=rc*(0.8+0.2*vnoise(uv*23.)); sAO=0.55; sRough=0.9; sBump=0.; return;
+  }
+  float dt=det2(g);
+  float bh=0.; float bump=0.;
+  vec3 trim=limestone(g,seed);
+  vec3 col;
+  float cx=vWin.x,yb=vWin.y,hw=vWin.z,wh=vWin.w;
+  float ax=abs(uv.x-cx);
+  float t=h-uv.y;
+  if(style==1){
+    // ---- art-deco mid-century tower: buff brick infill, limestone piers, terracotta spandrels
+    col=brickTex(g,vTint,seed,dt,bh); bump=bh;
+    if(groundF){
+      vec2 a=g/vec2(0.92,0.46); a.x+=0.5*mod(floor(a.y),2.);
+      vec2 af=fract(a); float j=mix(1.,smoothstep(0.,0.03,af.x)*smoothstep(0.,0.05,af.y),detN(a,1.));
+      col=trim*(0.80+0.2*j); bump=0.01*j;
+    }
+    if(hasWin&&!groundF){
+      float sp=step(ax,hw)*step(uv.y,yb-0.06)*step(0.14,uv.y);
+      float ch=mix(0.5,abs(fract((uv.y+ax*0.8)/0.30)-0.5)*2.,aaf((uv.y+ax*0.8)/0.30));
+      vec3 tc=mix(S3(0.47,0.23,0.15),S3(0.70,0.40,0.25),smoothstep(0.25,0.75,ch));
+      tc*=0.88+0.2*vnoise(uv*30.);
+      float med=smoothstep(0.24,0.20,length(vec2(ax,uv.y-yb*0.5)));
+      tc=mix(tc,S3(0.80,0.70,0.45),med*0.8);
+      col=mix(col,tc,sp); bump=mix(bump,0.012*ch+0.02*med,sp);
+      float lin=step(ax,hw+0.05)*step(yb+wh,uv.y)*step(uv.y,yb+wh+0.22);
+      float sil=step(ax,hw+0.05)*step(yb-0.07,uv.y)*step(uv.y,yb);
+      col=mix(col,trim,max(lin,sil)); bump+=0.015*max(lin,sil);
+    }
+    float pier=max(step(uv.x,0.46),step(w-0.46,uv.x));
+    float flute=cos(uv.x*48.)*aaf(uv.x*7.64);
+    col=mix(col,trim*(0.93+0.07*flute),pier); bump=mix(bump,0.05+0.012*flute,pier);
+    if(top){
+      float crown=step(t,1.5);
+      float fin=mix(0.5,step(0.5,fract(g.x/0.62)),aaf(g.x/0.62));
+      float stepb=step(t,0.9);
+      vec3 cc=trim*(0.86+0.14*fin);
+      cc=mix(cc,S3(0.66,0.36,0.22),step(0.9,t)*step(t,1.25)*fin);
+      col=mix(col,cc,crown); bump=mix(bump,0.03*fin+0.03*stepb,crown);
+    }
+  } else if(style==2){
+    // ---- plain painted block / stucco utilitarian building
+    float n=fbm(g*1.4+seed*5.);
+    col=vTint*(0.86+0.22*n);
+    vec2 cb=g/vec2(0.40,0.20); cb.x+=0.5*mod(floor(cb.y),2.);
+    vec2 cf=fract(cb); float cj=smoothstep(0.,0.03,cf.x)*smoothstep(0.,0.06,cf.y);
+    float cdt=detN(g,5.);
+    col*=mix(1.0,0.88+0.12*cj,cdt*0.8); bump=0.004*cj*cdt;
+    if(hasWin){ float fr=step(sd,0.10); col=mix(col,vTint*0.66*(0.9+0.1*n),fr); bump+=0.02*fr; }
+    if(top){ float cop=step(t,0.14); col=mix(col,concreteTex(g)*1.05,cop); bump+=0.02*cop; }
+  } else {
+    // ---- historic commercial brick (0), depot (3), theatre (4)
+    col=brickTex(g,vTint,seed,dt,bh); bump=bh;
+    if(party){
+      // faded painted ghost sign on blank party walls
+      float gs=smoothstep(0.52,0.62,fbm(g*0.09+seed*40.))*step(0.5,fract(seed*3.3));
+      col=mix(col,mix(col,S3(0.80,0.76,0.66),0.42),gs*(0.6+0.4*vnoise(g*3.)));
+    }
+    if(hasWin&&!store){
+      float useStone=step(0.42,fract(seed*7.31));
+      if(style!=0) useStone=1.;
+      vec3 hc=mix(vTint*0.60,trim,useStone);
+      float sill=step(ax,hw+0.14)*step(yb-0.15,uv.y)*step(uv.y,yb);
+      float head;
+      if(arch<0.5){
+        head=step(ax,hw+0.17)*step(yb+wh,uv.y)*step(uv.y,yb+wh+0.25);
+        float vj=step(0.12,fract(uv.x/0.115)); hc*=0.8+0.2*vj;
+      } else {
+        float rise=arch<1.5?hw*0.38:hw;
+        head=step(sd,0.19)*step(yb+wh-rise-0.03,uv.y);
+        float ang=atan(uv.x-cx,uv.y-(yb+wh-rise)); float vj=step(0.14,fract(ang*3.2)); hc*=0.8+0.2*vj;
+      }
+      float key=(arch>0.5)?step(ax,0.10+0.05*max(uv.y-(yb+wh),0.))*step(yb+wh-0.05,uv.y)*step(uv.y,yb+wh+0.32):0.;
+      col=mix(col,trim,sill); bump+=0.03*sill;
+      col=mix(col,hc,head); bump+=0.014*head;
+      col=mix(col,trim*1.06,key); bump+=0.03*key;
+      if(style==3){ float wt=step(uv.y,yb-0.15)*step(yb-0.32,uv.y); col=mix(col,trim,wt); bump+=0.02*wt; }
+    }
+    if(belt){ float bl=step(uv.y,0.2); col=mix(col,trim,bl); bump+=0.022*bl; }
+    if(style==3&&groundF){ float wt=step(uv.y,0.75); col=mix(col,trim*0.92,wt); bump+=0.02*wt; }
+    if(store){
+      // cast-iron storefront: piers, bulkhead, signboard fascia with lettering
+      float above=step(yb+wh,uv.y);
+      float fas=step(yb+wh+0.08,uv.y)*step(uv.y,yb+wh+0.82);
+      float below=step(uv.y,yb);
+      float side=step(hw,ax)*(1.-above)*(1.-below);
+      vec3 paint=accent*(0.85+0.3*vnoise(uv*9.+seed));
+      float pan=smoothstep(0.0,0.03,abs(fract(uv.x/0.9)-0.5)-0.08)*step(0.1,uv.y)*step(uv.y,yb-0.1);
+      col=mix(col,paint*(0.7+0.3*pan),below); bump=mix(bump,0.012*pan,below);
+      float fl2=cos(uv.x*70.)*aaf(uv.x*11.14);
+      col=mix(col,paint*(0.9+0.1*fl2),side); bump=mix(bump,0.02+0.006*fl2,side);
+      vec3 board=mix(accent*0.55,S3(0.85,0.80,0.66),step(0.55,fract(seed*9.7)));
+      vec3 ink=mix(S3(0.92,0.80,0.42),S3(0.10,0.09,0.08),step(0.55,fract(seed*9.7)));
+      float sw=max(w-0.4,1.0); float sth=min(0.48,sw/7.4);
+      float sx=(uv.x-0.5*(w-sw))/sw; float ty=(uv.y-(yb+wh+0.45-0.5*sth))/sth;
+      float pid=floor((g.x-uv.x)*2.+0.5);
+      float srow=mod(pid*5.+floor(seed*97.),14.);
+      vec2 sgr=vec2(sx*0.75,ty*0.0625);
+      float txt=textureGrad(uSignTex,vec2(0.25+clamp(sx,0.,1.)*0.75,1.-(srow+1.-clamp(ty,0.02,0.98))*0.0625),dFdx(sgr),dFdy(sgr)).r*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
+      float brd=step(uv.y,yb+wh+0.13)+step(yb+wh+0.77,uv.y);
+      vec3 fc=mix(board,ink,max(txt,brd*0.6));
+      col=mix(col,fc,fas); bump=mix(bump,0.02,fas);
+      float lin=above*(1.-fas)*step(uv.y,yb+wh+0.08);
+      col=mix(col,trim*0.8,lin);
+    }
+    if(top){
+      float cop=step(t,0.13);
+      float corb=step(0.72,t)*step(t,1.26);
+      float c1=step(0.5,fract(g.x/0.46));
+      float rowz=t<0.96?1.:c1;
+      col*=mix(1.0,mix(0.5,1.05,rowz),corb); bump+=0.035*rowz*corb;
+      float sc=step(1.26,t)*step(t,1.42);
+      col=mix(col,trim,max(cop,sc)); bump+=0.025*max(cop,sc);
+      if(style==4){
+        float fr=step(1.5,t)*step(t,2.1);
+        vec2 dp=vec2(fract(g.x/0.6)-0.5,(t-1.8)/0.6);
+        float dia=step(abs(dp.x)+abs(dp.y),0.36);
+        col=mix(col,mix(S3(0.20,0.42,0.40),S3(0.86,0.72,0.34),dia),fr); bump+=0.02*dia*fr;
+      }
+    }
+  }
+  // ---- weathering shared by all styles
+  float gr=fbm(g*0.28+seed*20.);
+  col*=mix(0.76,1.10,gr);
+  float streak=fbm(vec2(g.x*2.6,g.y*0.22)+seed*7.);
+  col*=mix(1.0,0.80,smoothstep(0.52,0.82,streak));
+  col*=mix(0.80,1.0,smoothstep(0.0,1.1,g.y));
+  sAlbedo=col; sBump=bump; sRough=0.9;
+}
+
+void wallBack(vec2 uv,vec3 vdir){
+  float fl=vInfo.z; bool hasWin=fb(fl,1.); float arch=mod(floor(fl/2.+0.001),4.);
+  if(hasWin&&winSD(uv,arch)<0.){
+    vec2 p2=uv-vdir.xy/max(abs(vdir.z),0.05)*0.16;
+    if(winSD(p2,arch)<0.) discard;
+    sAlbedo=S3(0.46,0.42,0.35); sAO=0.5; return;
+  }
+  vec3 pl=mix(S3(0.46,0.43,0.36),S3(0.58,0.54,0.46),fbm(uv*1.1+vInfo.w*30.));
+  float lath=step(0.82,fbm(uv*0.7+vInfo.w*7.)); pl=mix(pl,S3(0.34,0.27,0.20)*(0.8+0.2*step(0.5,fract(uv.y/0.09))),lath*0.8);
+  pl*=0.9+0.12*vnoise(uv*31.);
+  pl=mix(pl,S3(0.25,0.18,0.12),step(uv.y,0.16));
+  sAlbedo=pl; sAO=0.5; sRough=0.95;
+}
+
+void segSurface(){
+  int kind=int(vInfo.x+0.5);
+  vec3 lp=vLp, sz=vSz, n=vLn;
+  vec3 vdir=normalize(vCamL-vLp);
+  float seed=vInfo.w; float y0=vUVo.y; float dmg=vUVo.z; float fl=vInfo.z; int style=int(vInfo.y+0.5);
+  sAlbedo=vec3(0.5); sRough=0.9; sBump=0.; sEmis=vec3(0.); sAO=1.;
+  if(kind==0){
+    vec2 g=vec2(vUVo.x+lp.x,y0+lp.y+sz.y*0.5);
+    vec2 uv=vec2(lp.x+sz.x*0.5,lp.y+sz.y*0.5);
+    if(n.z>0.5) wallFront(uv,g,vdir);
+    else if(n.z<-0.5) wallBack(uv,vdir);
+    else {
+      vec2 q=abs(n.x)>0.5?vec2(lp.z,g.y):vec2(g.x,lp.z);
+      float h; sAlbedo=brickTex(q,vTint*0.85,seed,det2(q),h); sBump=h; sAO=0.85;
+    }
+  } else if(kind==1){
+    // ---- load-bearing pillar / pier
+    if(abs(n.y)>0.5){ float h; sAlbedo=brickTex(lp.xz,vTint*0.8,seed,det2(lp.xz),h); }
+    else {
+      float a=abs(n.x)>0.5?lp.z:lp.x;
+      float yy=lp.y+sz.y*0.5; float t=sz.y-yy;
+      vec2 g=vec2(a+seed*13.,y0+yy);
+      bool store=fb(fl,8.),top=fb(fl,16.),groundF=fb(fl,128.),inner=fb(fl,256.);
+      vec3 trim=limestone(g,seed);
+      float bump=0.; vec3 col;
+      if(inner){ col=concreteTex(g*1.3)*0.95; }
+      else if(style==1){
+        float flute=cos(a*44.)*aaf(a*7.0);
+        col=trim*(0.92+0.08*flute); bump=0.012*flute;
+        if(groundF){ float j=step(0.04,fract(g.y/0.46)); col*=0.82+0.18*j; }
+        if(top){ float cr=step(t,1.9); float st=step(0.5,fract(t/0.38)); col*=mix(1.,0.86+0.14*st,cr); bump+=0.03*st*cr; }
+      } else if(style==2){
+        col=vTint*(0.84+0.2*fbm(g*1.4));
+        if(top){ float cop=step(t,0.14); col=mix(col,concreteTex(g)*1.05,cop); }
+      } else {
+        float bh; col=brickTex(g,vTint*0.93,seed,det2(g),bh); bump=bh;
+        float quo=step(0.4,fract(seed*3.71));
+        float qb=mix(0.5,step(0.5,fract(g.y/0.62)),aaf(g.y/0.62))*quo;
+        float qj=smoothstep(0.,0.025,abs(fract(g.y/0.31)-0.5)*0.31);
+        col=mix(col,trim*(0.8+0.2*qj),qb); bump=mix(bump,0.012*qj+0.01,qb);
+        if(groundF){
+          float pl=step(yy,0.62); col=mix(col,trim*0.9,pl); bump+=0.02*pl;
+        }
+        if(top){
+          float cop=step(t,0.13); float sc=step(1.26,t)*step(t,1.42);
+          col=mix(col,trim,max(cop,sc)); bump+=0.025*max(cop,sc);
+        }
+      }
+      float gr=fbm(g*0.3+seed*20.); col*=mix(0.78,1.08,gr);
+      col*=mix(0.80,1.0,smoothstep(0.0,1.1,g.y));
+      sAlbedo=col; sBump=bump;
+    }
+  } else if(kind==2){
+    // ---- floor / roof slab
+    bool roof=fb(fl,16.);
+    vec2 wp=vec2(vUVo.x+lp.x,vUVo.w+lp.z);
+    if(n.y>0.5){
+      if(roof){
+        float n1=fbm(wp*0.35+seed*9.);
+        vec3 c=mix(S3(0.36,0.33,0.30),S3(0.55,0.51,0.45),n1);
+        float gv=hash21(floor(wp*14.)); c*=0.82+0.3*gv*detN(wp,14.);
+        float seam=smoothstep(0.03,0.0,abs(fract(wp.x/3.1)-0.5)*3.1-0.02);
+        c=mix(c,c*0.55,seam*0.7);
+        float ptch=smoothstep(0.62,0.66,fbm(wp*0.16+seed*31.)); c=mix(c,S3(0.22,0.21,0.21),ptch*0.6);
+        sAlbedo=c; sRough=0.95; sBump=0.003*vnoise(wp*7.);
+      } else {
+        float pk=fract(wp.x/0.14); vec3 c=mix(S3(0.40,0.28,0.17),S3(0.52,0.38,0.24),hash11(floor(wp.x/0.14)+seed*50.));
+        c*=0.85+0.15*smoothstep(0.,0.08,pk); sAlbedo=c*(0.85+0.2*vnoise(wp*vec2(40.,3.))); sAO=0.6;
+      }
+    } else if(n.y<-0.5){ sAlbedo=S3(0.70,0.67,0.60)*(0.85+0.2*fbm(wp)); sAO=0.5; }
+    else { sAlbedo=concreteTex(vec2(lp.x+lp.z,lp.y*4.)+wp); sAO=0.8; }
+  } else if(kind==3){
+    // ---- projecting cornice with dentils
+    vec2 g=vec2(vUVo.x+lp.x,lp.y);
+    vec3 c=mix(limestone(g,seed),vTint,0.35);
+    float yy=lp.y/sz.y+0.5;
+    if(abs(n.y)<0.5){
+      float dent=step(0.5,fract((abs(n.x)>0.5?lp.z:g.x)/0.26))*step(yy,0.45);
+      float lip=step(0.78,yy);
+      c*=mix(1.0,0.62,step(yy,0.45)*(1.-dent));
+      c*=mix(1.0,1.08,lip);
+      sBump=0.03*dent+0.03*lip+0.015*step(0.45,yy);
+    }
+    c*=0.82+0.25*fbm(g*0.6+seed*3.);
+    float streak=fbm(vec2(g.x*3.,g.y*0.5)+seed*7.); c*=mix(1.0,0.78,smoothstep(0.5,0.8,streak));
+    sAlbedo=c; sRough=0.85;
+  } else if(kind==4){
+    // ---- brick rubble chunk
+    vec2 q=abs(n.x)>0.5?lp.zy:(abs(n.y)>0.5?lp.xz:lp.xy);
+    q+=seed*17.;
+    float h; vec3 c=brickTex(q,vTint,seed,det2(q),h);
+    float dust=fbm(q*2.3+seed*5.);
+    c=mix(c,S3(0.66,0.60,0.52),smoothstep(0.35,0.8,dust)*0.55);
+    sAlbedo=c; sBump=h; sRough=0.95;
+  } else if(kind==5){
+    // ---- concrete / plaster rubble chunk
+    vec2 q=abs(n.x)>0.5?lp.zy:(abs(n.y)>0.5?lp.xz:lp.xy);
+    q+=seed*23.;
+    vec3 c=concreteTex(q*1.4);
+    float agg=step(0.82,hash21(floor(q*28.)))*detN(q,28.); c=mix(c,c*0.6,agg);
+    float bar=smoothstep(0.012,0.0,abs(fract(q.x/0.33)-0.5)*0.33)*step(0.6,fract(seed*7.)); c=mix(c,S3(0.30,0.15,0.09),bar*0.7);
+    sAlbedo=c*mix(vec3(1.0),vTint*1.6,0.25); sRough=0.95;
+  } else if(kind==6){
+    // ---- terracotta barrel roof tile (Spanish Revival)
+    if(n.y>0.5){
+      vec2 q=vec2(vUVo.x+lp.x,vUVo.w+lp.z);
+      float col=q.x/0.29, rowf=q.y/0.43;
+      float ci=floor(col), ri=floor(rowf);
+      float fx=fract(col), fy=fract(rowf);
+      float prof=sqrt(max(1.-pow(2.*fx-1.,2.),0.));
+      float lap=smoothstep(0.0,0.14,fy);
+      float r=hash21(vec2(ci,ri)+seed*3.);
+      vec3 c=mix(S3(0.56,0.24,0.13),S3(0.80,0.42,0.22),r);
+      c=mix(c,S3(0.44,0.26,0.18),step(0.86,hash21(vec2(ci,ri)*1.3+5.)));
+      float dtl=detN(q,3.6);
+      c*=mix(0.9,(0.55+0.5*prof)*(0.72+0.28*lap),dtl);
+      c*=0.85+0.25*fbm(q*0.7);
+      sAlbedo=c; sBump=(0.045*prof+0.02*fy)*dtl; sRough=0.8;
+    } else { sAlbedo=S3(0.42,0.22,0.14)*(0.8+0.3*vnoise(lp.xz*8.)); sAO=0.7; }
+  } else if(kind==7){
+    // ---- striped canvas awning
+    vec3 ac=accentCol(seed);
+    float st=mix(0.5,step(0.5,fract((vUVo.x+lp.x)/0.62)),aaf((vUVo.x+lp.x)/0.62));
+    vec3 c=mix(ac,S3(0.86,0.82,0.70),st);
+    c*=0.82+0.2*vnoise(lp.xz*vec2(3.,14.)+seed*9.);
+    if(n.y<-0.5) c*=0.55;
+    sAlbedo=c; sRough=0.95; sBump=0.004*sin(lp.z*40.)*aaf(lp.z*6.37);
+  } else if(kind==8){
+    // ---- distant context block (outside the destructible core)
+    if(n.y>0.5){ sAlbedo=S3(0.42,0.39,0.35)*(0.85+0.25*fbm(lp.xz*0.3+seed*9.)); }
+    else {
+      float a=abs(n.x)>0.5?lp.z:lp.x; float yy=lp.y+sz.y*0.5;
+      vec2 g=vec2(a+seed*31.,yy);
+      float h; vec3 c=brickTex(g,vTint,seed,det2(g),h);
+      vec2 wc=vec2(fract(g.x/3.4),fract(yy/3.7));
+      float win=step(0.28,wc.x)*step(wc.x,0.72)*step(0.28,wc.y)*step(wc.y,0.78)*step(yy,sz.y-0.8)*detN(g,0.6);
+      c=mix(c,S3(0.10,0.13,0.17),win);
+      c*=0.8+0.3*fbm(g*0.2+seed*4.);
+      sAlbedo=c; sRough=mix(0.9,0.3,win);
+    }
+  } else if(kind==9){
+    // ---- vertical neon blade sign
+    if(abs(n.x)>0.5){
+      vec2 uv=vec2(lp.z/sz.z+0.5,lp.y/sz.y+0.5);
+      if(n.x>0.) uv.x=1.-uv.x;
+      vec2 pm=vec2(uv.x*sz.z,uv.y*sz.y);
+      float tx=texture2D(uSignTex,vec2(uv.x*0.25,uv.y)).r;
+      vec3 body=S3(0.36,0.05,0.05)*(0.8+0.3*vnoise(pm*6.));
+      float edge=min(min(pm.x,sz.z-pm.x),min(pm.y,sz.y-pm.y));
+      float band=step(edge,0.22);
+      float per=(pm.x<0.22||sz.z-pm.x<0.22)?pm.y:pm.x;
+      float bulbD=length(vec2(fract(per/0.24)-0.5,(edge-0.11)/0.24));
+      float bulb=smoothstep(0.30,0.12,bulbD)*band;
+      float chase=step(0.34,fract(per/0.96-uTime*1.6));
+      float flick=0.92+0.08*sin(uTime*31.+seed*40.);
+      sAlbedo=mix(body,S3(0.85,0.75,0.45),band*0.5);
+      sEmis=S3(1.0,0.16,0.10)*tx*7.0*flick + S3(1.0,0.86,0.72)*pow(tx,3.)*3.0 + S3(1.0,0.78,0.40)*bulb*chase*6.0;
+      sRough=0.45;
+    } else { sAlbedo=S3(0.80,0.70,0.40)*(0.7+0.3*vnoise(lp.yz*5.)); sRough=0.5; }
+  } else if(kind==10){
+    // ---- theatre marquee canopy
+    if(n.y<-0.5){
+      vec2 q=lp.xz/0.34; vec2 f=fract(q)-0.5;
+      float bulb=smoothstep(0.30,0.10,length(f));
+      float tw=0.75+0.25*sin(uTime*5.+hash21(floor(q))*40.);
+      sAlbedo=S3(0.75,0.68,0.50); sEmis=S3(1.0,0.80,0.46)*bulb*5.5*tw;
+    } else if(n.y>0.5){ sAlbedo=S3(0.25,0.24,0.23); }
+    else {
+      float a=abs(n.x)>0.5?lp.z/sz.z+0.5:lp.x/sz.x+0.5;
+      if(n.x>0.5||n.z<-0.5) a=1.-a;
+      float yy=lp.y/sz.y+0.5;
+      float rep=abs(n.x)>0.5?0.42:1.0;
+      float tx=texture2D(uSignTex,vec2(0.25+clamp(a,0.,1.)*0.75,yy*0.125)).r*step(abs(n.x),0.5);
+      float border=step(yy,0.12)+step(0.88,yy);
+      vec3 panel=S3(0.95,0.92,0.80);
+      sAlbedo=mix(panel,S3(0.05,0.05,0.05),tx);
+      sEmis=panel*(1.-tx)*(1.-border)*1.25 + S3(1.0,0.2,0.1)*border*5.0*(0.85+0.15*sin(uTime*9.+a*40.));
+      sRough=0.4;
+    }
+  } else {
+    // ---- rooftop mechanical unit / painted metal
+    float a=abs(n.x)>0.5?lp.z:lp.x;
+    vec3 c=mix(S3(0.55,0.56,0.56),vTint,0.3);
+    float louv=step(0.5,fract(lp.y/0.11))*step(abs(n.y),0.5)*step(0.55,fract(seed*5.+floor(a/1.3)*0.37));
+    c*=1.0-0.35*louv;
+    c*=0.8+0.3*fbm(vec2(a,lp.y)*0.8+seed*9.);
+    float rust=smoothstep(0.6,0.8,fbm(vec2(a*1.7,lp.y*0.6)+seed*13.)); c=mix(c,S3(0.40,0.20,0.10),rust*0.6);
+    sAlbedo=c; sRough=0.6; sBump=0.01*louv;
+  }
+  // ---- blast damage: soot, cracks
+  if(dmg>0.01){
+    vec2 q=abs(n.x)>0.5?lp.zy:(abs(n.y)>0.5?lp.xz:lp.xy);
+    float so=fbm(q*0.9+seed*11.);
+    sAlbedo=mix(sAlbedo,sAlbedo*0.16,clamp(dmg*(0.55+so),0.,0.92));
+    float cr=smoothstep(0.02+0.05*dmg,0.0,crackV(q*1.15+seed*3.))*smoothstep(0.30,0.55,vnoise(q*0.6+seed*5.)+dmg*0.5);
+    sAlbedo=mix(sAlbedo,vec3(0.03),cr*step(0.15,dmg)*0.7);
+    sEmis*=1.-dmg;
+  }
+}
+`;
+
+// ------------------------------------------------------------------------------------------
+// Ground: asphalt / sidewalk / ballast / dirt blended from a rasterised layout mask.
+// ------------------------------------------------------------------------------------------
+export const GROUND_FRAG_PARS = /* glsl */ `
+varying vec3 vWp;
+uniform sampler2D uMask;
+uniform float uExt;
+vec3 sAlbedo; float sRough; float sBump;
+void groundSurface(){
+  vec2 p=vWp.xz;
+  vec2 muv=p/(2.*uExt)+0.5;
+  vec3 m=vec3(0.);
+  if(muv.x>0.&&muv.x<1.&&muv.y>0.&&muv.y<1.) m=texture2D(uMask,muv).rgb;
+  float dist=length(vWp-cameraPosition);
+  float near=1.-smoothstep(30.,140.,dist);
+  // dry caliche dirt and scrub grass
+  float n1=fbm(p*0.045), n2=fbm(p*0.9+31.);
+  vec3 dirt=mix(S3(0.60,0.46,0.31),S3(0.74,0.62,0.45),n1);
+  dirt*=0.84+0.3*n2;
+  float gr=smoothstep(0.50,0.72,fbm(p*0.03+7.));
+  vec3 grass=mix(S3(0.50,0.47,0.24),S3(0.63,0.56,0.30),vnoise(p*0.6))*(0.7+0.5*vnoise(p*7.)*near+0.15);
+  dirt=mix(dirt,grass,gr*0.75);
+  float bump=(n2-0.5)*0.01;
+  vec3 col=dirt; float rough=0.97;
+  // gravel ballast
+  float bal=smoothstep(0.38,0.62,m.b);
+  vec2 gc=p*8.5; vec2 gi=floor(gc);
+  float gh=hash21(gi);
+  vec3 gravel=mix(S3(0.36,0.34,0.33),S3(0.66,0.62,0.57),gh)*(0.8+0.25*fbm(p*0.4));
+  gravel=mix(S3(0.50,0.47,0.44)*(0.85+0.2*fbm(p*0.4)),gravel,near);
+  col=mix(col,gravel,bal); bump=mix(bump,0.02*gh*near,bal);
+  // concrete sidewalks / aprons
+  float con=smoothstep(0.40,0.60,m.g);
+  vec3 conc=mix(S3(0.63,0.60,0.54),S3(0.78,0.75,0.68),fbm(p*0.5+3.));
+  conc*=0.9+0.14*vnoise(p*23.)*near;
+  vec2 jf=abs(fract(p/1.52)-0.5)*1.52;
+  float joint=smoothstep(0.022,0.006,min(jf.x,jf.y))*near;
+  conc*=1.-0.38*joint;
+  float stain=smoothstep(0.55,0.8,fbm(p*0.35+11.)); conc*=1.-0.16*stain;
+  col=mix(col,conc,con); bump=mix(bump,-0.004*joint,con); rough=mix(rough,0.9,con);
+  // asphalt
+  float road=smoothstep(0.40,0.60,m.r);
+  float an=vnoise(p*13.)*0.6+vnoise(p*43.)*0.4;
+  vec3 asph=mix(S3(0.31,0.31,0.32),S3(0.44,0.43,0.42),fbm(p*0.12+5.));
+  asph*=0.80+0.4*an*near+0.2*(1.-near);
+  float crack=near>0.02?smoothstep(0.035,0.0,crackV(p*0.42+9.))*near*smoothstep(0.50,0.66,vnoise(p*0.07+3.)):0.;
+  asph=mix(asph,S3(0.14,0.14,0.14),crack*0.35);
+  float ptch=smoothstep(0.66,0.70,fbm(p*0.22+17.)); asph=mix(asph,S3(0.17,0.17,0.18),ptch*0.7);
+  float oil=smoothstep(0.72,0.9,fbm(p*0.6+41.)); asph*=1.-0.25*oil;
+  col=mix(col,asph,road); bump=mix(bump,0.004*an*near,road); rough=mix(rough,0.86-0.25*oil,road);
+  // kerb stone along the sidewalk edge + shadowed gutter
+  float kerb=smoothstep(0.30,0.42,m.g)*(1.-smoothstep(0.58,0.72,m.g))*smoothstep(0.15,0.4,m.r+m.g);
+  col=mix(col,S3(0.80,0.77,0.70)*(0.9+0.1*vnoise(p*9.)),kerb*0.85);
+  float gut=smoothstep(0.10,0.24,m.g)*(1.-smoothstep(0.28,0.38,m.g))*step(0.3,m.r);
+  col*=1.-0.45*gut;
+  sAlbedo=col; sRough=rough; sBump=bump;
+}
+`;

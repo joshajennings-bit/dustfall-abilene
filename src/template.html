@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DUSTFALL — Downtown Abilene Demolition Sandbox</title>
+<style>
+  :root { --sand:#f2dcb4; --rust:#d9562b; --ink:#16110c; --amber:#ffb347; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#1a130d; overflow:hidden; color:var(--sand);
+    font-family:"Avenir Next Condensed","Roboto Condensed","Arial Narrow","Helvetica Neue",Arial,sans-serif; -webkit-font-smoothing:antialiased; user-select:none; }
+  canvas#c { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #hud { position:fixed; inset:0; pointer-events:none; transition:opacity .35s; text-shadow:0 1px 2px rgba(0,0,0,.75); letter-spacing:.06em; }
+  .panel { position:absolute; padding:10px 14px; }
+  .lbl { font-size:11px; opacity:.86; letter-spacing:.22em; }
+  .big { font-size:26px; font-weight:800; line-height:1.05; }
+  .mono { font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-variant-numeric:tabular-nums; letter-spacing:0; }
+  #tl { left:22px; top:18px; border-left:3px solid var(--rust); background:linear-gradient(90deg,rgba(22,17,12,.74),rgba(22,17,12,.34)); min-width:320px; }
+  #tr { right:22px; top:18px; text-align:right; border-right:3px solid var(--rust); background:linear-gradient(270deg,rgba(22,17,12,.80),rgba(22,17,12,.56)); }
+  #tr table { border-collapse:collapse; margin-left:auto; }
+  #tr td { padding:1px 0 1px 14px; font-size:13px; }
+  #tr td:last-child { color:#fff; font-weight:700; min-width:74px; }
+  #bl { left:22px; bottom:20px; font-size:12px; opacity:.95; line-height:1.55; background:linear-gradient(90deg,rgba(22,17,12,.60),rgba(22,17,12,.22)); }
+  #br { right:22px; bottom:20px; text-align:right; min-width:360px; background:linear-gradient(270deg,rgba(22,17,12,.66),rgba(22,17,12,.26)); }
+  #slots { display:flex; gap:6px; justify-content:flex-end; margin-bottom:8px; }
+  #slots span { font-size:12px; font-weight:700; padding:4px 9px; border:1px solid rgba(242,220,180,.4); background:rgba(22,17,12,.45); }
+  #slots span.on { background:var(--rust); border-color:var(--rust); color:#fff; }
+  #wname { font-size:22px; font-weight:800; }
+  #whint { font-size:11px; opacity:.8; letter-spacing:.16em; margin-top:2px; }
+  #cd { height:3px; background:rgba(242,220,180,.22); margin-top:8px; }
+  #cdbar { height:100%; background:var(--amber); transform-origin:right center; }
+  #mode { position:absolute; left:50%; top:20px; transform:translateX(-50%); font-size:12px; letter-spacing:.3em; color:var(--amber); }
+  #reticle { position:absolute; left:50%; top:50%; width:0; height:0; }
+  #reticle i { position:absolute; background:rgba(255,246,228,.92); box-shadow:0 0 2px rgba(0,0,0,.9); }
+  #reticle b { position:absolute; border:1.5px solid rgba(255,246,228,.85); border-radius:50%; box-shadow:0 0 2px rgba(0,0,0,.8), inset 0 0 2px rgba(0,0,0,.6); }
+  #reticle i.d { width:3px; height:3px; left:-1.5px; top:-1.5px; border-radius:50%; }
+  #reticle i.h1 { width:12px; height:2px; left:-26px; top:-1px; } #reticle i.h2 { width:12px; height:2px; left:14px; top:-1px; }
+  #reticle i.v1 { width:2px; height:12px; left:-1px; top:-26px; } #reticle i.v2 { width:2px; height:12px; left:-1px; top:14px; }
+  #reticle b { width:44px; height:44px; left:-22px; top:-22px; display:none; }
+  #reticle.r0 b { display:block; }
+  #reticle.r1 i.v1 { display:none; } #reticle.r1 i.v2 { height:22px; }
+  #reticle.r2 i.h1, #reticle.r2 i.h2 { width:7px; } #reticle.r2 i.h1 { left:-14px; } #reticle.r2 i.h2 { left:7px; }
+  #reticle.r2 i.v1, #reticle.r2 i.v2 { height:7px; } #reticle.r2 i.v1 { top:-14px; } #reticle.r2 i.v2 { top:7px; }
+  #flash { position:fixed; inset:0; pointer-events:none; opacity:0; background:radial-gradient(ellipse at center, rgba(255,214,150,.55) 0%, rgba(255,120,40,.5) 55%, rgba(120,20,0,.75) 100%); }
+  #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; cursor:pointer;
+    background:linear-gradient(180deg, rgba(26,19,13,.55) 0%, rgba(26,19,13,.82) 100%); }
+  #card { width:min(760px,92vw); padding:34px 40px 30px; border:1px solid rgba(242,220,180,.28); border-top:5px solid var(--rust); background:rgba(22,17,12,.78); }
+  #card h1 { margin:0; font-size:64px; line-height:.92; letter-spacing:.02em; font-weight:900; color:#fff4dc; }
+  #card h1 em { font-style:normal; color:var(--rust); }
+  #card h2 { margin:8px 0 18px; font-size:15px; font-weight:600; letter-spacing:.34em; color:var(--amber); }
+  #card p { margin:0 0 16px; font-size:15px; line-height:1.5; letter-spacing:.02em; color:#e9d6b2; max-width:60ch; }
+  #keys { display:grid; grid-template-columns:auto 1fr auto 1fr; gap:6px 14px; font-size:13px; margin-bottom:20px; }
+  #keys { align-items:center; }
+  #keys kbd { justify-self:start; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; padding:2px 7px; border:1px solid rgba(242,220,180,.45); border-radius:3px; color:#fff; white-space:nowrap; }
+  #status { font-size:13px; letter-spacing:.12em; color:#cdb88f; min-height:18px; }
+  #deploy { margin-top:14px; font-size:18px; font-weight:800; letter-spacing:.3em; color:#b3a184; }
+  #deploy.on { color:#fff; animation:pulse 1.4s ease-in-out infinite; }
+  #paused { display:none; font-size:12px; letter-spacing:.3em; color:var(--amber); margin-bottom:10px; }
+  @keyframes pulse { 50% { opacity:.72; } }
+  #err { position:fixed; left:12px; bottom:12px; color:#ff8f7a; font:12px ui-monospace,monospace; white-space:pre-wrap; max-width:80vw; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" style="opacity:0">
+  <div id="tl" class="panel"><div class="lbl">ABILENE, TEXAS &middot; <span id="source">—</span></div><div class="big" id="street">DOWNTOWN ABILENE</div><div class="lbl mono" id="compass">N 000°</div></div>
+  <div id="tr" class="panel"><table>
+    <tr><td class="lbl">FPS</td><td class="mono" id="fps">60</td></tr>
+    <tr><td class="lbl">ACTIVE DEBRIS</td><td class="mono" id="debris">0 / 800</td></tr>
+    <tr><td class="lbl">SEGMENTS DESTROYED</td><td class="mono" id="destroyed">0</td></tr>
+    <tr><td class="lbl">BUILDINGS COLLAPSED</td><td class="mono" id="collapsed">0</td></tr>
+  </table></div>
+  <div id="mode"></div>
+  <div id="bl" class="panel lbl">WASD MOVE &middot; SPACE JUMP &middot; SHIFT SPRINT<br>1 / 2 / 3 OR WHEEL &mdash; WEAPON &middot; F FREE-FLY &middot; R RESPAWN &middot; H HIDE HUD</div>
+  <div id="br" class="panel">
+    <div id="slots"><span>1 RPG</span><span>2 MGL</span><span>3 C4</span></div>
+    <div id="wname">HEAVY ROCKET LAUNCHER</div><div id="whint">LMB FIRE</div>
+    <div id="cd"><div id="cdbar"></div></div>
+  </div>
+  <div id="reticle" class="r0"><b></b><i class="d"></i><i class="h1"></i><i class="h2"></i><i class="v1"></i><i class="v2"></i></div>
+</div>
+<div id="flash"></div>
+<div id="overlay"><div id="card">
+  <div id="paused">— PAUSED —</div>
+  <h1>DUST<em>FALL</em></h1>
+  <h2>DOWNTOWN ABILENE DEMOLITION SANDBOX</h2>
+  <p>Late afternoon on Cypress Street. Every building footprint is rebuilt brick by brick as load-bearing pillars, wall panels, floor slabs and glass. Knock out the supports and the upper floors come down.</p>
+  <div id="keys">
+    <kbd>W A S D</kbd><span>move</span><kbd>Mouse</kbd><span>look</span>
+    <kbd>Space</kbd><span>jump</span><kbd>Shift</kbd><span>sprint</span>
+    <kbd>1</kbd><span>heavy rocket launcher</span><kbd>2</kbd><span>auto grenade launcher</span>
+    <kbd>3</kbd><span>satchel charges · RMB detonates</span><kbd>Wheel</kbd><span>cycle weapons</span>
+    <kbd>F</kbd><span>free-fly camera</span><kbd>H</kbd><span>hide HUD (photo)</span><kbd>Esc</kbd><span>pause</span>
+  </div>
+  <div id="status">Starting…</div>
+  <div id="deploy">CLICK TO DEPLOY</div>
+</div></div>
+<div id="err"></div>
+<script>/*__BUNDLE__*/</script>
+</body>
+</html>

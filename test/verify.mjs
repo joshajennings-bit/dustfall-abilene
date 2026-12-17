@@ -1,0 +1,360 @@
+// Headless verification for index.html (Playwright + WebGL on SwiftShader).
+//   node test/verify.mjs            -> shots/*.png + shots/report.json, exit code 1 on any failure
+// Three passes:
+//   1. embedded fallback layout  (Overpass blocked)      -> required screenshots a/b/c + gameplay assertions
+//   2. Overpass answered by a synthetic OSM payload      -> exercises the real fetch + OSM parsing + extrusion path
+//   3. real requestAnimationFrame loop with click-to-deploy (no test hooks driving the frame)
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+const require = createRequire('/opt/node-tools/node_modules/');
+const { chromium } = require('playwright');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shots = process.env.SHOTS_DIR || path.join(root, 'shots');
+fs.mkdirSync(shots, { recursive: true });
+const URL0 = 'file://' + root + '/index.html';
+const report = { passes: {}, failures: [], shots: [] };
+const fail = (m) => { report.failures.push(m); console.log('  FAIL', m); };
+const ok = (c, m) => { if (!c) fail(m); else console.log('  ok  ', m); };
+
+// ---- synthetic Overpass payload: skewed grid, irregular footprints, tags as OSM would deliver them ----
+function mockOSM() {
+  const LAT = 32.4487, LON = -99.7331, MX = 111320 * Math.cos((LAT * Math.PI) / 180), MZ = 110574;
+  const rot = 0.035, c = Math.cos(rot), s = Math.sin(rot);
+  const ll = (x, z) => ({ lat: LAT - (x * s + z * c) / MZ, lon: LON + (x * c - z * s) / MX });
+  const els = [];
+  let id = 1000;
+  const way = (pts, tags) => els.push({ type: 'way', id: id++, tags, geometry: pts.map((p) => ll(p[0], p[1])) });
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const NS = [['Hickory Street', -272], ['Cedar Street', -156], ['Cypress Street', -40], ['Pine Street', 76], ['Walnut Street', 192], ['Mesquite Street', 308]];
+  const EW = [['North 6th Street', -488], ['North 5th Street', -398], ['North 4th Street', -308], ['North 3rd Street', -216], ['North 2nd Street', -124], ['North 1st Street', -34], ['South 1st Street', 58], ['South 2nd Street', 150], ['South 3rd Street', 242]];
+  for (const [name, x] of NS) way([[x, -640], [x, -300], [x, 0], [x, 400]], { highway: name.startsWith('Pine') ? 'secondary' : 'residential', name, lanes: '2' });
+  for (const [name, z] of EW) way([[-640, z], [-200, z], [200, z], [640, z]], { highway: /1st/.test(name) ? 'primary' : 'tertiary', name });
+  way([[-680, 6], [-200, 7], [300, 6], [680, 5]], { railway: 'rail', name: 'Union Pacific Railroad', operator: 'Union Pacific Railroad' });
+  way([[-680, 11], [-200, 12], [300, 11], [680, 10]], { railway: 'rail', name: 'Union Pacific Railroad' });
+  way([[-300, 19], [0, 19.5], [260, 19]], { railway: 'rail', service: 'siding' });
+  const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [x0, z0]];
+  const ell = (x0, z0, x1, z1, cx, cz) => [[x0, z0], [x1, z0], [x1, cz], [cx, cz], [cx, z1], [x0, z1], [x0, z0]];
+  for (let bi = 0; bi < NS.length - 1; bi++) for (let bj = 0; bj < EW.length - 1; bj++) {
+    const x0 = NS[bi][1] + 11, x1 = NS[bi + 1][1] - 11, z0 = EW[bj][1] + 10, z1 = EW[bj + 1][1] - 10;
+    if (z0 < 30 && z1 > -20) continue; // rail corridor
+    const midx = (x0 + x1) / 2;
+    for (const side of [0, 1]) {
+      let z = z0;
+      while (z < z1 - 9) {
+        const d = Math.min(8 + rnd() * 22, z1 - z);
+        if (rnd() < 0.22) { z += d; continue; }
+        const depth = 16 + rnd() * 22;
+        const a = side ? x1 - depth : x0, b = side ? x1 : x0 + depth;
+        const tags = { building: rnd() < 0.5 ? 'commercial' : 'yes' };
+        const r = rnd();
+        if (r < 0.3) tags['building:levels'] = String(1 + ((rnd() * 4) | 0));
+        else if (r < 0.4) tags.height = (6 + rnd() * 30).toFixed(1) + ' m';
+        const centre = Math.hypot(midx, (z0 + z1) / 2 + 200) < 170;
+        if (centre && rnd() < 0.2) { tags['building:levels'] = String(8 + ((rnd() * 9) | 0)); tags.building = 'office'; }
+        const pts = d > 16 && rnd() < 0.4 ? ell(a, z, b, z + d - 0.4, a + (b - a) * 0.55, z + d * 0.55) : rect(a, z, b, z + d - 0.4);
+        way(rnd() < 0.5 ? pts : pts.slice().reverse(), tags);
+        z += d;
+      }
+    }
+  }
+  // landmarks, tagged the way mappers tag them
+  way(rect(-29, -352, 12, -327), { building: 'yes', amenity: 'theatre', name: 'Paramount Theatre', 'building:levels': '3' });
+  way(rect(-132, -21, -62, -9.5), { building: 'train_station', name: 'Abilene Texas & Pacific Railway Depot', historic: 'yes' });
+  // a multipolygon building with a courtyard
+  els.push({ type: 'relation', id: 9001, tags: { type: 'multipolygon', building: 'hotel', name: 'Hotel Wooten', 'building:levels': '16' }, members: [
+    { type: 'way', role: 'outer', geometry: rect(-29, -302, 0, -276).map((p) => ll(p[0], p[1])) },
+    { type: 'way', role: 'inner', geometry: rect(-20, -295, -10, -285).map((p) => ll(p[0], p[1])) },
+  ] });
+  way(rect(90, -100, 150, -60), { amenity: 'parking', parking: 'surface' });
+  for (let i = 0; i < 40; i++) els.push({ type: 'node', id: id++, lat: ll(-300 + rnd() * 600, -400 + rnd() * 600).lat, lon: ll(-300 + rnd() * 600, 0).lon, tags: { natural: 'tree' } });
+  return { version: 0.6, generator: 'verify.mjs synthetic payload', elements: els };
+}
+
+async function open(browser, query, { mock } = {}) {
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
+  const log = { errors: [], warnings: [], requests: 0 };
+  page.on('console', (m) => {
+    const t = m.text();
+    if (m.type() === 'error') log.errors.push(t.slice(0, 600));
+    else if (m.type() === 'warning' && !/GPU stall due to ReadPixels/.test(t)) log.warnings.push(t.slice(0, 300));
+  });
+  page.on('pageerror', (e) => log.errors.push('uncaught: ' + (e.stack || e.message).slice(0, 600)));
+  await page.route('**/api/interpreter**', (r) => {
+    log.requests++;
+    if (mock) return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(mock) });
+    return r.abort('internetdisconnected');
+  });
+  await page.goto(URL0 + query);
+  return { page, log };
+}
+const ready = (page) => page.waitForFunction(() => (window.__game && window.__game.ready) || document.getElementById('err').textContent.length > 0, null, { timeout: 240000 });
+async function shot(page, name) {
+  const f = path.join(shots, name + '.png');
+  await page.screenshot({ path: f });
+  report.shots.push(f);
+  console.log('  shot', name);
+}
+// fraction of near-black pixels + mean luma, from the WebGL canvas (catches black materials / dead frames)
+const frameStats = (page) => page.evaluate(() => {
+  const c = document.getElementById('c'), t = document.createElement('canvas');
+  t.width = 480; t.height = 270;
+  const x = t.getContext('2d'); x.drawImage(c, 0, 0, 480, 270);
+  const d = x.getImageData(0, 0, 480, 270).data;
+  let black = 0, sum = 0;
+  for (let i = 0; i < d.length; i += 4) { const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; sum += l; if (l < 6) black++; }
+  return { black: +(black / (d.length / 4)).toFixed(4), luma: +(sum / (d.length / 4)).toFixed(1) };
+});
+
+// ONLY=3 node test/verify.mjs runs a single pass while debugging
+const RUN = (n) => !process.env.ONLY || process.env.ONLY.split(',').includes(String(n));
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+
+// ================= pass 1: fallback layout =================
+if (RUN(1)) {
+  console.log('PASS 1  fallback layout (Overpass unreachable)');
+  const { page, log } = await open(browser, '?test');
+  await ready(page);
+  ok(!(await page.evaluate(() => document.getElementById('err').textContent)), 'boot finished without error banner');
+  const info = await page.evaluate(() => __game.info());
+  report.passes.fallback = { info };
+  ok(log.requests >= 1, `Overpass was queried on startup (${log.requests} request(s)) before falling back`);
+  ok(info.source === 'fallback', 'fell back to the embedded Abilene grid');
+  ok(info.buildings > 150 && info.segs > 30000, `city built: ${info.buildings} buildings, ${info.segs} destructible segments`);
+  const lm = await page.evaluate(() => ({ t: !!__game.landmarks.theater, d: !!__game.landmarks.depot, tall: __game.landmarks.tallest && __game.landmarks.tallest.h }));
+  ok(lm.t && lm.d, 'theatre marquee and T&P depot landmarks placed');
+  ok(lm.tall > 28, `mid-century high-rise present (tallest ${lm.tall && lm.tall.toFixed(0)} m)`);
+  await page.evaluate(() => __game.G.audio.start());
+
+  // (a) elevated skyline + railroad corridor
+  await page.evaluate(() => { __game.photo(true); __game.setView(-150, 55, 95, 0, 0); __game.lookAt(-20, 18, -120); __game.step(3); __game.render(); });
+  await shot(page, 'a_skyline_rail');
+  let fsA = await frameStats(page);
+  ok(fsA.black < 0.02 && fsA.luma > 60, `skyline frame is lit (black ${fsA.black}, luma ${fsA.luma})`);
+  await page.evaluate(() => { __game.setView(-52, 6.5, 16, 0, 0); __game.lookAt(-104, 3.5, -16); __game.step(3); __game.render(); });
+  await shot(page, 'a2_depot_tracks');
+  await page.evaluate(() => { __game.photo(false); });
+
+  // (b) street level: brick storefronts + rocket launcher viewmodel
+  await page.evaluate(() => { __game.walkTo(-47.5, -300); __game.step(30); __game.lookAt(-29, 6, -316); __game.step(3); __game.render(); });
+  await shot(page, 'b_street_storefronts');
+  const fsB = await frameStats(page);
+  ok(fsB.black < 0.03 && fsB.luma > 50, `street frame is lit (black ${fsB.black}, luma ${fsB.luma})`);
+  const grounded = await page.evaluate(() => ({ y: __game.player.pos.y, g: __game.player.grounded }));
+  ok(grounded.y > 0.5 && grounded.y < 1.6, `player stands on the street (y=${grounded.y.toFixed(2)})`);
+  // walking works (W for 1 s moves the player ~5 m)
+  const moved = await page.evaluate(() => { const p = __game.player, x0 = p.pos.x, z0 = p.pos.z; __game.input.keys.KeyW = true; __game.step(60); __game.input.keys.KeyW = false; __game.step(5); const d = Math.hypot(p.pos.x - x0, p.pos.z - z0); __game.walkTo(-47.5, -300); __game.step(5); return d; });
+  ok(moved > 3 && moved < 8, `WASD walk moves the player (${moved.toFixed(1)} m in 1 s)`);
+  const moves = await page.evaluate(() => {
+    const p = __game.player, k = __game.input.keys, r = {};
+    let x0 = p.pos.x, z0 = p.pos.z;
+    k.KeyW = k.ShiftLeft = true; __game.step(60); k.KeyW = k.ShiftLeft = false; __game.step(5);
+    r.sprint = Math.hypot(p.pos.x - x0, p.pos.z - z0);
+    __game.walkTo(-47.5, -300); __game.step(10);
+    const y0 = p.pos.y; let top = y0;
+    k.Space = true; __game.step(2); k.Space = false;
+    for (let i = 0; i < 50; i++) { __game.step(1); top = Math.max(top, p.pos.y); }
+    r.jump = top - y0; r.landed = Math.abs(p.pos.y - y0) < 0.15;
+    x0 = p.pos.x;
+    k.KeyD = true; __game.step(30); k.KeyD = false; __game.step(5);
+    r.strafe = Math.hypot(p.pos.x - x0, p.pos.z + 300);
+    __game.G.onWheel(1); __game.step(40); r.wheel1 = __game.W.cur;
+    __game.G.onWheel(-1); __game.step(40); r.wheel0 = __game.W.cur;
+    __game.G.onKey('Digit3'); __game.step(40); r.key3 = __game.W.cur;
+    __game.G.onKey('Digit1'); __game.step(40); r.key1 = __game.W.cur;
+    __game.walkTo(-47.5, -300); __game.step(5);
+    return r;
+  });
+  ok(moves.sprint > moved * 1.4, `Shift sprints (${moves.sprint.toFixed(1)} m in 1 s vs ${moved.toFixed(1)} m walking)`);
+  ok(moves.jump > 0.8 && moves.landed, `Space jumps ${moves.jump.toFixed(2)} m and lands again`);
+  ok(moves.strafe > 1.5, `strafing works (${moves.strafe.toFixed(1)} m)`);
+  ok(moves.wheel1 === 1 && moves.wheel0 === 0 && moves.key3 === 2 && moves.key1 === 0, `weapon switching via scroll wheel and keys 1-3 (${JSON.stringify(moves)})`);
+
+  // (b2) the brick storefront row that is about to be demolished
+  await page.evaluate(() => { __game.walkTo(-47.5, -196); __game.step(30); __game.lookAt(-29, 6, -195); __game.step(3); __game.render(); });
+  await shot(page, 'b2_storefront_row');
+
+  // (c) rockets into that facade until the structural solver gives up -> capture mid-collapse
+  let maxDyn = 0;
+  const run = (n) => page.evaluate((n) => { let m = 0; for (let i = 0; i < n; i += 5) { __game.step(5); m = Math.max(m, __game.info().dyn); } return m; }, n);
+  const target = await page.evaluate(() => { const p = __game.player.pos; return __game.buildings().filter((b) => b.x > p.x && Math.abs(b.z - p.z) < 6).sort((a, c) => a.x - c.x)[0]; });
+  console.log(`  target: building #${target.i}, ${target.F} storeys, ${target.segs} segments`);
+  const tz = target.z;
+  const aims = [[-21, 1.6, tz - 8], [-21, 1.6, tz + 7], [-21, 1.8, tz], [-12, 2, tz - 5], [-12, 2, tz + 5], [-8, 2, tz], [-21, 1.6, tz - 8], [-21, 1.6, tz + 7], [-5, 2, tz - 7], [-5, 2, tz + 6], [-12, 2, tz], [-21, 2, tz - 4], [-21, 2, tz + 4], [-2, 2, tz]];
+  let rockets = 0, collapsing = false;
+  for (let i = 0; i < aims.length && !collapsing; i++) {
+    await page.evaluate((a) => { __game.lookAt(a[0], a[1], a[2]); __game.fire(); }, aims[i]);
+    rockets++;
+    for (let k = 0; k < 6 && !collapsing; k++) { maxDyn = Math.max(maxDyn, await run(5)); collapsing = await page.evaluate((i) => __game.buildings().find((b) => b.i === i).collapsing, target.i); }
+    if (i === 2) { await page.evaluate((z) => { __game.lookAt(-21, 6, z); __game.step(4); __game.render(); }, tz); await shot(page, 'c1_facade_blown_open'); }
+  }
+  ok(collapsing, `structural integrity check failed the building after ${rockets} rockets (lower supports gone -> collapse)`);
+  await page.evaluate((z) => { __game.lookAt(-20, 7, z); }, tz);
+  maxDyn = Math.max(maxDyn, await run(15));
+  await page.evaluate(() => { __game.render(); });
+  await shot(page, 'c_mid_collapse');
+  const mid = await page.evaluate(() => __game.info());
+  ok(mid.dyn + mid.ghosts > 150, `debris is in flight during the capture (${mid.dyn} rigid bodies + ${mid.ghosts} kinematic fragments, ${mid.pending} releases queued)`);
+  ok(mid.stats.segsDestroyed > 150, `structural segments destroyed: ${mid.stats.segsDestroyed}`);
+  ok(mid.stats.glass > 20, `window panes shattered: ${mid.stats.glass}`);
+  // CPU cost of a tick while the collapse is at its busiest
+  const busy = await page.evaluate(() => { const d0 = __game.info(); const ms = __game.simMs(25); const d1 = __game.info(); return { ms, dyn: Math.max(d0.dyn, d1.dyn), ghosts: Math.max(d0.ghosts, d1.ghosts) }; });
+  maxDyn = Math.max(maxDyn, busy.dyn);
+  await page.evaluate(() => { __game.render(); });
+  await shot(page, 'c2_collapse_later');
+  maxDyn = Math.max(maxDyn, await run(260));
+  await page.evaluate(() => { __game.render(); });
+  await shot(page, 'c3_aftermath');
+  const aft = await page.evaluate(() => __game.info());
+  ok(aft.stats.collapsed >= 1, `building counted as collapsed (collapsed=${aft.stats.collapsed})`);
+
+  // grenade launcher
+  await page.evaluate(() => { __game.walkTo(-44, -262); __game.select(1); __game.step(40); __game.lookAt(-70, 9, -300); __game.step(2); });
+  const before = await page.evaluate(() => __game.info().stats.segsDestroyed);
+  for (let i = 0; i < 6; i++) { await page.evaluate(() => __game.fire()); maxDyn = Math.max(maxDyn, await run(12)); }
+  await page.evaluate(() => { __game.render(); });
+  await shot(page, 'd_grenade_launcher');
+  maxDyn = Math.max(maxDyn, await run(120));
+  const afterG = await page.evaluate(() => __game.info().stats.segsDestroyed);
+  ok(afterG > before, `grenades detonate on their fuse and do damage (+${afterG - before} segments)`);
+
+  // satchel charges: throw onto the high-rise's ground-floor piers, back off, remote detonate
+  await page.evaluate(() => { __game.walkTo(-33.5, -289); __game.select(2); __game.step(40); });
+  for (const a of [[-29, 1.3, -295], [-29, 1.3, -289], [-29, 1.3, -283]]) { await page.evaluate((a) => { __game.lookAt(a[0], a[1], a[2]); __game.fire(); }, a); await run(30); }
+  const c4 = await page.evaluate(() => ({ n: __game.W.charges.length, stuck: __game.W.charges.filter((c) => c.stuck && c.p.y > 0.4).length }));
+  ok(c4.n === 3 && c4.stuck === 3, `satchel charges thrown and stuck to the facade (${c4.stuck}/${c4.n})`);
+  await page.evaluate(() => { __game.lookAt(-29, 2.2, -290); __game.step(2); __game.render(); });
+  await shot(page, 'e_c4_placed');
+  const b2 = await page.evaluate(() => __game.info().stats.segsDestroyed);
+  await page.evaluate(() => { __game.walkTo(-44, -243); __game.step(5); __game.lookAt(-14, 22, -289); __game.step(2); __game.alt(); });
+  maxDyn = Math.max(maxDyn, await run(70));
+  await page.evaluate(() => { __game.render(); });
+  await shot(page, 'e2_c4_tower_facade_falling');
+  const c4b = await page.evaluate(() => ({ n: __game.W.charges.length, d: __game.info().stats.segsDestroyed }));
+  ok(c4b.n === 0 && c4b.d > b2 + 40, `right-click detonates every charge at once (+${c4b.d - b2} segments)`);
+  maxDyn = Math.max(maxDyn, await run(400));
+  await page.evaluate(() => { __game.render(); });
+  await shot(page, 'e3_tower_after_c4');
+
+  // vehicles: a rocket into a parked car deforms it, sets it alight and the blast throws it
+  const car = await page.evaluate(() => { const L = __game.G.vehicles.list; let b = -1, bd = 1e9; for (let i = 0; i < L.length; i++) { const v = L[i], d = Math.hypot(v.x - 76, v.z + 170); if (!v.exploded && v.dmg === 0 && d < bd) { bd = d; b = i; } } const v = L[b]; return { i: b, x: v.x, y: v.y, z: v.z }; });
+  await page.evaluate((c) => { __game.select(0); __game.walkTo(c.x + (c.x > 76 ? -13 : 13), c.z + 9); __game.step(40); __game.lookAt(c.x, 0.7, c.z); __game.step(2); __game.render(); }, car);
+  await shot(page, 'h_vehicle_before');
+  await page.evaluate((c) => { __game.lookAt(c.x, 0.5, c.z); __game.fire(); }, car);
+  await run(45);
+  await page.evaluate((c) => { const v = __game.G.vehicles.list[c.i]; __game.lookAt(v.x, v.y + 1, v.z); __game.step(1); __game.render(); }, car);
+  await shot(page, 'h2_vehicle_hit');
+  let carState = null;
+  for (let k = 0; k < 40; k++) { await run(15); carState = await page.evaluate((c) => { const v = __game.G.vehicles.list[c.i]; return { dmg: +v.dmg.toFixed(2), burn: +v.burn.toFixed(2), exploded: !!v.exploded, moved: +Math.hypot(v.x - c.x, v.z - c.z).toFixed(1), y: +v.y.toFixed(2) }; }, car); if (carState.exploded) break; }
+  // let the wreck come back down and settle
+  for (let k = 0; k < 30; k++) { await run(12); const st = await page.evaluate((c) => { const v = __game.G.vehicles.list[c.i]; const lv = v.body ? v.body.linvel() : { x: 0, y: 0, z: 0 }; return Math.hypot(lv.x, lv.y, lv.z); }, car); if (st < 0.6) break; }
+  // walk up to wherever the wreck came to rest so the burnt-out shell is readable in the frame
+  await page.evaluate((c) => { const v = __game.G.vehicles.list[c.i]; const p = __game.player.pos; const d = Math.hypot(p.x - v.x, p.z - v.z) || 1; __game.walkTo(v.x + (p.x - v.x) / d * 7, v.z + (p.z - v.z) / d * 7); __game.step(6); __game.lookAt(v.x, v.y + 0.6, v.z); __game.step(1); __game.render(); }, car);
+  await shot(page, 'h3_vehicle_exploded');
+  const veh = await page.evaluate(() => { const v = __game.G.vehicles.list; return { n: v.length, hit: v.filter((x) => x.dmg > 0).length, burnt: v.filter((x) => x.exploded || x.fuse >= 0).length }; });
+  ok(veh.n > 40, `${veh.n} instanced vehicles parked`);
+  ok(carState.dmg > 0.3 && carState.exploded, `rocketed car deforms, burns and explodes (${JSON.stringify(carState)}); ${veh.hit} vehicles damaged overall`);
+  ok(carState.moved > 0.5, `blast wave launched the car ${carState.moved} m`);
+  ok(maxDyn <= 800, `active dynamic fragments stayed within the 800 cap (peak ${maxDyn})`);
+  // simulation cost (CPU side only; SwiftShader render time is not representative of a GPU)
+  await page.evaluate(() => { __game.walkTo(190, 150); __game.step(400); });
+  const idle = await page.evaluate(() => ({ idle: __game.simMs(120), fixed: __game.info().fixed, audio: __game.G.audio.state() }));
+  report.passes.fallback.perf = { simMsMidCollapse: +busy.ms.toFixed(2), liveBodiesMidCollapse: busy.dyn, simMsIdle: +idle.idle.toFixed(2), activeColliders: idle.fixed, peakLiveBodies: maxDyn };
+  ok(busy.ms < 12, `sim+physics tick mid-collapse with ${busy.dyn} live rigid bodies: ${busy.ms.toFixed(2)} ms (frame budget 16.6 ms at 60 FPS)`);
+  ok(idle.idle < 3, `idle sim tick: ${idle.idle.toFixed(2)} ms with ${idle.fixed} awake colliders of ${info.segs} segments`);
+  report.passes.fallback.audio = idle.audio;
+  ok(idle.audio && idle.audio !== 'none', `Web Audio graph running (${JSON.stringify(idle.audio)})`);
+  report.passes.fallback.final = await page.evaluate(() => __game.info());
+  // The only console line allowed here is Chromium's own report of the request this pass blocks on purpose.
+  const net = log.errors.filter((e) => /^Failed to load resource: net::ERR_INTERNET_DISCONNECTED/.test(e));
+  log.expectedNetworkErrors = net.length;
+  log.errors = log.errors.filter((e) => !net.includes(e));
+  report.passes.fallback.log = log;
+  ok(net.length === log.requests, `only console output: ${net.length} browser network-failure line(s) for the ${log.requests} blocked Overpass request(s)`);
+  ok(log.errors.length === 0, `zero script console errors / uncaught exceptions (${log.errors.length})`);
+  if (log.errors.length) console.log(log.errors.slice(0, 5).join('\n'));
+  await page.close();
+}
+
+// ================= pass 2: Overpass answered (synthetic OSM payload) =================
+if (RUN(2)) {
+  console.log('PASS 2  Overpass path with a synthetic OSM payload');
+  const { page, log } = await open(browser, '?test', { mock: mockOSM() });
+  await ready(page);
+  const info = await page.evaluate(() => __game.info());
+  report.passes.osm = { info };
+  ok(info.source === 'osm', 'map source is the Overpass response');
+  ok(info.buildings > 60, `OSM footprints extruded: ${info.buildings} buildings, ${info.segs} segments`);
+  const lm = await page.evaluate(() => ({ t: __game.landmarks.theater && __game.landmarks.theater.name, d: __game.landmarks.depot && __game.landmarks.depot.name, tall: __game.landmarks.tallest && __game.landmarks.tallest.h }));
+  ok(/Paramount/.test(lm.t || '') && /Depot/.test(lm.d || ''), `landmarks recognised from OSM tags (${lm.t} / ${lm.d})`);
+  await page.evaluate(() => { __game.photo(true); __game.setView(-150, 55, 95, 0, 0); __game.lookAt(-20, 18, -120); __game.step(3); __game.render(); });
+  await shot(page, 'f_osm_skyline');
+  const sp = await page.evaluate(() => { __game.photo(false); const s = __game.info().spawn; __game.walkTo(s[0], s[1]); __game.step(30); __game.player.yaw = s[2]; __game.step(2); __game.render(); return s; });
+  await shot(page, 'f2_osm_street');
+  const fsO = await frameStats(page);
+  ok(fsO.black < 0.03 && fsO.luma > 50, `OSM street frame is lit (black ${fsO.black}, luma ${fsO.luma})`);
+  const r = await page.evaluate(() => { const b = __game.buildings().filter((b) => b.F >= 2 && b.F <= 4).sort((a, c) => Math.hypot(a.x - __game.player.pos.x, a.z - __game.player.pos.z) - Math.hypot(c.x - __game.player.pos.x, c.z - __game.player.pos.z))[0]; __game.demolish(b.i); __game.step(120); return { ...__game.info().stats, dyn: __game.info().dyn }; });
+  ok(r.collapsed >= 1 && r.segsDestroyed > 30, `OSM-derived building collapses (${JSON.stringify(r)})`);
+  report.passes.osm.log = log;
+  ok(log.errors.length === 0, `zero console errors / uncaught exceptions (${log.errors.length})`);
+  if (log.errors.length) console.log(log.errors.slice(0, 5).join('\n'));
+  await page.close();
+}
+
+// ================= pass 3: the real frame loop =================
+if (RUN(3)) {
+  console.log('PASS 3  real requestAnimationFrame loop + click to deploy');
+  const { page, log } = await open(browser, '?offline');
+  await ready(page);
+  await page.waitForSelector('#deploy', { state: 'visible', timeout: 20000 });
+  await shot(page, 'g_title_overlay');
+  page.on('console', (m) => { if (/^EV /.test(m.text())) console.log('   ', m.text()); });
+  await page.evaluate(() => { for (const ev of ['blur', 'focus', 'pointerlockchange', 'keyup', 'keydown']) (ev === 'pointerlockchange' ? document : window).addEventListener(ev, (e) => console.log('EV ' + ev + ' ' + (e.code || '') + ' t=' + __game.G.time.toFixed(2) + ' lock=' + !!document.pointerLockElement)); });
+  await page.mouse.click(960, 600);
+  // software rendering runs this pass at a few frames per second, so wait on state rather than wall-clock time
+  await page.waitForFunction(() => !!document.pointerLockElement, null, { timeout: 20000 }).catch(() => {});
+  const locked = await page.evaluate(() => !!document.pointerLockElement);
+  // headless Chromium may refuse pointer lock; drive the loop directly in that case
+  if (!locked) await page.evaluate(() => { __game.resume(); });
+  await page.waitForTimeout(600);
+  const p0 = await page.evaluate(() => [__game.player.pos.x, __game.player.pos.z, __game.G.time]);
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction((t0) => __game.G.time > t0 + 1.0, p0[2], { timeout: 60000 });
+  const dbg = await page.evaluate(() => ({ W: !!__game.input.keys.KeyW, keys: Object.keys(__game.input.keys).filter((k) => __game.input.keys[k]), vel: [__game.player.vel.x, __game.player.vel.y, __game.player.vel.z].map((v) => +v.toFixed(2)), pos: [__game.player.pos.x, __game.player.pos.y, __game.player.pos.z].map((v) => +v.toFixed(2)), yaw: __game.player.yaw, pitch: __game.player.pitch, fly: __game.player.fly, g: __game.player.grounded, locked: __game.input.locked, t: __game.G.time }));
+  await page.keyboard.up('KeyW');
+  const p1 = await page.evaluate(() => [__game.player.pos.x, __game.player.pos.z]);
+  if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) <= 2.5) console.log('   walk diagnostics', JSON.stringify({ p0, p1, dbg }));
+  ok(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 2.5, `W key walks in the live loop (${Math.hypot(p1[0] - p0[0], p1[1] - p0[1]).toFixed(1)} m in 1 s of game time)`);
+  // mouse look (dispatched with explicit deltas: headless pointer lock reports absolute coordinates as movement)
+  const look0 = await page.evaluate(() => { const r = [__game.player.yaw, __game.player.pitch]; document.dispatchEvent(new MouseEvent('mousemove', { movementX: 140, movementY: -30 })); return r; });
+  await page.waitForFunction((y0) => __game.player.yaw !== y0, look0[0], { timeout: 20000 }).catch(() => {});
+  const look1 = await page.evaluate(() => [__game.player.yaw, __game.player.pitch]);
+  ok(look1[0] < look0[0] - 0.2 && look1[1] > look0[1] + 0.03, `mouse look turns the view (yaw ${look0[0].toFixed(2)} -> ${look1[0].toFixed(2)}, pitch ${look0[1].toFixed(2)} -> ${look1[1].toFixed(2)})`);
+  await page.mouse.down(); await page.waitForFunction(() => __game.W.shots > 0, null, { timeout: 20000 }).catch(() => {}); await page.mouse.up();
+  await page.keyboard.press('Digit2');
+  await page.waitForFunction(() => __game.W.cur === 1, null, { timeout: 30000 }).catch(() => {});
+  const sw2 = await page.evaluate(() => __game.W.cur);
+  await page.keyboard.press('Digit3'); await page.waitForTimeout(300);
+  await page.keyboard.press('Digit1');
+  await page.waitForFunction(() => __game.W.cur === 0 && __game.W.next < 0, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  const live = await page.evaluate(() => ({ pitch: +__game.player.pitch.toFixed(2), t: __game.G.time, fps: +document.getElementById('fps').textContent, w: __game.W.cur, shots: __game.W.shots, perf: __game.info().perf, hud: getComputedStyle(document.getElementById('hud')).opacity }));
+  report.passes.live = { pointerLock: locked, ...live };
+  ok(live.t > 0.8, `frame loop advanced game time (${live.t.toFixed(1)} s), pointer lock ${locked ? 'granted' : 'not available headless'}`);
+  ok(Math.abs(live.pitch) < 0.6, `view stays level through clicks and key presses (pitch ${live.pitch})`);
+  ok(sw2 === 1 && live.w === 0, 'number keys switch weapons in the live loop (2, then 3 cancelled by 1)');
+  ok(!locked || live.shots >= 1, `left click fires in the live loop (${live.shots} shot(s))`);
+  await shot(page, 'g2_live_loop');
+  console.log(`  note: software-rendered FPS here = ${live.fps} (SwiftShader, not a GPU); CPU sim ${live.perf.sim.toFixed(2)} ms, render submit ${live.perf.render.toFixed(1)} ms`);
+  report.passes.live.log = log;
+  ok(log.errors.length === 0, `zero console errors / uncaught exceptions (${log.errors.length})`);
+  if (log.errors.length) console.log(log.errors.slice(0, 5).join('\n'));
+  await page.close();
+}
+
+await browser.close();
+fs.writeFileSync(path.join(shots, 'report.json'), JSON.stringify(report, null, 2));
+console.log(report.failures.length ? `\n${report.failures.length} FAILURE(S)` : '\nALL CHECKS PASSED');
+process.exit(report.failures.length ? 1 : 0);

@@ -1,0 +1,242 @@
+// Map data: live OpenStreetMap (Overpass) with an embedded procedural Abilene fallback.
+import { rng } from './util.js';
+
+export const CENTER = { lat: 32.4487, lon: -99.7331 };
+export const RADIUS = 350;
+const D2R = Math.PI / 180;
+const MX = 111320 * Math.cos(CENTER.lat * D2R);
+const MZ = 110574;
+// local metres: +x east, +z south
+export const project = (lat, lon) => [(lon - CENTER.lon) * MX, -(lat - CENTER.lat) * MZ];
+
+export function overpassQuery() {
+  const a = `(around:${RADIUS},${CENTER.lat},${CENTER.lon})`;
+  const far = `(around:${RADIUS * 2},${CENTER.lat},${CENTER.lon})`;
+  return (
+    `[out:json][timeout:20];(` +
+    `way["building"]${a};` +
+    `relation["building"]${a};` +
+    `way["highway"]${far};` +
+    `way["railway"~"^(rail|light_rail|disused|siding)$"]${far};` +
+    `way["amenity"="parking"]${a};` +
+    `node["natural"="tree"]${a};` +
+    `);out body geom;`
+  );
+}
+
+const ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+];
+
+async function fetchOne(url, ms) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(url + '?data=' + encodeURIComponent(overpassQuery()), { signal: ctl.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    if (!json || !Array.isArray(json.elements)) throw new Error('bad payload');
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Returns parsed layout. Never throws: falls back to the procedural grid.
+export async function loadMap(onStatus, opts = {}) {
+  if (!opts.offline) {
+    const budgets = [9000, 6000];
+    for (let i = 0; i < ENDPOINTS.length; i++) {
+      try {
+        onStatus(`Querying OpenStreetMap Overpass API (${i + 1}/${ENDPOINTS.length})…`);
+        const json = await fetchOne(ENDPOINTS[i], budgets[i]);
+        const m = parseOSM(json);
+        if (m.buildings.length >= 8 && m.roads.length >= 4) {
+          m.source = 'osm';
+          return m;
+        }
+        onStatus('Overpass returned too little data, trying next source…');
+      } catch (e) {
+        onStatus('Overpass unavailable (' + (e && e.name === 'AbortError' ? 'timeout' : (e && e.message) || 'error') + ')');
+      }
+    }
+  }
+  onStatus('Using embedded Abilene street-grid fallback');
+  const m = fallbackLayout();
+  m.source = 'fallback';
+  return m;
+}
+
+export function parseOSM(json) {
+  const out = { buildings: [], roads: [], rails: [], parking: [], trees: [] };
+  const closed = (g) => g.length > 3 && Math.abs(g[0].lat - g[g.length - 1].lat) < 1e-9 && Math.abs(g[0].lon - g[g.length - 1].lon) < 1e-9;
+  for (const el of json.elements) {
+    const t = el.tags || {};
+    if (el.type === 'node') {
+      if (t.natural === 'tree' && el.lat != null) out.trees.push(project(el.lat, el.lon));
+      continue;
+    }
+    if (el.type === 'way' && el.geometry) {
+      const pts = el.geometry.map((g) => project(g.lat, g.lon));
+      if (t.building && t.building !== 'no') {
+        if (closed(el.geometry)) out.buildings.push({ id: el.id, pts, tags: t });
+      } else if (t.highway) {
+        if (t.highway !== 'proposed' && t.highway !== 'construction' && t.area !== 'yes') out.roads.push({ pts, tags: t });
+      } else if (t.railway) {
+        if (t.tunnel !== 'yes') out.rails.push({ pts, tags: t });
+      } else if (t.amenity === 'parking') {
+        if (closed(el.geometry) && t.parking !== 'multi-storey' && t.parking !== 'underground') out.parking.push({ pts });
+      }
+    } else if (el.type === 'relation' && t.building && el.members) {
+      let k = 0;
+      for (const m of el.members) {
+        if (m.type === 'way' && m.role !== 'inner' && m.geometry && closed(m.geometry)) {
+          out.buildings.push({ id: el.id * 131 + k++, pts: m.geometry.map((g) => project(g.lat, g.lon)), tags: t });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Procedural fallback: Abilene's orthogonal downtown grid split by the T&P / Union Pacific corridor.
+// Streets run true N-S / E-W on a ~116 m pitch; numbered streets count away from the tracks.
+// ---------------------------------------------------------------------------------------------
+export function fallbackLayout() {
+  const R = rng(1881); // Abilene founded 1881
+  const out = { buildings: [], roads: [], rails: [], parking: [], trees: [] };
+  const EXT = 700;
+  const NS = [
+    { x: -620, n: 'Grape Street', s: 'Grape Street', cross: true, w: 13 },
+    { x: -504, n: 'Mulberry Street', s: 'Poplar Street', cross: false, w: 11 },
+    { x: -388, n: 'Orange Street', s: 'Peach Street', cross: false, w: 11 },
+    { x: -272, n: 'Hickory Street', s: 'Butternut Street', cross: true, w: 13 },
+    { x: -156, n: 'Cedar Street', s: 'Chestnut Street', cross: false, w: 13 },
+    { x: -40, n: 'Cypress Street', s: 'Oak Street', cross: false, w: 14 },
+    { x: 76, n: 'Pine Street', s: 'Sycamore Street', cross: true, w: 15 },
+    { x: 192, n: 'Walnut Street', s: 'Elm Street', cross: false, w: 13 },
+    { x: 308, n: 'Mesquite Street', s: 'Locust Street', cross: true, w: 13 },
+    { x: 424, n: 'Plum Street', s: 'Palm Street', cross: false, w: 11 },
+    { x: 540, n: 'Beech Street', s: 'Jeanette Street', cross: true, w: 11 },
+    { x: 656, n: 'Ash Street', s: 'Meander Street', cross: false, w: 11 },
+  ];
+  const EWN = [-34, -150, -266, -382, -498, -614];
+  const EWS = [58, 174, 290, 406, 522, 638];
+  const ord = (i) => ['1st', '2nd', '3rd', '4th', '5th', '6th'][i];
+  const road = (pts, name, highway, w) => out.roads.push({ pts, tags: { highway, name, width: String(w) } });
+  for (const s of NS) {
+    if (s.cross) road([[s.x, -EXT], [s.x, EXT]], s.n, 'tertiary', s.w);
+    else {
+      road([[s.x, -EXT], [s.x, EWN[0]]], s.n, 'tertiary', s.w);
+      road([[s.x, EWS[0]], [s.x, EXT]], s.s, 'residential', s.w);
+    }
+  }
+  EWN.forEach((z, i) => road([[-EXT, z], [EXT, z]], 'North ' + ord(i) + ' Street', i === 0 ? 'secondary' : 'tertiary', i === 0 ? 15 : 13));
+  EWS.forEach((z, i) => road([[-EXT, z], [EXT, z]], 'South ' + ord(i) + ' Street', i === 0 ? 'secondary' : 'residential', i === 0 ? 15 : 12));
+  // Union Pacific (ex Texas & Pacific) main + siding
+  for (const z of [5, 10.2, 18.5]) out.rails.push({ pts: [[-1500, z], [1500, z]], tags: { railway: 'rail', operator: 'Union Pacific Railroad' } });
+
+  let bid = 1;
+  const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  const addB = (pts, tags = {}) => out.buildings.push({ id: bid++, pts, tags: Object.assign({ building: 'commercial' }, tags) });
+
+  // landmark lots: keyed by "blockX|blockZ|side" -> [{z0,z1,depth,tags}]
+  const forced = {
+    // Cypress(-40)..Pine(76), N3rd..N4th : west half faces Cypress
+    '5|N2|W': [
+      { z0: -300.6, z1: -276.6, depth: 30, tags: { name: 'Hotel Wooten', 'building:levels': '16', building: 'hotel' } },
+      { z0: -352, z1: -327, depth: 42, tags: { name: 'Paramount Theatre', amenity: 'theatre', 'building:levels': '3' } },
+    ],
+    '5|N0|E': [{ z0: -92, z1: -64, depth: 32, tags: { name: 'Alexander Building', 'building:levels': '8', building: 'office' } }],
+    '6|N1|W': [{ z0: -255.4, z1: -227, depth: 34, tags: { name: 'Enterprise Tower', 'building:levels': '14', building: 'office' } }],
+    '6|N2|W': [{ z0: -306, z1: -276.6, depth: 30, tags: { name: 'Windsor Hotel', 'building:levels': '10', building: 'hotel' } }],
+    '4|N0|E': [{ z0: -82, z1: -44.6, depth: 44, tags: { name: 'The Grace Museum', 'building:levels': '4', tourism: 'museum' } }],
+    '4|N1|E': [{ z0: -196, z1: -172, depth: 30, tags: { name: 'Cypress Building', 'building:levels': '9', building: 'office' } }],
+  };
+
+  const fillHalf = (xa, xb, z0, z1, faceWest, key, dense) => {
+    // xa = street-side x, xb = alley-side x. lots are stacked along z.
+    const depthMax = Math.abs(xb - xa);
+    const dir = xb > xa ? 1 : -1;
+    const spans = [];
+    const f = (forced[key] || []).slice().sort((p, q) => p.z0 - q.z0);
+    let cur = z0;
+    for (const L of f) {
+      if (L.z0 > cur + 6) spans.push([cur, L.z0, null]);
+      spans.push([Math.max(L.z0, z0), Math.min(L.z1, z1), L]);
+      cur = L.z1;
+    }
+    if (z1 > cur + 6) spans.push([cur, z1, null]);
+    for (const [a, b, L] of spans) {
+      if (L) {
+        const d = Math.min(L.depth, depthMax);
+        addB(rect(Math.min(xa, xa + dir * d), a, Math.max(xa, xa + dir * d), b), L.tags);
+        continue;
+      }
+      let z = a;
+      while (z < b - 5) {
+        let w = 7.5 + R() * R() * 22;
+        if (b - (z + w) < 7) w = b - z;
+        const zz = z + w;
+        const roll = R();
+        if (roll < (dense ? 0.1 : 0.34)) {
+          if (w > 12) out.parking.push({ pts: rect(Math.min(xa, xb), z + 0.5, Math.max(xa, xb), zz - 0.5) });
+          else if (R() < 0.5) out.trees.push([xa + dir * depthMax * 0.5, z + w / 2]);
+        } else {
+          const d = depthMax * (0.55 + R() * 0.45);
+          const x0 = Math.min(xa, xa + dir * d), x1 = Math.max(xa, xa + dir * d);
+          if (R() < 0.12 && w > 14 && d > 22) {
+            // L-shaped footprint with a rear notch
+            const nx = xa + dir * d * 0.55, nz = z + w * 0.5;
+            const p = dir > 0 ? [[xa, z], [x1, z], [x1, nz], [nx, nz], [nx, zz], [xa, zz]] : [[x0, z], [xa, z], [xa, zz], [nx, zz], [nx, nz], [x0, nz]];
+            addB(p);
+          } else addB(rect(x0, z, x1, zz));
+        }
+        z = zz;
+      }
+    }
+  };
+
+  const zBands = [];
+  for (let j = 0; j < EWN.length - 1; j++) zBands.push({ a: EWN[j + 1], b: EWN[j], key: 'N' + j });
+  for (let j = 0; j < EWS.length - 1; j++) zBands.push({ a: EWS[j], b: EWS[j + 1], key: 'S' + j });
+  for (let i = 0; i < NS.length - 1; i++) {
+    const A = NS[i], B = NS[i + 1];
+    const x0 = A.x + A.w / 2 + 3.6, x1 = B.x - B.w / 2 - 3.6;
+    const xm = (x0 + x1) / 2;
+    for (const band of zBands) {
+      const z0 = band.a + 10.6, z1 = band.b - 10.6;
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      if (Math.hypot(cx, cz) > RADIUS + 70) continue;
+      const dense = Math.hypot(cx + 20, cz + 180) < 230;
+      // N-S service alley through the block
+      road([[xm, band.a], [xm, band.b]], '', 'service', 5);
+      fillHalf(x0, xm - 3, z0, z1, true, i + '|' + band.key + '|W', dense);
+      fillHalf(x1, xm + 3, z0, z1, false, i + '|' + band.key + '|E', dense);
+    }
+  }
+  // Railroad strip: depot and freight sheds between North 1st and the tracks, warehouses to the south.
+  addB(rect(-132, -21, -62, -9.5), { name: 'Texas & Pacific Railway Depot', building: 'train_station', 'building:levels': '1' });
+  addB(rect(-232, -21, -160, -8), { building: 'warehouse', 'building:levels': '1', name: 'T&P Freight Warehouse' });
+  addB(rect(110, -21, 176, -8), { building: 'warehouse', 'building:levels': '1' });
+  addB(rect(208, -21, 262, -9), { building: 'industrial', 'building:levels': '2' });
+  addB(rect(-250, 27, -190, 44), { building: 'warehouse', 'building:levels': '1' });
+  addB(rect(-140, 27, -70, 45), { building: 'industrial', 'building:levels': '2' });
+  addB(rect(-20, 28, 40, 45), { building: 'warehouse', 'building:levels': '1' });
+  addB(rect(120, 27, 170, 46), { building: 'industrial', 'building:levels': '3' });
+  out.parking.push({ pts: rect(-56, -21, 0, -9) });
+  out.parking.push({ pts: rect(214, 28, 280, 46) });
+  // keep only buildings inside the query radius (+ a little slack, as Overpass returns whole ways)
+  out.buildings = out.buildings.filter((b) => {
+    let cx = 0, cz = 0;
+    for (const p of b.pts) { cx += p[0]; cz += p[1]; }
+    return Math.hypot(cx / b.pts.length, cz / b.pts.length) < RADIUS + 25;
+  });
+  for (let i = 0; i < 26; i++) {
+    const a = R() * 6.283, r = 60 + R() * 330;
+    out.trees.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  return out;
+}

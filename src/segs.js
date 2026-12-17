@@ -1,0 +1,806 @@
+// Destructible segment store: every structural piece of every building is one instanced box.
+// States: STATIC (fixed collider, costs nothing to simulate) -> DYN (pooled rigid body, max 800)
+//         -> FROZEN (rubble at rest, fixed collider again) / GHOST (cheap kinematic fall for overflow) / DEAD.
+import * as THREE from 'three';
+import { G, GRP_WORLD, GRP_DEBRIS } from './ctx.js';
+import { qRot } from './util.js';
+
+export const T = { WALL: 0, PILLAR: 1, SLAB: 2, CORNICE: 3, CHUNK: 4, CHUNKC: 5, TILE: 6, AWNING: 7, CONTEXT: 8, SIGN: 9, MARQUEE: 10, METAL: 11 };
+export const ST = { STATIC: 0, DYN: 1, GHOST: 2, FROZEN: 3, DEAD: 4 };
+export const MAX_DYN = 800;
+export const CHUNK_CAP = 5000;
+export const CAP = 150000 + CHUNK_CAP;
+const HP = [60, 150, 95, 16, 1, 1, 16, 6, 1e9, 45, 70, 22];
+const PW = 5; // pillar structural weight (wall panel = 1)
+const BRIDGE = 2; // masonry can arch over a gap this many slots from a supported column
+const SLAB_SPAN = 2;
+const COLLAPSE_RATIO = 0.6;
+const GRAV = 12;
+
+export const sType = new Uint8Array(CAP);
+export const sState = new Uint8Array(CAP).fill(ST.DEAD);
+export const sBld = new Int32Array(CAP).fill(-1);
+export const sFloor = new Int16Array(CAP);
+export const sPos = new Float32Array(CAP * 3);
+export const sQuat = new Float32Array(CAP * 4);
+export const sSize = new Float32Array(CAP * 3);
+export const sHp = new Float32Array(CAP);
+const sVel = new Float32Array(CAP * 3);
+const sAng = new Float32Array(CAP * 3);
+const sBorn = new Float32Array(CAP);
+const sPrevSp = new Float32Array(CAP);
+const sGlass = new Int32Array(CAP).fill(-1);
+const sPend = new Uint8Array(CAP);
+const sIdx = new Int32Array(CAP).fill(-1); // index in dyn / ghost list
+const sCell = new Int32Array(CAP).fill(-1);
+const sCol = new Array(CAP);
+const sNoCol = new Uint8Array(CAP); // 1: never gets a fixed collider (awnings, rubble that settled on the player, loose chunks)
+const sBody = new Array(CAP);
+const sDeps = new Array(CAP);
+const sInfo = new Float32Array(CAP * 4);
+const sUV = new Float32Array(CAP * 4);
+const sWin = new Float32Array(CAP * 4);
+const sTint = new Float32Array(CAP * 3);
+const sMat = new Float32Array(CAP * 16);
+
+export let nSegs = 0;
+let nBase = 0, chunkNext = 0, total = 0;
+export const buildings = [];
+export const dyn = [];
+const ghosts = [];
+let mesh = null;
+let mMin = 1e9, mMax = -1, cMin = 1e9, cMax = -1, aMin = 1e9, aMax = -1;
+const dirtyB = new Set();
+const rnd = Math.random;
+const tv = [0, 0, 0];
+
+// ---- spatial grid over static / frozen segments --------------------------------------------------
+const GCELL = 8, GEXT = 768, GN = Math.ceil((GEXT * 2) / GCELL);
+const grid = new Array(GN * GN);
+const gc = (v) => { const c = Math.floor((v + GEXT) / GCELL); return c < 0 ? 0 : c >= GN ? GN - 1 : c; };
+function gridAdd(id) {
+  const k = gc(sPos[id * 3 + 2]) * GN + gc(sPos[id * 3]);
+  (grid[k] || (grid[k] = [])).push(id);
+  sCell[id] = k;
+  if (cellOn[k] && !sCol[id] && !sNoCol[id]) createFixed(id);
+}
+
+// ---- lazy collider activation ------------------------------------------------------------------------
+// Rapier's per-step cost grows with the number of colliders in the world, so undamaged structure only owns fixed
+// colliders in grid cells close to something that can touch it: the player, projectiles, live debris, blasts.
+const cellOn = new Uint8Array(GN * GN);
+const cellQueued = new Uint8Array(GN * GN);
+const cellStamp = new Float32Array(GN * GN).fill(-1e9);
+const actQueue = [];
+const onCells = [];
+let sweepI = 0, nFixed = 0;
+function cellActivate(k) {
+  if (cellOn[k]) return;
+  cellOn[k] = 1; onCells.push(k);
+  const a = grid[k];
+  if (a) for (let i = 0; i < a.length; i++) { const id = a[i]; if (!sCol[id] && !sNoCol[id]) createFixed(id); }
+}
+function cellDeactivate(k) {
+  cellOn[k] = 0;
+  const a = grid[k];
+  if (!a) return;
+  for (let i = 0; i < a.length; i++) {
+    const id = a[i], col = sCol[id];
+    if (col && !sBody[id]) { G.collMap.delete(col.handle); G.world.removeCollider(col, false); sCol[id] = null; nFixed--; }
+  }
+}
+// Request colliders around a point. urgent = create them right now (fast movers), otherwise spread over frames.
+export function activate(x, z, r, urgent) {
+  const now = G.time;
+  const x0 = gc(x - r), x1 = gc(x + r), z0 = gc(z - r), z1 = gc(z + r);
+  for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+    const k = cz * GN + cx;
+    cellStamp[k] = now;
+    if (cellOn[k]) continue;
+    if (urgent) cellActivate(k);
+    else if (!cellQueued[k]) { cellQueued[k] = 1; actQueue.push(k); }
+  }
+}
+G.activate = activate;
+function pumpActivation() {
+  let budget = 1500, qi = 0;
+  while (qi < actQueue.length && budget > 0) {
+    const k = actQueue[qi++];
+    cellQueued[k] = 0;
+    if (!cellOn[k]) { budget -= grid[k] ? grid[k].length : 0; cellActivate(k); }
+  }
+  if (qi) actQueue.splice(0, qi);
+  // retire cells nothing has needed for a while
+  const now = G.time;
+  let n = Math.min(onCells.length, 48), rem = 700;
+  while (n-- > 0 && rem > 0 && onCells.length) {
+    if (sweepI >= onCells.length) sweepI = 0;
+    const k = onCells[sweepI];
+    if (now - cellStamp[k] > 5) { rem -= grid[k] ? grid[k].length : 0; cellDeactivate(k); onCells[sweepI] = onCells[onCells.length - 1]; onCells.pop(); }
+    else sweepI++;
+  }
+}
+function gridRemove(id) {
+  const k = sCell[id];
+  if (k < 0) return;
+  const a = grid[k];
+  const i = a.indexOf(id);
+  if (i >= 0) { a[i] = a[a.length - 1]; a.pop(); }
+  sCell[id] = -1;
+}
+const qlist = [];
+function gridQuery(x, z, r) {
+  qlist.length = 0;
+  const x0 = gc(x - r), x1 = gc(x + r), z0 = gc(z - r), z1 = gc(z + r);
+  for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {
+    const a = grid[cz * GN + cx];
+    if (a) for (let i = 0; i < a.length; i++) qlist.push(a[i]);
+  }
+  return qlist;
+}
+
+// ---- rubble pile height field (where kinematic "ghost" debris comes to rest) -----------------------
+const PCELL = 3, PEXT = 600, PN = (PEXT * 2) / PCELL;
+const pile = new Float32Array(PN * PN);
+const pc = (v) => { const c = Math.floor((v + PEXT) / PCELL); return c < 0 ? 0 : c >= PN ? PN - 1 : c; };
+const pileAt = (x, z) => pile[pc(z) * PN + pc(x)];
+function addPile(x, z, vol) {
+  const k = pc(z) * PN + pc(x);
+  pile[k] = Math.min(pile[k] + (vol / (PCELL * PCELL)) * 0.55, 6.5);
+}
+
+// ---- creation --------------------------------------------------------------------------------------
+export function addSeg(o) {
+  if (nSegs >= CAP - CHUNK_CAP) return -1;
+  const id = nSegs++;
+  setSeg(id, o);
+  return id;
+}
+function setSeg(id, o) {
+  sType[id] = o.type; sState[id] = ST.STATIC; sBld[id] = o.bld == null ? -1 : o.bld; sFloor[id] = o.floor || 0;
+  sPos[id * 3] = o.x; sPos[id * 3 + 1] = o.y; sPos[id * 3 + 2] = o.z;
+  const q = o.q;
+  sQuat[id * 4] = q[0]; sQuat[id * 4 + 1] = q[1]; sQuat[id * 4 + 2] = q[2]; sQuat[id * 4 + 3] = q[3];
+  sSize[id * 3] = o.sx; sSize[id * 3 + 1] = o.sy; sSize[id * 3 + 2] = o.sz;
+  sHp[id] = HP[o.type] * (o.hpMul || 1);
+  sInfo[id * 4] = o.type; sInfo[id * 4 + 1] = o.style || 0; sInfo[id * 4 + 2] = o.flags || 0; sInfo[id * 4 + 3] = o.seed || 0;
+  sUV[id * 4] = o.u0 || 0; sUV[id * 4 + 1] = o.y0 || 0; sUV[id * 4 + 2] = 0; sUV[id * 4 + 3] = o.w0 || 0;
+  const w = o.win;
+  sWin[id * 4] = w ? w[0] : 0; sWin[id * 4 + 1] = w ? w[1] : 0; sWin[id * 4 + 2] = w ? w[2] : 0; sWin[id * 4 + 3] = w ? w[3] : 0;
+  const t = o.tint;
+  sTint[id * 3] = t[0]; sTint[id * 3 + 1] = t[1]; sTint[id * 3 + 2] = t[2];
+  sGlass[id] = -1; sPend[id] = 0; sDeps[id] = undefined; sNoCol[id] = sType[id] === T.AWNING ? 1 : 0; sCol[id] = null; sBody[id] = null; sIdx[id] = -1; sCell[id] = -1;
+}
+export function addDep(host, dep) {
+  if (host < 0 || dep < 0) return;
+  (sDeps[host] || (sDeps[host] = [])).push(dep);
+}
+export function setGlass(id, gi) { sGlass[id] = gi; }
+
+function writeMatrix(id) {
+  const o = id * 16, p = id * 3, q = id * 4;
+  const x = sQuat[q], y = sQuat[q + 1], z = sQuat[q + 2], w = sQuat[q + 3];
+  const sx = sSize[p], sy = sSize[p + 1], sz = sSize[p + 2];
+  const xx = x * x, yy = y * y, zz = z * z, xy = x * y, xz = x * z, yz = y * z, wx = w * x, wy = w * y, wz = w * z;
+  sMat[o] = (1 - 2 * (yy + zz)) * sx; sMat[o + 1] = 2 * (xy + wz) * sx; sMat[o + 2] = 2 * (xz - wy) * sx; sMat[o + 3] = 0;
+  sMat[o + 4] = 2 * (xy - wz) * sy; sMat[o + 5] = (1 - 2 * (xx + zz)) * sy; sMat[o + 6] = 2 * (yz + wx) * sy; sMat[o + 7] = 0;
+  sMat[o + 8] = 2 * (xz + wy) * sz; sMat[o + 9] = 2 * (yz - wx) * sz; sMat[o + 10] = (1 - 2 * (xx + yy)) * sz; sMat[o + 11] = 0;
+  sMat[o + 12] = sPos[p]; sMat[o + 13] = sPos[p + 1]; sMat[o + 14] = sPos[p + 2]; sMat[o + 15] = 1;
+  markM(id);
+}
+function hideMatrix(id) {
+  const o = id * 16;
+  for (let i = 0; i < 12; i++) sMat[o + i] = 0;
+  sMat[o + 13] = -1000;
+  markM(id);
+}
+function markM(id) {
+  if (id < nBase) { if (id < mMin) mMin = id; if (id > mMax) mMax = id; }
+  else { if (id < cMin) cMin = id; if (id > cMax) cMax = id; }
+}
+function markA(id) { if (id < aMin) aMin = id; if (id > aMax) aMax = id; }
+
+function createFixed(id) {
+  const R = G.RAPIER, p = id * 3, q = id * 4;
+  const desc = R.ColliderDesc.cuboid(sSize[p] / 2, sSize[p + 1] / 2, sSize[p + 2] / 2)
+    .setTranslation(sPos[p], sPos[p + 1], sPos[p + 2])
+    .setRotation({ x: sQuat[q], y: sQuat[q + 1], z: sQuat[q + 2], w: sQuat[q + 3] })
+    .setCollisionGroups(GRP_WORLD);
+  const col = G.world.createCollider(desc);
+  sCol[id] = col;
+  nFixed++;
+  G.collMap.set(col.handle, id);
+}
+
+// Build GPU buffers + fixed colliders once the whole city has been generated.
+export function finalize(scene, material) {
+  nBase = nSegs;
+  total = nBase + CHUNK_CAP;
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  geo.setAttribute('aInfo', new THREE.InstancedBufferAttribute(sInfo.subarray(0, total * 4), 4));
+  geo.setAttribute('aUV', new THREE.InstancedBufferAttribute(sUV.subarray(0, total * 4), 4));
+  geo.setAttribute('aWin', new THREE.InstancedBufferAttribute(sWin.subarray(0, total * 4), 4));
+  geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(sTint.subarray(0, total * 3), 3));
+  mesh = new THREE.InstancedMesh(geo, material, total);
+  mesh.instanceMatrix = new THREE.InstancedBufferAttribute(sMat.subarray(0, total * 16), 16);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  geo.attributes.aUV.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  for (let id = 0; id < nBase; id++) {
+    writeMatrix(id);
+    gridAdd(id);
+  }
+  for (let id = nBase; id < total; id++) { sState[id] = ST.DEAD; hideMatrix(id); }
+  mMin = cMin = aMin = 1e9; mMax = cMax = aMax = -1;
+  scene.add(mesh);
+  G.segMesh = mesh;
+  return mesh;
+}
+
+export const segOfCollider = (handle) => G.collMap.get(handle);
+
+// ---- state transitions ------------------------------------------------------------------------------
+function detach(id) {
+  const col = sCol[id];
+  if (col) { if (!sBody[id]) nFixed--; G.collMap.delete(col.handle); G.world.removeCollider(col, false); sCol[id] = null; }
+  const body = sBody[id];
+  if (body) { G.world.removeRigidBody(body); sBody[id] = null; }
+  gridRemove(id);
+  const st = sState[id];
+  if (st === ST.DYN) listRemove(dyn, id);
+  else if (st === ST.GHOST) listRemove(ghosts, id);
+}
+function listRemove(list, id) {
+  const i = sIdx[id];
+  if (i < 0) return;
+  const last = list[list.length - 1];
+  list[i] = last; sIdx[last] = i; list.pop(); sIdx[id] = -1;
+}
+function kill(id) {
+  if (sState[id] === ST.DEAD) return;
+  detach(id);
+  sState[id] = ST.DEAD;
+  hideMatrix(id);
+}
+function pickVictim() {
+  // free a pool slot: prefer old, slow bodies
+  let best = -1, bs = 1e9;
+  const n = Math.min(dyn.length, 60);
+  for (let i = 0; i < n; i++) {
+    const id = dyn[i];
+    const sc = sPrevSp[id] - (G.time - sBorn[id]) * 0.4;
+    if (sc < bs) { bs = sc; best = id; }
+  }
+  return bs < 2.5 ? best : -1;
+}
+function makeDynamic(id, vx, vy, vz, wx, wy, wz) {
+  if (sState[id] === ST.DEAD) return false;
+  if (dyn.length >= MAX_DYN) {
+    const v = pickVictim();
+    if (v >= 0) freeze(v);
+    else { makeGhost(id, vx, vy, vz, wx, wy, wz); return false; }
+  }
+  detach(id);
+  const R = G.RAPIER, p = id * 3, q = id * 4;
+  const bd = R.RigidBodyDesc.dynamic()
+    .setTranslation(sPos[p], sPos[p + 1], sPos[p + 2])
+    .setRotation({ x: sQuat[q], y: sQuat[q + 1], z: sQuat[q + 2], w: sQuat[q + 3] })
+    .setLinvel(vx, vy, vz)
+    .setAngvel({ x: wx, y: wy, z: wz })
+    .setLinearDamping(0.03)
+    .setAngularDamping(0.5);
+  const body = G.world.createRigidBody(bd);
+  const k = 0.95;
+  const cd = R.ColliderDesc.cuboid(Math.max(sSize[p] * 0.5 * k, 0.03), Math.max(sSize[p + 1] * 0.5 * k, 0.03), Math.max(sSize[p + 2] * 0.5 * k, 0.03))
+    .setDensity(sType[id] === T.AWNING ? 0.1 : 1.0)
+    .setFriction(0.85)
+    .setRestitution(0.04)
+    .setCollisionGroups(GRP_DEBRIS);
+  const col = G.world.createCollider(cd, body);
+  sBody[id] = body; sCol[id] = col;
+  G.collMap.set(col.handle, id);
+  sState[id] = ST.DYN; sIdx[id] = dyn.length; dyn.push(id);
+  sBorn[id] = G.time; sPrevSp[id] = Math.hypot(vx, vy, vz);
+  return true;
+}
+function makeGhost(id, vx, vy, vz, wx, wy, wz) {
+  if (sState[id] === ST.DEAD) return;
+  detach(id);
+  sState[id] = ST.GHOST; sIdx[id] = ghosts.length; ghosts.push(id);
+  const p = id * 3;
+  sVel[p] = vx; sVel[p + 1] = vy; sVel[p + 2] = vz;
+  sAng[p] = wx; sAng[p + 1] = wy; sAng[p + 2] = wz;
+  sBorn[id] = G.time;
+}
+function nearPlayer(id, m) {
+  const pp = G.playerPos;
+  if (!pp) return false;
+  const p = id * 3;
+  const r = Math.max(sSize[p], sSize[p + 1], sSize[p + 2]) * 0.6 + m;
+  return Math.abs(sPos[p] - pp.x) < r && Math.abs(sPos[p + 2] - pp.z) < r && Math.abs(sPos[p + 1] - pp.y) < r + 1;
+}
+function freeze(id) {
+  const body = sBody[id];
+  if (body) {
+    const t = body.translation(), r = body.rotation();
+    const p = id * 3, q = id * 4;
+    sPos[p] = t.x; sPos[p + 1] = t.y; sPos[p + 2] = t.z;
+    sQuat[q] = r.x; sQuat[q + 1] = r.y; sQuat[q + 2] = r.z; sQuat[q + 3] = r.w;
+  }
+  detach(id);
+  sState[id] = ST.FROZEN;
+  sNoCol[id] = nearPlayer(id, 1.0) || sType[id] === T.AWNING ? 1 : 0;
+  gridAdd(id);
+  writeMatrix(id);
+}
+
+function allocChunk(type, x, y, z, q, sx, sy, sz, tint, seed) {
+  const id = nBase + (chunkNext++ % CHUNK_CAP);
+  if (sState[id] !== ST.DEAD) kill(id);
+  setSeg(id, { type, bld: -1, floor: 0, x, y, z, q, sx, sy, sz, tint, seed, style: 0, flags: 0 });
+  markA(id);
+  return id;
+}
+
+function shatterGlass(id, bx, by, bz) {
+  const gi = sGlass[id];
+  if (gi < 0) return;
+  sGlass[id] = -1;
+  G.stats.glass++;
+  if (G.glass) G.glass.shatter(gi, bx, by, bz);
+}
+
+// Break a segment into rubble chunks (flying rigid bodies while the pool allows, ghosts otherwise).
+const tq = [0, 0, 0, 1];
+function fracture(id, vx, vy, vz, spread, ghostOnly) {
+  const p = id * 3, q = id * 4;
+  const sx = sSize[p], sy = sSize[p + 1], sz = sSize[p + 2];
+  const nx = sx > 2.0 ? 2 : 1, ny = sy > 2.0 ? 2 : 1, nz = sz > 2.0 ? 2 : 1;
+  tq[0] = sQuat[q]; tq[1] = sQuat[q + 1]; tq[2] = sQuat[q + 2]; tq[3] = sQuat[q + 3];
+  const type = sType[id] === T.SLAB || sType[id] === T.CONTEXT || sType[id] === T.METAL ? T.CHUNKC : T.CHUNK;
+  const tint = [sTint[p], sTint[p + 1], sTint[p + 2]];
+  const px = sPos[p], py = sPos[p + 1], pz = sPos[p + 2];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) {
+    if (nx * ny * nz > 2 && rnd() < 0.18) continue; // some of it is simply pulverised
+    const cx = (sx / nx) * (0.55 + rnd() * 0.38), cy = (sy / ny) * (0.55 + rnd() * 0.38), cz = Math.max((sz / nz) * (0.6 + rnd() * 0.4), 0.14);
+    qRot(tq, ((i + 0.5) / nx - 0.5) * sx, ((j + 0.5) / ny - 0.5) * sy, ((k + 0.5) / nz - 0.5) * sz, tv);
+    const c = allocChunk(type, px + tv[0], py + tv[1], pz + tv[2], tq.slice(), cx, Math.max(cy, 0.14), cz, tint, rnd());
+    const jx = (rnd() - 0.5) * spread, jy = (rnd() - 0.3) * spread, jz = (rnd() - 0.5) * spread;
+    const w = spread * 0.6 + 1;
+    if (ghostOnly) makeGhost(c, vx + jx, vy + jy, vz + jz, (rnd() - 0.5) * w, (rnd() - 0.5) * w, (rnd() - 0.5) * w);
+    else makeDynamic(c, vx + jx, vy + jy, vz + jz, (rnd() - 0.5) * w, (rnd() - 0.5) * w, (rnd() - 0.5) * w);
+    writeMatrix(c);
+  }
+  kill(id);
+}
+
+// Called whenever a segment stops being part of the standing structure.
+function onGone(id, bx, by, bz) {
+  const b = sBld[id];
+  if (b >= 0) {
+    dirtyB.add(b);
+    const B = buildings[b];
+    B.lost++;
+    G.stats.segsDestroyed++;
+  }
+  shatterGlass(id, bx, by, bz);
+  wakeAbove(id);
+}
+function releaseDeps(id, vx, vy, vz) {
+  const d = sDeps[id];
+  if (!d) return;
+  for (let i = 0; i < d.length; i++) {
+    const c = d[i];
+    if (sState[c] !== ST.STATIC) continue;
+    releaseDeps(c, vx, vy, vz);
+    if (sBld[c] >= 0) { buildings[sBld[c]].lost++; G.stats.segsDestroyed++; }
+    makeDynamic(c, vx * 0.6 + (rnd() - 0.5), vy * 0.6, vz * 0.6 + (rnd() - 0.5), (rnd() - 0.5) * 3, (rnd() - 0.5) * 3, (rnd() - 0.5) * 3);
+    wakeAbove(c);
+  }
+}
+// Rubble that came to rest on something that just moved must fall again.
+function wakeAbove(id) {
+  const p = id * 3;
+  const r = Math.max(sSize[p], sSize[p + 2]) * 0.5 + 1.6;
+  const x = sPos[p], y = sPos[p + 1], z = sPos[p + 2];
+  const top = y + sSize[p + 1] * 0.5;
+  const l = gridQuery(x, z, r);
+  for (let i = 0; i < l.length; i++) {
+    const o = l[i];
+    if (sState[o] !== ST.FROZEN || sPend[o]) continue;
+    const op = o * 3;
+    if (sPos[op + 1] < y - 0.4 || sPos[op + 1] > top + 5) continue;
+    if (Math.abs(sPos[op] - x) > r || Math.abs(sPos[op + 2] - z) > r) continue;
+    if (sPos[op + 1] < 0.9 && pileAt(sPos[op], sPos[op + 2]) < 0.3 && sPos[op + 1] < y) continue;
+    schedule(o, G.time + 0.06 + rnd() * 0.1, 0);
+  }
+}
+
+// ---- scheduled structural releases --------------------------------------------------------------------
+let schT = new Float32Array(8192), schId = new Int32Array(8192), schMode = new Uint8Array(8192), schN = 0;
+function schedule(id, t, mode) {
+  if (sPend[id]) return;
+  if (schN >= schT.length) {
+    const n = schT.length * 2;
+    const a = new Float32Array(n), b = new Int32Array(n), c = new Uint8Array(n);
+    a.set(schT); b.set(schId); c.set(schMode); schT = a; schId = b; schMode = c;
+  }
+  sPend[id] = 1; schT[schN] = t; schId[schN] = id; schMode[schN] = mode; schN++;
+}
+function doRelease(id, mode) {
+  const st = sState[id];
+  if (st !== ST.STATIC && st !== ST.FROZEN) return;
+  const p = id * 3;
+  const x = sPos[p], y = sPos[p + 1], z = sPos[p + 2];
+  let vx = (rnd() - 0.5) * 0.8, vy = -rnd() * 0.8, vz = (rnd() - 0.5) * 0.8;
+  let wx = (rnd() - 0.5) * 0.7, wy = (rnd() - 0.5) * 0.3, wz = (rnd() - 0.5) * 0.7;
+  const B = sBld[id] >= 0 ? buildings[sBld[id]] : null;
+  let wantDyn = true;
+  if (st === ST.FROZEN) { wantDyn = !sNoCol[id] && dyn.length < MAX_DYN - 20; }
+  else if (B) {
+    if (mode === 1) {
+      const k = Math.min(1.0 + 0.3 * (sFloor[id] - B.failFloor), 6.5);
+      vx += B.leanX * k; vz += B.leanZ * k; vy -= 1.5;
+      wx += B.leanZ * 0.35; wz -= B.leanX * 0.35;
+    } else if (mode === 2) {
+      const dx = x - B.cx, dz = z - B.cz, l = Math.hypot(dx, dz) || 1;
+      vx += (dx / l) * 2.6; vz += (dz / l) * 2.6; vy -= 2;
+    } else {
+      // local failure: sag outward a little
+      const dx = x - B.cx, dz = z - B.cz, l = Math.hypot(dx, dz) || 1;
+      vx += (dx / l) * 0.6; vz += (dz / l) * 0.6;
+    }
+    if (mode >= 1) {
+      const cam = G.camera.position;
+      const dc = Math.hypot(x - cam.x, z - cam.z);
+      if (B.dynBudget <= 0 || dyn.length > MAX_DYN - 30) wantDyn = false;
+      else if (sType[id] === T.SLAB) wantDyn = rnd() < 0.3;
+      else if (dc > 170) wantDyn = rnd() < 0.35;
+      if (wantDyn) B.dynBudget--;
+    }
+  }
+  if (st === ST.STATIC) {
+    releaseDeps(id, vx, vy, vz);
+    onGone(id, x, y - 3, z);
+  } else wakeAbove(id);
+  if (wantDyn) makeDynamic(id, vx, vy, vz, wx, wy, wz);
+  else makeGhost(id, vx, vy - 1, vz, wx, wy, wz);
+  if (st === ST.STATIC && G.fx) {
+    if (rnd() < 0.3) G.fx.dust(x, y, z, 2.2 + rnd() * 2.5, 0.8);
+    if (G.audio && rnd() < 0.25) G.audio.masonry(x, y, z, 0.6);
+  }
+}
+
+// ---- structural integrity ---------------------------------------------------------------------------
+let tA = new Uint8Array(4096), tB = new Uint8Array(4096), tC = new Uint8Array(4096), tD = new Uint8Array(4096), tE = new Int8Array(4096), tQ = new Int32Array(4096);
+function ensureTmp(n) {
+  if (tA.length >= n) return;
+  tA = new Uint8Array(n); tB = new Uint8Array(n); tC = new Uint8Array(n); tD = new Uint8Array(n); tE = new Int8Array(n); tQ = new Int32Array(n);
+}
+function solve(B) {
+  if (B.collapsing) return;
+  const F = B.F, nS = B.ringW.length, nC = B.icol.length ? B.icol[0].length : 0, nCell = B.cellNbr.length / 4;
+  ensureTmp(Math.max(nS, nC, nCell) + 4);
+  const sup = tA, vs = tB, prev = tC, icS = tD, depth = tE, queue = tQ;
+  const baseOK = !B.parent || (B.parent.roofOK && !B.parent.collapsing);
+  let fail = -1, cap = 0;
+  const now = G.time;
+  for (let f = 0; f < F; f++) {
+    const ring = B.ring[f];
+    cap = 0;
+    for (let j = 0; j < nS; j++) vs[j] = sState[ring[j]] === ST.STATIC && (f === 0 ? baseOK : prev[j]) ? 1 : 0;
+    for (let j = 0; j < nS; j++) {
+      if (vs[j]) { sup[j] = 1; continue; }
+      if (sState[ring[j]] !== ST.STATIC) { sup[j] = 0; continue; }
+      let L = false, R = false;
+      for (let k = 1; k <= BRIDGE; k++) { const jj = (j - k + nS) % nS; if (sState[ring[jj]] !== ST.STATIC) break; if (vs[jj]) { L = true; break; } }
+      for (let k = 1; k <= BRIDGE && L; k++) { const jj = (j + k) % nS; if (sState[ring[jj]] !== ST.STATIC) break; if (vs[jj]) { R = true; break; } }
+      sup[j] = L && R ? 1 : 0;
+    }
+    for (let j = 0; j < nS; j++) {
+      const id = ring[j];
+      if (sState[id] === ST.STATIC) { if (sup[j]) cap += B.ringW[j]; else schedule(id, now + 0.05 + rnd() * 0.3, 0); }
+    }
+    if (nC) {
+      const ic = B.icol[f];
+      for (let c = 0; c < nC; c++) {
+        const id = ic[c];
+        const alive = sState[id] === ST.STATIC;
+        const s = alive && (f === 0 ? baseOK : icS[c]);
+        icS[c] = s ? 1 : 0;
+        if (alive) { if (s) cap += PW; else schedule(id, now + 0.05 + rnd() * 0.3, 0); }
+      }
+    }
+    // floor slab above this storey: must be within SLAB_SPAN cells of a supported wall / column
+    const cells = B.slab[f];
+    if (cells) {
+      let qh = 0, qt = 0;
+      for (let c = 0; c < nCell; c++) {
+        depth[c] = -1;
+        if (sState[cells[c]] !== ST.STATIC) continue;
+        let anch = false;
+        const a = B.cellAnch[c];
+        for (let i = 0; i < a.length && !anch; i++) if (sup[a[i]]) anch = true;
+        const ac = B.cellAnchC[c];
+        for (let i = 0; i < ac.length && !anch; i++) if (icS[ac[i]]) anch = true;
+        if (anch) { depth[c] = 0; queue[qt++] = c; }
+      }
+      while (qh < qt) {
+        const c = queue[qh++];
+        if (depth[c] >= SLAB_SPAN) continue;
+        for (let k = 0; k < 4; k++) {
+          const n = B.cellNbr[c * 4 + k];
+          if (n >= 0 && depth[n] < 0 && sState[cells[n]] === ST.STATIC) { depth[n] = depth[c] + 1; queue[qt++] = n; }
+        }
+      }
+      for (let c = 0; c < nCell; c++) if (depth[c] < 0 && sState[cells[c]] === ST.STATIC) schedule(cells[c], now + 0.1 + rnd() * 0.35, 0);
+    }
+    if (fail < 0 && cap < B.origCap[f] * COLLAPSE_RATIO) fail = f;
+    for (let j = 0; j < nS; j++) prev[j] = sup[j];
+  }
+  const roofOK = cap >= B.origCap[F - 1] * 0.5 && fail < 0;
+  if (roofOK !== B.roofOK) { B.roofOK = roofOK; for (const c of B.children) dirtyB.add(c.idx); }
+  if (fail >= 0) collapseFrom(B, fail, 0);
+}
+
+function collapseFrom(B, f, tOff, lean) {
+  if (B.collapsing) return;
+  B.collapsing = true;
+  G.stats.collapsed++;
+  let lx = 0, lz = 0;
+  if (lean) { lx = lean[0]; lz = lean[1]; }
+  else {
+    const ring = B.ring[f];
+    for (let j = 0; j < ring.length; j++) if (sState[ring[j]] !== ST.STATIC) { lx += B.ringX[j] - B.cx; lz += B.ringZ[j] - B.cz; }
+    const l = Math.hypot(lx, lz);
+    if (l > 0.5) { lx /= l; lz /= l; } else { const a = rnd() * 6.283; lx = Math.cos(a); lz = Math.sin(a); }
+  }
+  B.leanX = lx; B.leanZ = lz; B.failFloor = f;
+  B.dynBudget = Math.max(60, Math.min(420, MAX_DYN - dyn.length - 80));
+  const t0 = G.time + 0.1 + tOff;
+  const segs = B.segs;
+  let n = 0;
+  for (let i = 0; i < segs.length; i++) {
+    const id = segs[i];
+    if (sState[id] !== ST.STATIC || sPend[id]) continue;
+    const fl = sFloor[id];
+    const t = fl >= f ? t0 + (fl - f) * 0.05 + rnd() * 0.14 : t0 + 0.45 + (f - fl) * 0.30 + rnd() * 0.22;
+    schedule(id, t, fl >= f ? 1 : 2);
+    n++;
+  }
+  B.dustUntil = G.time + 2.5 + B.F * 0.4;
+  if (G.audio) G.audio.collapse(B.cx, 6, B.cz, Math.min(1, n / 500 + 0.35), 2 + B.F * 0.35);
+  if (G.onCollapse) G.onCollapse(B);
+  for (const c of B.children) collapseFrom(c, 0, (B.F - f) * 0.05, [lx, lz]);
+}
+
+// ---- blast damage ---------------------------------------------------------------------------------
+function distBox(id, x, y, z) {
+  const p = id * 3, q = id * 4;
+  tq[0] = -sQuat[q]; tq[1] = -sQuat[q + 1]; tq[2] = -sQuat[q + 2]; tq[3] = sQuat[q + 3];
+  qRot(tq, x - sPos[p], y - sPos[p + 1], z - sPos[p + 2], tv);
+  const dx = Math.max(Math.abs(tv[0]) - sSize[p] * 0.5, 0), dy = Math.max(Math.abs(tv[1]) - sSize[p + 1] * 0.5, 0), dz = Math.max(Math.abs(tv[2]) - sSize[p + 2] * 0.5, 0);
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+const breakList = [];
+export function blast(x, y, z, R, P) {
+  const Rg = R * 2.2;
+  activate(x, z, Rg + 8, true);
+  const l = gridQuery(x, z, Rg + 6).slice();
+  breakList.length = 0;
+  for (let i = 0; i < l.length; i++) {
+    const id = l[i];
+    const st = sState[id];
+    if (st !== ST.STATIC && st !== ST.FROZEN) continue;
+    const p = id * 3;
+    if (Math.abs(sPos[p + 1] - y) > Rg + 6) continue;
+    const d = distBox(id, x, y, z);
+    if (st === ST.FROZEN) {
+      if (d < R * 0.9) breakList.push(id, d);
+      continue;
+    }
+    if (d < Rg && sGlass[id] >= 0) shatterGlass(id, x, y, z);
+    if (d >= R) continue;
+    const f = 1 - d / R;
+    if (sType[id] === T.CONTEXT) { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + f * 0.8); markA(id); continue; }
+    sHp[id] -= P * f * f;
+    if (sHp[id] <= 0) breakList.push(id, d);
+    else { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + f * 0.9); markA(id); }
+  }
+  const pk = Math.sqrt(P / 260);
+  for (let i = 0; i < breakList.length; i += 2) {
+    const id = breakList[i], d = breakList[i + 1];
+    const st = sState[id];
+    if (st !== ST.STATIC && st !== ST.FROZEN) continue;
+    const p = id * 3;
+    let dx = sPos[p] - x, dy = sPos[p + 1] - y, dz = sPos[p + 2] - z;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    dx /= dl; dy = dy / dl + 0.3; dz /= dl;
+    const f = Math.max(1 - d / R, 0);
+    const sp = (5 + 21 * f) * pk;
+    const vx = dx * sp, vy = dy * sp, vz = dz * sp;
+    const type = sType[id];
+    if (st === ST.FROZEN) {
+      wakeAbove(id);
+      if (sNoCol[id] && d > R * 0.4) makeGhost(id, vx * 0.4, Math.abs(vy) * 0.5 + 2, vz * 0.4, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2);
+      else if (d < R * 0.25 && rnd() < 0.5) { if (G.fx) G.fx.dust(sPos[p], sPos[p + 1], sPos[p + 2], 2, 0.8); kill(id); }
+      else makeDynamic(id, vx * 0.8, vy * 0.8 + 2, vz * 0.8, rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 4);
+      continue;
+    }
+    releaseDeps(id, vx, vy, vz);
+    onGone(id, x, y, z);
+    sUV[id * 4 + 2] = Math.min(1, 0.35 + f * 0.6); markA(id);
+    if (type === T.CORNICE || type === T.AWNING || type === T.TILE || type === T.METAL || type === T.SIGN || type === T.MARQUEE) {
+      makeDynamic(id, vx, vy, vz, rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 4);
+    } else if (d < R * 0.2) {
+      if (G.fx) G.fx.dust(sPos[p], sPos[p + 1], sPos[p + 2], 3.5, 1);
+      fracture(id, vx * 1.2, vy * 1.2, vz * 1.2, 9 * pk + 3, false);
+    } else if (d < R * 0.6 || rnd() < 0.35) {
+      fracture(id, vx, vy, vz, 5 * pk + 2, false);
+    } else {
+      makeDynamic(id, vx * 0.7, vy * 0.7, vz * 0.7, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2);
+    }
+  }
+  // push debris that is already flying
+  for (let i = 0; i < dyn.length; i++) {
+    const id = dyn[i], body = sBody[id];
+    const t = body.translation();
+    const dx = t.x - x, dy = t.y - y, dz = t.z - z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d > R * 1.3 || d < 0.01) continue;
+    const f = 1 - d / (R * 1.3);
+    const sp = 20 * f * pk * body.mass();
+    body.applyImpulse({ x: (dx / d) * sp, y: (dy / d + 0.35) * sp, z: (dz / d) * sp }, true);
+    sBorn[id] = G.time;
+  }
+}
+
+// ---- per-frame update --------------------------------------------------------------------------------
+export function update(dt) {
+  const now = G.time;
+  // due structural releases (rate-limited so a tower collapse cascades over many frames)
+  let budget = 150;
+  for (let i = 0; i < schN && budget > 0; ) {
+    if (schT[i] <= now) {
+      const id = schId[i], m = schMode[i];
+      schN--; schT[i] = schT[schN]; schId[i] = schId[schN]; schMode[i] = schMode[schN];
+      sPend[id] = 0;
+      doRelease(id, m);
+      budget--;
+    } else i++;
+  }
+  if (dirtyB.size) {
+    const list = Array.from(dirtyB);
+    dirtyB.clear();
+    for (const b of list) solve(buildings[b]);
+  }
+  // collapse dust plumes
+  if (G.fx) for (let i = 0; i < buildings.length; i++) {
+    const B = buildings[i];
+    if (B.dustUntil > now && rnd() < dt * 22) {
+      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * B.rad;
+      G.fx.dust(B.cx + Math.cos(a) * r, B.baseY + rnd() * Math.min(B.height, 14), B.cz + Math.sin(a) * r, 5 + rnd() * 6, 1);
+    }
+  }
+  // pooled rigid bodies -> instances
+  const crowded = dyn.length > 520;
+  for (let i = dyn.length - 1; i >= 0; i--) {
+    const id = dyn[i], body = sBody[id];
+    const t = body.translation(), r = body.rotation();
+    const p = id * 3, q = id * 4;
+    sPos[p] = t.x; sPos[p + 1] = t.y; sPos[p + 2] = t.z;
+    sQuat[q] = r.x; sQuat[q + 1] = r.y; sQuat[q + 2] = r.z; sQuat[q + 3] = r.w;
+    if (t.y < -30) { kill(id); continue; }
+    activate(t.x, t.z, 5, true);
+    const age = now - sBorn[id];
+    const v = body.linvel();
+    const sp = Math.hypot(v.x, v.y, v.z);
+    // settle rubble back into cheap fixed geometry; sooner when the pool is crowded
+    if (body.isSleeping() || (age > (crowded ? 2.2 : 4.5) && sp < (crowded ? 0.9 : 0.45)) || age > 16) { freeze(id); continue; }
+    const type = sType[id];
+    const prev = sPrevSp[id];
+    if (type <= T.SLAB && prev > 9 && sp < prev * 0.45 && age > 0.2) {
+      // big piece slammed into something: shatter
+      if (G.fx) G.fx.dust(t.x, t.y, t.z, 3 + rnd() * 2, 0.9);
+      if (G.audio) G.audio.rubble(t.x, t.y, t.z, 0.5);
+      fracture(id, v.x, v.y, v.z, 2.5, false);
+      continue;
+    }
+    sPrevSp[id] = sp;
+    writeMatrix(id);
+  }
+  // ghosts: gravity only, settle on the rubble pile
+  for (let i = ghosts.length - 1; i >= 0; i--) {
+    const id = ghosts[i];
+    const p = id * 3, q = id * 4;
+    sVel[p + 1] -= GRAV * dt;
+    sPos[p] += sVel[p] * dt; sPos[p + 1] += sVel[p + 1] * dt; sPos[p + 2] += sVel[p + 2] * dt;
+    const wx = sAng[p] * dt * 0.5, wy = sAng[p + 1] * dt * 0.5, wz = sAng[p + 2] * dt * 0.5;
+    const x = sQuat[q], y = sQuat[q + 1], z = sQuat[q + 2], w = sQuat[q + 3];
+    let nx = x + wx * w + wy * z - wz * y, ny = y + wy * w + wz * x - wx * z, nz = z + wz * w + wx * y - wy * x, nw = w - wx * x - wy * y - wz * z;
+    const il = 1 / Math.hypot(nx, ny, nz, nw);
+    sQuat[q] = nx * il; sQuat[q + 1] = ny * il; sQuat[q + 2] = nz * il; sQuat[q + 3] = nw * il;
+    const thin = Math.min(sSize[p], sSize[p + 1], sSize[p + 2]);
+    const gy = pileAt(sPos[p], sPos[p + 2]) + thin * 0.5;
+    if (sPos[p + 1] <= gy && sVel[p + 1] < 0) land(id, gy);
+    else writeMatrix(id);
+  }
+  if (G.playerPos) activate(G.playerPos.x, G.playerPos.z, 36, false);
+  pumpActivation();
+  flush();
+}
+function land(id, gy) {
+  const p = id * 3, q = id * 4;
+  const sx = sSize[p], sy = sSize[p + 1], sz = sSize[p + 2];
+  const vol = sx * sy * sz;
+  const x = sPos[p], z = sPos[p + 2];
+  addPile(x, z, vol);
+  if (G.fx && rnd() < 0.35) G.fx.dust(x, gy + 0.5, z, 3 + rnd() * 3, 0.9);
+  if (G.audio && rnd() < 0.12) G.audio.rubble(x, gy, z, 0.45);
+  listRemove(ghosts, id);
+  if (sType[id] <= T.SLAB && rnd() < 0.5) {
+    // pulverise into a couple of resting chunks
+    const type = sType[id] === T.SLAB ? T.CHUNKC : T.CHUNK;
+    const tint = [sTint[p], sTint[p + 1], sTint[p + 2]];
+    for (let k = 0; k < 2; k++) {
+      const cx = Math.max(sx * (0.3 + rnd() * 0.3), 0.3), cy = Math.max(sy * (0.3 + rnd() * 0.3), 0.25), cz = Math.max(sz * (0.5 + rnd() * 0.5), 0.2);
+      const a = rnd() * 6.283, ti = (rnd() - 0.5) * 0.9;
+      const qq = [Math.sin(ti / 2) * Math.cos(a), Math.sin(a / 2) * Math.cos(ti / 2), Math.sin(ti / 2) * Math.sin(a), Math.cos(a / 2) * Math.cos(ti / 2)];
+      const l = Math.hypot(qq[0], qq[1], qq[2], qq[3]);
+      qq[0] /= l; qq[1] /= l; qq[2] /= l; qq[3] /= l;
+      const c = allocChunk(type, x + (rnd() - 0.5) * 2.4, gy + Math.min(cx, cy, cz) * 0.3 + rnd() * 0.3, z + (rnd() - 0.5) * 2.4, qq, cx, cy, cz, tint, rnd());
+      sState[c] = ST.FROZEN; sNoCol[c] = 1; gridAdd(c); writeMatrix(c);
+    }
+    sState[id] = ST.DEAD; hideMatrix(id);
+    return;
+  }
+  // lie down flat-ish
+  const yaw = rnd() * 6.283, tilt = (rnd() - 0.5) * 0.45;
+  let bx = 0, by = 0, bz = 0, bw = 1;
+  if (sz <= sx && sz <= sy) { bx = -Math.SQRT1_2; bw = Math.SQRT1_2; } // thin z -> up
+  else if (sx <= sy && sx <= sz) { bz = Math.SQRT1_2; bw = Math.SQRT1_2; } // thin x -> up
+  const hy = Math.sin(yaw / 2), cy2 = Math.cos(yaw / 2), ht = Math.sin(tilt / 2), ct = Math.cos(tilt / 2);
+  // q = yaw * tiltX * base
+  const ax = cy2 * ht, ay = hy * ct, az = -hy * ht, aw = cy2 * ct;
+  sQuat[q] = aw * bx + ax * bw + ay * bz - az * by;
+  sQuat[q + 1] = aw * by - ax * bz + ay * bw + az * bx;
+  sQuat[q + 2] = aw * bz + ax * by - ay * bx + az * bw;
+  sQuat[q + 3] = aw * bw - ax * bx - ay * by - az * bz;
+  sPos[p + 1] = gy + rnd() * 0.25;
+  sState[id] = ST.FROZEN;
+  sNoCol[id] = nearPlayer(id, 1.5) ? 1 : 0;
+  gridAdd(id);
+  writeMatrix(id);
+}
+function flush() {
+  if (!mesh) return;
+  const im = mesh.instanceMatrix;
+  let any = false;
+  if (mMax >= mMin) { im.addUpdateRange(mMin * 16, (mMax - mMin + 1) * 16); any = true; }
+  if (cMax >= cMin) { im.addUpdateRange(cMin * 16, (cMax - cMin + 1) * 16); any = true; }
+  if (any) im.needsUpdate = true;
+  mMin = cMin = 1e9; mMax = cMax = -1;
+  if (aMax >= aMin) {
+    const g = mesh.geometry.attributes, n = aMax - aMin + 1;
+    g.aInfo.addUpdateRange(aMin * 4, n * 4); g.aInfo.needsUpdate = true;
+    g.aUV.addUpdateRange(aMin * 4, n * 4); g.aUV.needsUpdate = true;
+    g.aWin.addUpdateRange(aMin * 4, n * 4); g.aWin.needsUpdate = true;
+    g.aTint.addUpdateRange(aMin * 3, n * 3); g.aTint.needsUpdate = true;
+    aMin = 1e9; aMax = -1;
+  }
+}
+
+export function counts() {
+  return { segs: nBase, dyn: dyn.length, ghosts: ghosts.length, pending: schN, fixed: nFixed, cells: onCells.length };
+}
+// Pose of a segment (for C4 charges stuck to it). Returns false if the segment no longer exists.
+export function segPose(id, outPos, outQuat) {
+  if (sState[id] === ST.DEAD) return false;
+  const p = id * 3, q = id * 4;
+  outPos[0] = sPos[p]; outPos[1] = sPos[p + 1]; outPos[2] = sPos[p + 2];
+  outQuat[0] = sQuat[q]; outQuat[1] = sQuat[q + 1]; outQuat[2] = sQuat[q + 2]; outQuat[3] = sQuat[q + 3];
+  return true;
+}
+export function demolish(bi) { const B = buildings[bi]; if (B) collapseFrom(B, 0, 0); }

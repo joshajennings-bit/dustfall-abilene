@@ -1,0 +1,154 @@
+{
+  "passes": {
+    "fallback": {
+      "info": {
+        "source": "fallback",
+        "buildings": 298,
+        "structures": 309,
+        "vehicles": 170,
+        "context": 74,
+        "ties": 5043,
+        "glass": 14743,
+        "segs": 67499,
+        "dyn": 0,
+        "ghosts": 0,
+        "pending": 0,
+        "fixed": 1217,
+        "cells": 121,
+        "stats": {
+          "segsDestroyed": 0,
+          "collapsed": 0,
+          "glass": 0
+        },
+        "perf": {
+          "sim": 0,
+          "render": 0
+        },
+        "spawn": [
+          -42.5,
+          -124,
+          0
+        ]
+      },
+      "perf": {
+        "simMsMidCollapse": 4.52,
+        "liveBodiesMidCollapse": 425,
+        "simMsIdle": 0.3,
+        "activeColliders": 1423,
+        "peakLiveBodies": 428
+      },
+      "audio": "running",
+      "final": {
+        "source": "fallback",
+        "buildings": 298,
+        "structures": 309,
+        "vehicles": 170,
+        "context": 74,
+        "ties": 5043,
+        "glass": 14743,
+        "segs": 67499,
+        "dyn": 0,
+        "ghosts": 0,
+        "pending": 0,
+        "fixed": 1423,
+        "cells": 113,
+        "stats": {
+          "segsDestroyed": 473,
+          "collapsed": 1,
+          "glass": 282
+        },
+        "perf": {
+          "sim": 0,
+          "render": 0
+        },
+        "spawn": [
+          -42.5,
+          -124,
+          0
+        ]
+      },
+      "log": {
+        "errors": [],
+        "warnings": [],
+        "requests": 2,
+        "expectedNetworkErrors": 2
+      }
+    },
+    "osm": {
+      "info": {
+        "source": "osm",
+        "buildings": 208,
+        "structures": 215,
+        "vehicles": 170,
+        "context": 105,
+        "ties": 4042,
+        "glass": 11973,
+        "segs": 47954,
+        "dyn": 0,
+        "ghosts": 0,
+        "pending": 0,
+        "fixed": 913,
+        "cells": 121,
+        "stats": {
+          "segsDestroyed": 0,
+          "collapsed": 0,
+          "glass": 0
+        },
+        "perf": {
+          "sim": 0,
+          "render": 0
+        },
+        "spawn": [
+          -38.41480027311661,
+          -117.41615357311063,
+          -0.03500000000201453
+        ]
+      },
+      "log": {
+        "errors": [],
+        "warnings": [],
+        "requests": 1
+      }
+    },
+    "live": {
+      "pointerLock": true,
+      "pitch": 0.07,
+      "t": 5.516666666666658,
+      "fps": 7,
+      "w": 0,
+      "shots": 1,
+      "perf": {
+        "sim": 8.322238160135715,
+        "render": 5.109834547579735
+      },
+      "hud": "1",
+      "log": {
+        "errors": [],
+        "warnings": [],
+        "requests": 0
+      }
+    }
+  },
+  "failures": [],
+  "shots": [
+    "/home/user/abilene/shots/a_skyline_rail.png",
+    "/home/user/abilene/shots/a2_depot_tracks.png",
+    "/home/user/abilene/shots/b_street_storefronts.png",
+    "/home/user/abilene/shots/b2_storefront_row.png",
+    "/home/user/abilene/shots/c1_facade_blown_open.png",
+    "/home/user/abilene/shots/c_mid_collapse.png",
+    "/home/user/abilene/shots/c2_collapse_later.png",
+    "/home/user/abilene/shots/c3_aftermath.png",
+    "/home/user/abilene/shots/d_grenade_launcher.png",
+    "/home/user/abilene/shots/e_c4_placed.png",
+    "/home/user/abilene/shots/e2_c4_tower_facade_falling.png",
+    "/home/user/abilene/shots/e3_tower_after_c4.png",
+    "/home/user/abilene/shots/h_vehicle_before.png",
+    "/home/user/abilene/shots/h2_vehicle_hit.png",
+    "/home/user/abilene/shots/h3_vehicle_exploded.png",
+    "/home/user/abilene/shots/f_osm_skyline.png",
+    "/home/user/abilene/shots/f2_osm_street.png",
+    "/home/user/abilene/shots/g_title_overlay.png",
+    "/home/user/abilene/shots/g2_live_loop.png"
+  ]
+}
