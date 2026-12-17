@@ -1,5 +1,6 @@
 // Weapons: rocket launcher, automatic grenade launcher, remote satchel charges; procedural viewmodels.
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { G, GRP_RAY, GRP_GREN, CODE_VEH, CODE_PROP } from './ctx.js';
 import { qRot, clamp } from './util.js';
 import { player, input } from './player.js';
@@ -28,94 +29,174 @@ const cyl = (r1, r2, h, n = 18) => new THREE.CylinderGeometry(r1, r2, h, n);
 const box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
 const H = Math.PI / 2;
 
+// lathe profile given as [radius, distance forward]; the result points down -z like the weapons do
+function turned(pts, seg = 28) {
+  const g = new THREE.LatheGeometry(pts.map((p) => new THREE.Vector2(p[0], p[1])), seg);
+  g.rotateX(-H);
+  return g;
+}
+const rbox = (x, y, z, r) => new RoundedBoxGeometry(x, y, z, 3, r);
+const UPV = new THREE.Vector3(0, 1, 0);
+// tapered limb or rod from a to b
+function between(parent, a, b, r1, r2, mat, seg = 14) {
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), L = d.length();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r1, L, seg), mat);
+  m.position.copy(A).addScaledVector(d, 0.5);
+  m.quaternion.setFromUnitVectors(UPV, d.normalize());
+  parent.add(m);
+  return m;
+}
+// a gloved hand closed round a grip at the origin: fingers across the front (-z), thumb on the `side`, wrist toward `wrist`
+function hand(parent, x, y, z, side, wrist, rx = 0) {
+  const h = new THREE.Group(); h.position.set(x, y, z); h.rotation.x = rx; parent.add(h);
+  M(h, rbox(0.074, 0.086, 0.088, 0.03), mats.glove, 0, 0, 0.012);
+  for (let i = 0; i < 4; i++) M(h, new THREE.CapsuleGeometry(0.0118, 0.046, 4, 10), mats.glove, 0, 0.031 - i * 0.021, -0.036 - (i === 0 || i === 3 ? 0 : 0.004), 0, 0, H);
+  M(h, new THREE.CapsuleGeometry(0.013, 0.04, 4, 10), mats.glove, side * 0.04, 0.03, 0.0, H * 0.8, 0, 0);
+  M(h, cyl(0.036, 0.041, 0.035, 16), mats.gloveCuff, 0, -0.02, 0.058, H * 0.75);
+  const w = new THREE.Vector3(...wrist);
+  between(h, [0, -0.03, 0.062], [w.x, w.y, w.z], 0.038, 0.052, mats.sleeve, 16);
+  return h;
+}
+// what the metal of the viewmodels mirrors: a small sky with a sun in it
+function vmEnvironment() {
+  const es = new THREE.Scene();
+  const sg = new THREE.SphereGeometry(5, 24, 12), col = [], p = sg.attributes.position;
+  for (let k = 0; k < p.count; k++) {
+    const y = p.getY(k) / 5, t = Math.pow(Math.max(y, 0), 0.5);
+    if (y < -0.04) col.push(0.20, 0.17, 0.14);
+    else col.push(1.25 - 0.95 * t, 1.0 - 0.52 * t, 0.74 + 0.22 * t);
+  }
+  sg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  es.add(new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const sun = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(26, 20, 13) }));
+  sun.position.set(-3.2, 2.4, -2.2); es.add(sun);
+  const pm = new THREE.PMREMGenerator(G.renderer);
+  const tex = pm.fromScene(es, 0.04).texture;
+  pm.dispose();
+  return tex;
+}
+
 function buildViewmodels() {
   vmScene = new THREE.Scene();
   vmCam = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 0.02, 10);
-  vmScene.add(new THREE.HemisphereLight(0xbfd4ff, 0x8a6a48, 1.5));
-  vmLight = new THREE.DirectionalLight(0xffd3a0, 3.6);
+  vmScene.add(new THREE.HemisphereLight(0xbfd4ff, 0x8a6a48, 0.9));
+  vmLight = new THREE.DirectionalLight(0xffd3a0, 3.0);
   vmScene.add(vmLight);
-  mats.olive = new THREE.MeshStandardMaterial({ color: 0x4d5433, roughness: 0.68, metalness: 0.15 });
-  mats.oliveD = new THREE.MeshStandardMaterial({ color: 0x343a25, roughness: 0.75, metalness: 0.1 });
-  mats.black = new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: 0.6, metalness: 0.3 });
-  mats.steel = new THREE.MeshStandardMaterial({ color: 0x7c8086, roughness: 0.32, metalness: 0.85 });
-  mats.wood = new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.7 });
-  mats.tan = new THREE.MeshStandardMaterial({ color: 0xa08a5e, roughness: 0.85 });
-  mats.red = new THREE.MeshStandardMaterial({ color: 0x9b1c14, roughness: 0.5 });
-  mats.glove = new THREE.MeshStandardMaterial({ color: 0x2a2722, roughness: 0.9 });
-  mats.sleeve = new THREE.MeshStandardMaterial({ color: 0x5b5136, roughness: 0.95 });
-  mats.brass = new THREE.MeshStandardMaterial({ color: 0xb08d3c, roughness: 0.35, metalness: 0.9 });
+  try { vmScene.environment = vmEnvironment(); vmScene.environmentIntensity = 0.75; } catch (e) { /* no reflections, still lit */ }
+  const std = (color, roughness, metalness) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  mats.olive = std(0x4a5234, 0.52, 0.35);
+  mats.oliveD = std(0x2e3423, 0.58, 0.35);
+  mats.black = std(0x18181b, 0.48, 0.15);
+  mats.rubber = std(0x101012, 0.85, 0.0);
+  mats.steel = std(0x6c7076, 0.34, 0.9);
+  mats.wood = std(0x5a3a22, 0.5, 0.0);
+  mats.tan = std(0x8f7c56, 0.9, 0.0);
+  mats.strap = std(0x3a3f2a, 0.92, 0.0);
+  mats.red = std(0x9b1c14, 0.45, 0.1);
+  mats.glove = std(0x26221e, 0.78, 0.0);
+  mats.gloveCuff = std(0x1a1816, 0.9, 0.0);
+  mats.sleeve = std(0x56503a, 0.96, 0.0);
+  mats.brass = std(0xb08d3c, 0.32, 0.9);
+  mats.lens = std(0x0b1220, 0.06, 0.95);
+  // walnut grain on the wooden furniture
+  mats.wood.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOp=position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOp;')
+      .replace('#include <map_fragment>', '{ float u=vOp.z+vOp.y; float g=sin(u*150.+sin(u*21.+vOp.x*60.)*2.6+sin(vOp.x*33.)*1.4); diffuseColor.rgb*=0.80+0.20*g; diffuseColor.rgb*=0.93+0.07*sin(u*700.); }');
+  };
   ledMat = new THREE.MeshBasicMaterial({ color: 0xff2010 });
 
   // ---- 1: heavy rocket launcher (shoulder tube) ----
   const rl = new THREE.Group();
-  M(rl, cyl(0.058, 0.058, 1.05, 22), mats.olive, 0, 0, 0, H);
-  M(rl, cyl(0.078, 0.060, 0.09, 22), mats.oliveD, 0, 0, -0.55, H);
-  M(rl, cyl(0.062, 0.062, 0.05, 22), mats.black, 0, 0, -0.33, H);
-  M(rl, cyl(0.062, 0.062, 0.05, 22), mats.black, 0, 0, 0.12, H);
-  M(rl, cyl(0.060, 0.098, 0.16, 22), mats.oliveD, 0, 0, 0.58, H);
-  M(rl, cyl(0.066, 0.066, 0.26, 22), mats.wood, 0, 0, -0.1, H);
+  M(rl, cyl(0.055, 0.055, 1.0, 28), mats.olive, 0, 0, 0, H);
+  M(rl, turned([[0.055, 0.46], [0.063, 0.48], [0.067, 0.52], [0.067, 0.565], [0.061, 0.58], [0.050, 0.58]]), mats.oliveD);          // muzzle collar
+  M(rl, turned([[0.055, -0.47], [0.060, -0.49], [0.096, -0.635], [0.101, -0.655], [0.095, -0.662], [0.052, -0.50]]), mats.oliveD);    // venturi bell
+  M(rl, turned([[0.056, -0.02], [0.0655, 0.0], [0.0655, 0.22], [0.056, 0.24]]), mats.wood);                                           // heat shield
+  for (const f of [0.03, 0.11, 0.19]) M(rl, cyl(0.0668, 0.0668, 0.009, 28), mats.steel, 0, 0, -f, H);
+  for (const f of [-0.15, 0.33]) {
+    M(rl, cyl(0.0595, 0.0595, 0.034, 28), mats.black, 0, 0, -f, H);
+    M(rl, rbox(0.022, 0.018, 0.026, 0.004), mats.black, 0, 0.064, -f);
+    M(rl, cyl(0.004, 0.004, 0.03, 8), mats.steel, 0, 0.07, -f, 0, 0, H);
+  }
+  for (const f of [-0.33, 0.40]) M(rl, new THREE.TorusGeometry(0.014, 0.003, 6, 14), mats.steel, 0, -0.066, -f, 0, H, 0);            // sling loops
   const head = new THREE.Group(); rl.add(head); head.position.set(0, 0, -0.6);
-  M(head, cyl(0.046, 0.046, 0.1, 16), mats.oliveD, 0, 0, 0.02, H);
-  M(head, new THREE.ConeGeometry(0.046, 0.17, 16), mats.olive, 0, 0, -0.115, -H);
-  M(head, cyl(0.047, 0.047, 0.018, 16), mats.red, 0, 0, -0.03, H);
+  M(head, turned([[0.038, -0.08], [0.047, -0.06], [0.047, 0.02], [0.050, 0.03], [0.050, 0.09], [0.045, 0.14], [0.032, 0.185], [0.016, 0.212], [0.0, 0.22]], 24), mats.olive);
+  M(head, cyl(0.0478, 0.0478, 0.013, 24), mats.red, 0, 0, 0.012, H);
+  M(head, new THREE.SphereGeometry(0.011, 12, 8), mats.steel, 0, 0, -0.214);
   rl.userData.head = head;
-  M(rl, box(0.034, 0.13, 0.05), mats.black, 0, -0.115, -0.02, 0.25);
-  M(rl, box(0.03, 0.11, 0.045), mats.wood, 0, -0.105, -0.27, -0.1);
-  M(rl, box(0.012, 0.03, 0.13), mats.steel, 0, -0.068, -0.1);
-  M(rl, box(0.03, 0.05, 0.1), mats.black, -0.062, 0.062, -0.12);
-  M(rl, cyl(0.02, 0.02, 0.14, 12), mats.black, -0.062, 0.1, -0.12, H);
-  M(rl, cyl(0.022, 0.022, 0.006, 12), mats.steel, -0.062, 0.1, -0.192, H);
-  M(rl, box(0.008, 0.05, 0.012), mats.steel, 0, 0.082, -0.5);
-  M(rl, box(0.07, 0.07, 0.3), mats.sleeve, 0.01, -0.2, 0.16, -0.5);
-  M(rl, box(0.075, 0.085, 0.09), mats.glove, 0, -0.13, 0.0, 0.2);
+  M(rl, rbox(0.036, 0.135, 0.052, 0.012), mats.black, 0, -0.118, -0.02, 0.25);                                                        // pistol grip
+  M(rl, new THREE.TorusGeometry(0.03, 0.0042, 6, 16, Math.PI), mats.steel, 0, -0.058, -0.082, Math.PI, H, 0);                         // trigger guard
+  M(rl, rbox(0.006, 0.024, 0.009, 0.002), mats.steel, 0, -0.072, -0.076, 0.3);
+  M(rl, rbox(0.033, 0.118, 0.048, 0.012), mats.wood, 0, -0.108, -0.27, -0.1);                                                         // fore grip
+  // optical sight on the left of the tube
+  M(rl, rbox(0.022, 0.034, 0.085, 0.005), mats.black, -0.062, 0.058, -0.12);
+  M(rl, cyl(0.021, 0.021, 0.14, 18), mats.black, -0.062, 0.1, -0.12, H);
+  M(rl, turned([[0.021, 0.06], [0.027, 0.075], [0.027, 0.105], [0.024, 0.108]], 18), mats.black, -0.062, 0.1, -0.12);
+  M(rl, turned([[0.021, -0.06], [0.0245, -0.068], [0.0245, -0.095], [0.02, -0.097]], 18), mats.rubber, -0.062, 0.1, -0.12);
+  M(rl, new THREE.CircleGeometry(0.0195, 18), mats.lens, -0.062, 0.1, -0.026);
+  M(rl, cyl(0.009, 0.009, 0.014, 10), mats.steel, -0.062, 0.127, -0.12);
+  M(rl, rbox(0.006, 0.05, 0.01, 0.002), mats.steel, 0, 0.08, -0.5);                                                                   // front post
+  hand(rl, 0.004, -0.128, 0.004, -1, [0.07, -0.19, 0.34], 0.2);
+  hand(rl, 0, -0.122, -0.262, 1, [-0.24, -0.2, 0.2], -0.1);
   rl.userData.base = new THREE.Vector3(0.29, -0.235, -0.66);
   rl.userData.muzzle = new THREE.Vector3(0, 0, -0.7);
 
   // ---- 2: six-shot revolving grenade launcher ----
   const gl = new THREE.Group();
-  M(gl, cyl(0.045, 0.045, 0.34, 18), mats.black, 0, 0.02, -0.34, H);
-  M(gl, cyl(0.052, 0.052, 0.03, 18), mats.steel, 0, 0.02, -0.5, H);
+  M(gl, cyl(0.044, 0.044, 0.34, 22), mats.black, 0, 0.02, -0.34, H);
+  M(gl, turned([[0.044, 0.13], [0.051, 0.14], [0.053, 0.165], [0.049, 0.175], [0.036, 0.175]], 22), mats.steel, 0, 0.02, -0.34);     // muzzle ring
+  for (const f of [0.0, 0.06]) M(gl, cyl(0.0462, 0.0462, 0.012, 22), mats.steel, 0, 0.02, -0.26 - f, H);
   const drum = new THREE.Group(); gl.add(drum); drum.position.set(0, -0.012, -0.08);
-  M(drum, cyl(0.092, 0.092, 0.17, 24), mats.steel, 0, 0, 0, H);
+  M(drum, turned([[0.0, -0.088], [0.086, -0.088], [0.092, -0.08], [0.092, 0.08], [0.086, 0.088], [0.0, 0.088]], 28), mats.steel);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    M(drum, cyl(0.026, 0.026, 0.175, 12), mats.black, Math.cos(a) * 0.056, Math.sin(a) * 0.056, 0, H);
-    M(drum, cyl(0.022, 0.022, 0.012, 12), mats.brass, Math.cos(a) * 0.056, Math.sin(a) * 0.056, 0.086, H);
-    M(drum, box(0.012, 0.03, 0.15), mats.black, Math.cos(a + 0.52) * 0.09, Math.sin(a + 0.52) * 0.09, 0, 0, 0, a + 0.52 + H);
+    M(drum, cyl(0.026, 0.026, 0.178, 14), mats.black, Math.cos(a) * 0.056, Math.sin(a) * 0.056, 0, H);
+    M(drum, cyl(0.022, 0.022, 0.012, 14), mats.brass, Math.cos(a) * 0.056, Math.sin(a) * 0.056, 0.086, H);
+    M(drum, new THREE.CapsuleGeometry(0.0075, 0.125, 3, 8), mats.black, Math.cos(a + 0.52) * 0.092, Math.sin(a + 0.52) * 0.092, 0, H);   // flutes
   }
   gl.userData.drum = drum;
-  M(gl, box(0.05, 0.1, 0.24), mats.black, 0, -0.01, 0.12);
-  M(gl, box(0.04, 0.035, 0.5), mats.black, 0, 0.085, -0.05);
-  M(gl, box(0.03, 0.04, 0.06), mats.steel, 0, 0.12, 0.02);
-  M(gl, cyl(0.02, 0.02, 0.05, 12), mats.black, 0, 0.12, -0.2, H);
-  M(gl, cyl(0.018, 0.018, 0.34, 12), mats.black, 0, 0.0, 0.38, H);
-  M(gl, box(0.04, 0.1, 0.03), mats.black, 0, -0.02, 0.55);
-  M(gl, box(0.036, 0.12, 0.05), mats.black, 0, -0.11, 0.14, 0.3);
-  M(gl, box(0.034, 0.11, 0.045), mats.black, 0, -0.07, -0.28, -0.15);
-  M(gl, box(0.07, 0.07, 0.3), mats.sleeve, 0.01, -0.2, 0.3, -0.5);
-  M(gl, box(0.075, 0.085, 0.09), mats.glove, 0, -0.13, 0.15, 0.25);
+  M(gl, rbox(0.05, 0.1, 0.24, 0.012), mats.black, 0, -0.01, 0.12);
+  M(gl, rbox(0.038, 0.03, 0.5, 0.006), mats.black, 0, 0.086, -0.05);                                                                  // top rail
+  for (let k = 0; k < 14; k++) M(gl, box(0.04, 0.007, 0.014), mats.black, 0, 0.104, -0.27 + k * 0.032);
+  // reflex sight
+  M(gl, rbox(0.036, 0.016, 0.06, 0.004), mats.black, 0, 0.114, 0.02);
+  M(gl, rbox(0.036, 0.042, 0.008, 0.003), mats.black, 0, 0.14, -0.006);
+  M(gl, new THREE.PlaneGeometry(0.026, 0.03), new THREE.MeshStandardMaterial({ color: 0x9fc4d8, roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.28, side: THREE.DoubleSide }), 0, 0.142, -0.0015);
+  M(gl, new THREE.SphereGeometry(0.0016, 6, 4), ledMat, 0, 0.142, -0.001);
+  M(gl, cyl(0.02, 0.02, 0.05, 14), mats.black, 0, 0.115, -0.2, H);
+  M(gl, cyl(0.017, 0.017, 0.34, 14), mats.black, 0, 0.0, 0.38, H);                                                                    // stock tube
+  M(gl, rbox(0.04, 0.11, 0.032, 0.012), mats.rubber, 0, -0.02, 0.555);
+  M(gl, rbox(0.037, 0.125, 0.05, 0.013), mats.black, 0, -0.11, 0.14, 0.3);                                                            // pistol grip
+  M(gl, new THREE.TorusGeometry(0.03, 0.0042, 6, 16, Math.PI), mats.steel, 0, -0.058, 0.075, Math.PI, H, 0);
+  M(gl, rbox(0.034, 0.115, 0.045, 0.012), mats.black, 0, -0.072, -0.28, -0.15);                                                       // fore grip
+  hand(gl, 0.004, -0.12, 0.158, -1, [0.07, -0.2, 0.36], 0.26);
+  hand(gl, 0, -0.088, -0.272, 1, [-0.24, -0.22, 0.2], -0.15);
   gl.userData.base = new THREE.Vector3(0.24, -0.2, -0.46);
   gl.userData.muzzle = new THREE.Vector3(0, 0.02, -0.55);
 
   // ---- 3: satchel charge + detonator ----
   const c4 = new THREE.Group();
   const sat = new THREE.Group(); c4.add(sat); sat.rotation.set(-0.5, 0.35, 0.1);
-  M(sat, box(0.2, 0.13, 0.07), mats.tan, 0, 0, 0);
-  M(sat, box(0.205, 0.02, 0.075), mats.oliveD, 0, 0.035, 0);
-  M(sat, box(0.205, 0.02, 0.075), mats.oliveD, 0, -0.035, 0);
-  M(sat, box(0.02, 0.135, 0.075), mats.oliveD, -0.06, 0, 0);
-  M(sat, box(0.07, 0.045, 0.03), mats.black, 0.04, 0.0, 0.045);
-  M(sat, cyl(0.004, 0.004, 0.12, 6), mats.steel, 0.07, 0.07, 0.045);
+  M(sat, rbox(0.2, 0.13, 0.072, 0.016), mats.tan, 0, 0, 0);
+  M(sat, rbox(0.206, 0.02, 0.078, 0.004), mats.strap, 0, 0.035, 0);
+  M(sat, rbox(0.206, 0.02, 0.078, 0.004), mats.strap, 0, -0.035, 0);
+  M(sat, rbox(0.02, 0.136, 0.078, 0.004), mats.strap, -0.06, 0, 0);
+  for (const sy of [0.035, -0.035]) M(sat, rbox(0.016, 0.026, 0.006, 0.002), mats.brass, -0.02, sy, 0.04);                             // buckles
+  M(sat, rbox(0.072, 0.046, 0.03, 0.006), mats.black, 0.04, 0.0, 0.045);
+  M(sat, cyl(0.0035, 0.0035, 0.12, 8), mats.steel, 0.07, 0.07, 0.045);
+  M(sat, new THREE.SphereGeometry(0.005, 8, 6), mats.black, 0.07, 0.13, 0.045);
   M(sat, new THREE.SphereGeometry(0.011, 10, 8), ledMat, 0.022, 0.006, 0.062);
-  M(sat, cyl(0.003, 0.003, 0.09, 6), mats.red, 0.0, -0.01, 0.04, 0, 0, 1.1);
-  M(sat, box(0.075, 0.09, 0.09), mats.glove, 0.02, -0.1, -0.02);
-  M(sat, box(0.07, 0.07, 0.3), mats.sleeve, 0.03, -0.22, 0.1, -0.9);
+  between(sat, [0.005, 0.002, 0.058], [-0.05, -0.03, 0.04], 0.0028, 0.0028, mats.red, 6);
+  between(sat, [0.005, -0.008, 0.058], [-0.045, -0.045, 0.04], 0.0028, 0.0028, mats.black, 6);
+  hand(sat, 0.02, -0.098, -0.014, -1, [0.05, -0.3, 0.2]);
   const det = new THREE.Group(); c4.add(det); det.position.set(-0.36, -0.03, 0.02); det.rotation.set(-0.3, -0.3, 0.15);
-  M(det, box(0.05, 0.12, 0.035), mats.oliveD, 0, 0, 0);
-  M(det, box(0.03, 0.05, 0.012), mats.red, 0, 0.03, 0.022);
+  M(det, rbox(0.05, 0.12, 0.036, 0.01), mats.oliveD, 0, 0, 0);
+  M(det, cyl(0.014, 0.014, 0.012, 14), mats.red, 0, 0.03, 0.022, H);
+  M(det, cyl(0.017, 0.017, 0.006, 14), mats.black, 0, 0.03, 0.018, H);
+  M(det, rbox(0.028, 0.012, 0.004, 0.002), mats.steel, 0, -0.012, 0.019);
   M(det, cyl(0.003, 0.003, 0.14, 6), mats.steel, 0.018, 0.13, 0);
-  M(det, box(0.07, 0.09, 0.08), mats.glove, 0, -0.07, 0);
-  M(det, box(0.07, 0.07, 0.3), mats.sleeve, -0.01, -0.2, 0.1, -0.9);
+  M(det, new THREE.SphereGeometry(0.0045, 8, 6), mats.black, 0.018, 0.2, 0);
+  hand(det, 0, -0.066, -0.004, 1, [-0.03, -0.3, 0.18]);
   c4.userData.det = det; c4.userData.sat = sat;
   c4.userData.base = new THREE.Vector3(0.23, -0.2, -0.42);
   c4.userData.muzzle = new THREE.Vector3(0, 0, -0.1);

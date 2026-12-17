@@ -50,7 +50,8 @@ keystones, belt courses, storefront cornices and the towers' piers are separate 
 they catch the sun, cast shadows and break off with the wall they hang on. Windows are single flat panes whose shader
 traces a small room behind the glass (shelves and counters in shops, plain rooms upstairs, a few with a lamp on),
 reflects the sky and the skyline, and lets the sun fall on the floor inside when the pane is in sunlight; no extra
-geometry is involved. Everything else is procedural shading too: brick, stone, asphalt, sky and smoke are all computed
+geometry is involved. Shops come in four trades (general store, clothing, cafe, furniture) with their own back walls
+and window displays. Everything else is procedural shading too: brick, stone, asphalt, sky and smoke are all computed
 in GLSL.
 
 The parked cars (`src/cars.js`) are lofted shells: a rounded cross-section swept from tail to nose along each model's

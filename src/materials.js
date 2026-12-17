@@ -148,6 +148,18 @@ export function makeGlassMaterial() {
         c=mix(c,mix(S3(0.20,0.20,0.23),S3(0.55,0.50,0.43),lit*0.6),smoothstep(0.04,-0.08,R.y));
         return c;
       }
+      // a wall of shelving stacked with goods (u along the wall, v up from the floor)
+      vec3 shelves(vec2 uv,float seed,float lod){
+        float row=uv.y/0.44, col=uv.x/0.21;
+        float board=smoothstep(0.10,0.06,fract(row));
+        float gh=hash21(vec2(floor(col),floor(row))+seed*7.);
+        vec3 goods=mix(mix(S3(0.55,0.33,0.24),S3(0.36,0.42,0.44),step(0.5,gh)),S3(0.70,0.62,0.44),step(0.78,gh));
+        goods=mix(goods,S3(0.46,0.38,0.29),0.35)*(0.75+0.5*hash21(vec2(floor(col)*1.3,floor(row)*2.1)+seed));
+        float fill=step(fract(row),0.25+0.6*hash21(vec2(floor(col)+3.,floor(row))+seed*3.))*step(0.08,fract(col));
+        float fl=lod*(1.-smoothstep(0.25,0.6,fwidth(col)));
+        vec3 sh=mix(S3(0.20,0.14,0.10),goods,fill*fl);
+        return mix(sh,S3(0.30,0.20,0.13),max(board*fl,(1.-fl)*0.4));
+      }
       // the room behind the pane. p: point on the glass (metres), d: view ray in the pane's frame (z into the room),
       // sT: direction to the sun in the same frame (z pointing out of the window)
       vec3 room(vec2 p,vec3 d,vec3 sT,float sunlit,float seed,float type,float lod,float blindY){
@@ -163,6 +175,7 @@ export function makeGlassMaterial() {
         float t=min(tx,min(ty,tz));
         vec3 h=vec3(p,0.)+d*t;
         float lamp=shop?step(0.30,r1):step(0.88,hash11(seed*29.1));   // lights on
+        float trade=floor(hash11(seed*57.3)*4.);                       // 0 general store, 1 clothing, 2 cafe, 3 furniture and offices
         // palette
         vec3 wallc=r2<0.25?S3(0.72,0.68,0.58):r2<0.5?S3(0.61,0.64,0.59):r2<0.75?S3(0.68,0.62,0.55):S3(0.61,0.64,0.67);
         vec3 alb; vec3 nrm; vec3 emis=vec3(0.);
@@ -170,16 +183,39 @@ export function makeGlassMaterial() {
           nrm=vec3(0.,0.,-1.); alb=wallc;
           float fy=h.y-a.y;
           if(shop){
-            // shelving stacked with goods
-            float row=fy/0.44, col=h.x/0.21;
-            float board=smoothstep(0.10,0.06,fract(row));
-            float gh=hash21(vec2(floor(col),floor(row))+seed*7.);
-            vec3 goods=mix(mix(S3(0.55,0.33,0.24),S3(0.36,0.42,0.44),step(0.5,gh)),S3(0.70,0.62,0.44),step(0.78,gh));
-            goods=mix(goods,S3(0.46,0.38,0.29),0.35)*(0.75+0.5*hash21(vec2(floor(col)*1.3,floor(row)*2.1)+seed));
-            float fill=step(fract(row),0.25+0.6*hash21(vec2(floor(col)+3.,floor(row))+seed*3.))*step(0.08,fract(col));
-            vec3 sh=mix(S3(0.20,0.14,0.10),goods,fill*lod);
-            sh=mix(sh,S3(0.30,0.20,0.13),max(board,(1.-lod)*0.4));
-            alb=mix(sh,S3(0.34,0.23,0.15),step(fy,1.0)*step(h.x,a.x+(b.x-a.x)*0.6));   // counter front
+            if(trade<0.5){
+              alb=shelves(vec2(h.x,fy),seed,lod);
+              alb=mix(alb,S3(0.34,0.23,0.15),step(fy,1.0)*step(h.x,a.x+(b.x-a.x)*0.6));   // counter front
+            } else if(trade<1.5){
+              // clothing: garments on a rail, hat boxes on the shelf above
+              float gx=h.x/0.17, gi=floor(gx), gh=hash21(vec2(gi,seed*9.));
+              float len=0.55+0.5*hash21(vec2(gi+7.,seed*5.));
+              float gar=step(0.12,fract(gx))*step(1.62-len,fy)*step(fy,1.62)*step(0.22,gh);
+              vec3 gc=gh<0.5?S3(0.30,0.33,0.40):gh<0.7?S3(0.52,0.30,0.26):gh<0.85?S3(0.66,0.62,0.52):S3(0.24,0.30,0.26);
+              float gl=lod*(1.-smoothstep(0.25,0.6,fwidth(gx)));
+              alb=mix(alb,mix(S3(0.38,0.36,0.36),gc*(0.8+0.3*hash21(vec2(gi,3.))),gl),gar*mix(0.6,1.,gl));
+              alb=mix(alb,S3(0.50,0.45,0.36),step(abs(fy-1.66),0.018));
+              if(fy>2.05&&fy<2.5) alb=shelves(vec2(h.x*0.6,fy-2.05),seed+0.3,lod);
+              alb=mix(alb,alb*0.6,step(fy,0.12));
+            } else if(trade<2.5){
+              // cafe: counter with machines on it, a menu board above
+              alb=mix(alb,S3(0.30,0.20,0.13),step(fy,1.05));
+              alb=mix(alb,S3(0.62,0.58,0.50),step(abs(fy-1.05),0.03));
+              float mx=h.x/0.55, mh=hash21(vec2(floor(mx),seed*3.));
+              float mach=step(0.2,fract(mx))*step(fract(mx),0.75)*step(1.08,fy)*step(fy,1.26+0.3*mh)*step(0.45,mh);
+              alb=mix(alb,mix(S3(0.55,0.56,0.57),S3(0.45,0.16,0.12),step(0.8,mh)),mach*lod);
+              vec2 mb=vec2(h.x-(a.x+b.x)*0.5,fy-2.05);
+              float bd=step(abs(mb.x),(b.x-a.x)*0.28)*step(abs(mb.y),0.42);
+              float ln=step(0.55,fract(mb.y/0.12))*step(0.2,fract(mb.x/0.9))*step(hash21(floor(vec2(mb.x/0.9,mb.y/0.12))+seed),0.8);
+              alb=mix(alb,mix(S3(0.07,0.09,0.08),S3(0.75,0.74,0.66),ln*lod*0.8*(1.-smoothstep(0.2,0.5,fwidth(mb.y/0.12)))),bd);
+            } else {
+              // furniture and offices: panelled dado, framed pictures
+              alb=mix(alb,S3(0.36,0.25,0.16)*(0.85+0.15*step(0.06,abs(fract(h.x/0.8)-0.5))*lod),step(fy,1.1));
+              float px=h.x/1.4, ph=hash21(vec2(floor(px),seed*13.));
+              vec2 pc=vec2((fract(px)-0.5)*1.4,fy-1.85);
+              float fr=step(abs(pc.x),0.36)*step(abs(pc.y),0.28)*step(0.3,ph), inn=step(abs(pc.x),0.31)*step(abs(pc.y),0.23);
+              alb=mix(alb,mix(S3(0.30,0.22,0.13),mix(S3(0.50,0.54,0.50),S3(0.60,0.48,0.36),step(0.65,ph)),inn),fr*lod);
+            }
           } else {
             alb=mix(alb,alb*0.62,step(fy,0.95));                                              // wainscot
             float dx=h.x-(a.x+0.5+(b.x-a.x-1.9)*r1);
@@ -192,8 +228,8 @@ export function makeGlassMaterial() {
         } else if(tx<=ty){
           nrm=vec3(d.x>0.?-1.:1.,0.,0.); alb=wallc*0.92;
           float fy=h.y-a.y;
-          if(shop){ float board=smoothstep(0.10,0.06,fract(fy/0.44))*lod; alb=mix(alb*0.8,S3(0.30,0.20,0.13),board*0.6); }
-          else alb=mix(alb,alb*0.62,step(fy,0.95));
+          if(shop&&trade<0.5) alb=shelves(vec2(h.z,fy),seed+0.61,lod);
+          else alb=mix(alb,shop?S3(0.36,0.25,0.16):alb*0.62,step(fy,shop?1.05:0.95));
         } else if(d.y>0.){
           nrm=vec3(0.,-1.,0.); alb=S3(0.80,0.78,0.72);
           // ceiling lamps
@@ -222,14 +258,34 @@ export function makeGlassMaterial() {
           float q1=hash21(vec2(ci,seed*91.)), q2=hash21(vec2(ci,seed*37.+3.)), q3=hash21(vec2(ci,seed*11.+7.));
           float iy=hi.y+0.10;
           float m=0.; vec3 ic=vec3(0.5);
-          if(q1>0.72){
-            // dress form on a stand
-            float torso=step(length(vec2(fx/0.19,(iy-1.18)/0.36)),1.)+step(abs(fx),0.07)*step(1.45,iy)*step(iy,1.62);
-            float pole=step(abs(fx),0.02)*step(iy,0.9)+step(abs(fx),0.17)*step(iy,0.05);
-            m=min(torso+pole,1.);
-            ic=torso>0.5?mix(S3(0.46,0.30,0.24),S3(0.32,0.35,0.39),step(0.5,q2)):S3(0.16,0.13,0.11);
+          if(trade>0.5&&trade<1.5){
+            // clothing: dress forms on stands
+            if(q1>0.30){
+              float torso=step(length(vec2(fx/0.19,(iy-1.18)/0.36)),1.)+step(abs(fx),0.07)*step(1.45,iy)*step(iy,1.62);
+              float pole=step(abs(fx),0.02)*step(iy,0.9)+step(abs(fx),0.17)*step(iy,0.05);
+              m=min(torso+pole,1.);
+              ic=torso>0.5?(q2<0.33?S3(0.46,0.30,0.24):q2<0.66?S3(0.32,0.35,0.39):S3(0.60,0.56,0.46)):S3(0.16,0.13,0.11);
+            }
+          } else if(trade>1.5&&trade<2.5){
+            // cafe: a small table with two chairs
+            if(q1>0.25){
+              float top_=step(abs(fx),0.21)*step(abs(iy-0.74),0.022), leg=step(abs(fx),0.022)*step(iy,0.74)+step(abs(fx),0.13)*step(iy,0.03);
+              float ch=step(abs(abs(fx)-0.27),0.035)*step(iy,0.92)*step(0.44,iy)+step(abs(abs(fx)-0.23),0.075)*step(abs(iy-0.45),0.02)+step(abs(abs(fx)-0.20),0.014)*step(iy,0.45);
+              m=min(top_+leg+ch,1.);
+              ic=top_>0.5?S3(0.66,0.63,0.56):S3(0.14,0.11,0.09);
+            }
+          } else if(trade>2.5){
+            // furniture: an armchair or a low cabinet
+            if(q1>0.30){
+              float wide=0.24+0.06*q3;
+              float body=q2>0.5?step(abs(fx),wide)*step(0.08,iy)*step(iy,0.46)+step(abs(fx),wide)*step(iy,0.86)*step(0.46,iy)*step(wide-0.07,abs(fx))+step(abs(fx),wide-0.07)*step(0.46,iy)*step(iy,0.90)
+                                :step(abs(fx),wide+0.04)*step(0.06,iy)*step(iy,0.78);
+              m=min(body,1.);
+              ic=q2>0.5?mix(S3(0.42,0.27,0.22),S3(0.28,0.34,0.33),step(0.5,q3)):S3(0.34,0.23,0.14)*(0.85+0.15*step(0.02,abs(fx)));
+              ic*=mix(1.,0.8+0.2*step(0.47,iy),lod);
+            }
           } else if(q1>0.22){
-            // stacked boxes and tins
+            // general store: stacked boxes and tins
             float hgt=0.30+0.80*q2, wid=0.15+0.12*q3;
             float tier=floor(iy/0.21);
             float wv=wid*(0.75+0.25*hash21(vec2(tier,ci+seed*5.)));
@@ -276,7 +332,7 @@ export function makeGlassMaterial() {
         }
         vec3 refl=envRefl(R);
         refl=min(refl,vec3(0.62,0.58,0.52));                   // the sun's halo must not blank a whole pane
-        float fres=mix(0.12,1.0,pow(1.-max(dot(Nw,V),0.),4.));
+        float fres=mix(type>0.5&&type<1.5?0.17:0.12,1.0,pow(1.-max(dot(Nw,V),0.),4.));
         vec3 col=mix(inter*0.9,refl,fres);
         if(sunlit>0.5){
           vec3 Rg=reflect(-V,normalize(Nf+0.05*vec3(vnoise(p*3.1+seed*50.)-.5,vnoise(p*3.7+seed*20.)-.5,vnoise(p*2.7+seed*9.)-.5)));
