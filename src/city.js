@@ -192,6 +192,7 @@ function buildGround(scene, map, renderer) {
   const mesh = new THREE.Mesh(geo, makeGroundMaterial(tex, MAP_EXT));
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
+  mesh.renderOrder = 3;   // after buildings and props: most of the ground is hidden behind them
   scene.add(mesh);
   const col = G.world.createCollider(G.RAPIER.ColliderDesc.cuboid(4500, 2, 4500).setTranslation(0, -2, 0).setCollisionGroups(GRP_WORLD).setFriction(0.9));
   G.collMap.set(col.handle, CODE_GROUND);
@@ -250,19 +251,27 @@ function buildRails(scene) {
   if (n) {
     const g = new THREE.BoxGeometry(0.23, 0.17, 2.6);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
-    const im = new THREE.InstancedMesh(g, mat, n);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c3 = new THREE.Color();
     const R = rng(77);
-    for (let i = 0; i < n; i++) {
-      q.setFromAxisAngle(up, ties[i * 3 + 2] + Math.PI / 2 + (R() - 0.5) * 0.04);   // box is long in Z: turn it square to the rails
-      m4.compose(new THREE.Vector3(ties[i * 3], 0.06, ties[i * 3 + 1]), q, new THREE.Vector3(1, 1, 1 + (R() - 0.5) * 0.06));
-      im.setMatrixAt(i, m4);
-      const k = 0.75 + R() * 0.5;
-      c3.setRGB(0.30 * k, 0.21 * k, 0.15 * k, THREE.SRGBColorSpace);
-      im.setColorAt(i, c3);
+    // ties come in track order, so runs of them are compact: one culled mesh per run
+    const RUN = 240;
+    for (let a = 0; a < n; a += RUN) {
+      const cnt = Math.min(RUN, n - a);
+      const im = new THREE.InstancedMesh(g, mat, cnt);
+      for (let k = 0; k < cnt; k++) {
+        const i = a + k;
+        q.setFromAxisAngle(up, ties[i * 3 + 2] + Math.PI / 2 + (R() - 0.5) * 0.04);   // box is long in Z: turn it square to the rails
+        m4.compose(new THREE.Vector3(ties[i * 3], 0.06, ties[i * 3 + 1]), q, new THREE.Vector3(1, 1, 1 + (R() - 0.5) * 0.06));
+        im.setMatrixAt(k, m4);
+        const j = 0.75 + R() * 0.5;
+        c3.setRGB(0.30 * j, 0.21 * j, 0.15 * j, THREE.SRGBColorSpace);
+        im.setColorAt(k, c3);
+      }
+      im.receiveShadow = true;   // 17 cm tall: their own shadows are not worth a second pass
+      im.computeBoundingSphere();
+      im.matrixAutoUpdate = false;
+      scene.add(im);
     }
-    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
-    scene.add(im);
   }
   city.tieCount = n;
 }

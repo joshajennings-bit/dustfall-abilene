@@ -266,6 +266,29 @@ if (RUN(1)) {
   ok(idle.idle < 3, `idle sim tick: ${idle.idle.toFixed(2)} ms with ${idle.fixed} awake colliders of ${info.segs} segments`);
   report.passes.fallback.audio = idle.audio;
   ok(idle.audio && idle.audio !== 'none', `Web Audio graph running (${JSON.stringify(idle.audio)})`);
+  // ---- frustum culling: per-building batches must change what is submitted, never what is drawn ----
+  const cull = await page.evaluate(() => {
+    const g = __game, cv = document.getElementById('c'), sp = g.info().spawn;
+    const wrecked = g.buildings().filter((b) => b.lost > 0.2).sort((a, b) => b.lost - a.lost).slice(0, 3);
+    const views = [['street', sp[0], 1.7, sp[1], sp[0], 1.7, sp[1] - 60], ['up', sp[0], 1.7, sp[1], sp[0] + 6, 70, sp[1] - 12], ['skyline', -150, 160, -420, 0, 20, -150]];
+    wrecked.forEach((b, k) => {
+      views.push(['wreck' + k, b.x + b.rad + 14, 6, b.z + b.rad + 14, b.x, 3, b.z]);
+      views.push(['away' + k, b.x, 14, b.z, b.x + b.rad + 60, 0, b.z + b.rad + 60]);     // from the footprint, looking out over the rubble field
+    });
+    const out = { batches: g.info().batches, views: [] };
+    for (const [name, x, y, z, tx, ty, tz] of views) {
+      g.setView(x, y, z, 0, 0); g.lookAt(tx, ty, tz); g.step(1);
+      g.culling(false); g.render(); const off = cv.toDataURL(); const dOff = { ...g.info().draw };
+      g.culling(true); g.render(); const on = cv.toDataURL(); const dOn = { ...g.info().draw };
+      out.views.push({ name, same: on === off, on: dOn, off: dOff });
+    }
+    return out;
+  });
+  report.passes.fallback.culling = cull;
+  const diff = cull.views.filter((v) => !v.same).map((v) => v.name);
+  ok(diff.length === 0, `culling on/off renders pixel-identical frames in ${cull.views.length} views incl. wrecked buildings (${diff.length ? 'DIFFERENT: ' + diff.join(', ') : 'all equal'})`);
+  const sv = cull.views[0];
+  ok(cull.batches > 60 && sv.on.calls < sv.off.calls * 0.6 && sv.on.tris < sv.off.tris * 0.75, `street view submits ${sv.on.calls} draw calls / ${(sv.on.tris / 1e6).toFixed(2)} M triangles with culling vs ${sv.off.calls} / ${(sv.off.tris / 1e6).toFixed(2)} M without (${cull.batches} batches)`);
   report.passes.fallback.final = await page.evaluate(() => __game.info());
   // The only console line allowed here is Chromium's own report of the request this pass blocks on purpose.
   const net = log.errors.filter((e) => /^Failed to load resource: net::ERR_INTERNET_DISCONNECTED/.test(e));
@@ -346,6 +369,14 @@ if (RUN(3)) {
   ok(Math.abs(live.pitch) < 0.6, `view stays level through clicks and key presses (pitch ${live.pitch})`);
   ok(sw2 === 1 && live.w === 0, 'number keys switch weapons in the live loop (2, then 3 cancelled by 1)');
   ok(!locked || live.shots >= 1, `left click fires in the live loop (${live.shots} shot(s))`);
+  // automatic resolution scaling: the software renderer is far below 60 FPS, so the scale must come down by itself
+  const sc0 = await page.evaluate(() => ({ ...__game.scaling(), fps: +document.getElementById('fps').textContent }));
+  await page.waitForFunction(() => __game.scaling().scale <= 0.6, null, { timeout: 90000 }).catch(() => {});
+  await page.waitForTimeout(6000);
+  const sc1 = await page.evaluate(() => ({ ...__game.scaling(), fps: +document.getElementById('fps').textContent, label: document.getElementById('rscale').textContent, cw: document.getElementById('c').width, ch: document.getElementById('c').height }));
+  report.passes.live.scaling = { before: sc0, after: sc1, fpsAt100: live.fps };
+  ok(sc1.scale <= 0.6 && sc1.cw <= 1920 * 0.6 + 2, `render scale adapts by itself when frames are slow: ${sc1.label} (canvas ${sc1.cw}x${sc1.ch}, shadow map ${sc1.shadow}) on the software renderer`);
+  ok(sc1.ms < sc1.firstMs * 0.7 || sc1.firstMs < 18, `lower render scale shortened the frame: ${sc1.firstMs.toFixed(0)} ms at 100% -> ${sc1.ms.toFixed(0)} ms at ${sc1.label}`);
   await shot(page, 'g2_live_loop');
   console.log(`  note: software-rendered FPS here = ${live.fps} (SwiftShader, not a GPU); CPU sim ${live.perf.sim.toFixed(2)} ms, render submit ${live.perf.render.toFixed(1)} ms`);
   report.passes.live.log = log;

@@ -17,6 +17,21 @@ A first-person 3D physics-destruction sandbox set in downtown Abilene, Texas, in
 On startup the game asks the OpenStreetMap Overpass API for the building footprints, streets and rail lines within
 350 m of 32.4487, -99.7331. If that request fails it uses an embedded street grid of the same area.
 
+## Performance
+
+The game picks its own render resolution. It measures frame times while you play and lowers the render scale (shown
+as RENDER SCALE in the HUD, 100% = the display's native resolution) until it holds 60 FPS, dropping shadow-map
+resolution as a last step; with headroom it climbs back up. On displays faster than 60 Hz it will go down to 80% of a
+CSS pixel to reach the display's refresh rate. The chosen scale is remembered for the next visit.
+
+Buildings are drawn as one batch each and skipped when they are off screen.
+
+| URL parameter | Effect |
+|---|---|
+| `?scale=0.7` | pin the render scale (pixels per CSS pixel) and turn automatic scaling off |
+| `?dpr=1` | upper limit for automatic scaling (default: the display's pixel ratio, at most 2) |
+| `?shadow=2048` | shadow-map size (default 4096) |
+
 ## Building
 
 ```bash
@@ -29,6 +44,7 @@ node build.mjs
 ## Tests
 
 `test/verify.mjs` drives the game in headless Chromium (Playwright) and writes screenshots and `report.json` to `shots/`.
+`test/drs-sim.mjs` runs the resolution-scaling controller against simulated GPUs (plain Node, no browser).
 `test/live-osm.mjs` runs the same build against the live Overpass API. Both expect Playwright at
 `/opt/node-tools/node_modules/`; change the `createRequire` path at the top of each script to use another install.
 

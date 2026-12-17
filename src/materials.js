@@ -66,7 +66,7 @@ export function makeSky() {
     uniforms: { uSunDir: shared.uSunDir, uHaze: shared.uHaze, uTime: shared.uTime },
     side: THREE.BackSide,
     depthWrite: false,
-    depthTest: false,
+    depthTest: true,
     fog: false,
     vertexShader: /* glsl */ `varying vec3 vDir; void main(){ vDir=position; vec4 p=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.0); gl_Position=p.xyww; }`,
     fragmentShader:
@@ -92,7 +92,7 @@ export function makeSky() {
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), mat);
   mesh.frustumCulled = false;
-  mesh.renderOrder = -10;
+  mesh.renderOrder = 6;   // after every opaque object, so the sky is only shaded where nothing covers it
   return mesh;
 }
 

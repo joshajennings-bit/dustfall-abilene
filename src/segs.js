@@ -48,8 +48,14 @@ let nBase = 0, chunkNext = 0, total = 0;
 export const buildings = [];
 export const dyn = [];
 const ghosts = [];
-let mesh = null;
-let mMin = 1e9, mMax = -1, cMin = 1e9, cMax = -1, aMin = 1e9, aMax = -1;
+// Render batches: the segment store is drawn as many InstancedMeshes, each a contiguous id range (about one
+// building) with its own bounding sphere, so three.js can frustum-cull them (main pass and shadow pass) and draw
+// them front to back. Their GPU attributes are views into the global arrays above, so writes by id need no remap.
+const batches = [];
+let segBatch = null;          // id -> batch index
+const dirtyBatches = [];
+let culling = true;
+let chunkBatch = null;
 const dirtyB = new Set();
 const rnd = Math.random;
 const tv = [0, 0, 0];
@@ -186,6 +192,13 @@ function writeMatrix(id) {
   sMat[o + 4] = 2 * (xy - wz) * sy; sMat[o + 5] = (1 - 2 * (xx + zz)) * sy; sMat[o + 6] = 2 * (yz + wx) * sy; sMat[o + 7] = 0;
   sMat[o + 8] = 2 * (xz + wy) * sz; sMat[o + 9] = 2 * (yz - wx) * sz; sMat[o + 10] = (1 - 2 * (xx + yy)) * sz; sMat[o + 11] = 0;
   sMat[o + 12] = sPos[p]; sMat[o + 13] = sPos[p + 1]; sMat[o + 14] = sPos[p + 2]; sMat[o + 15] = 1;
+  if (!segBatch) return;
+  // grow the batch bounds to wherever this piece is now (bounds only ever grow, so culling stays conservative)
+  const b = batches[segBatch[id]], r = 0.5 * Math.sqrt(sx * sx + sy * sy + sz * sz);
+  const px = sPos[p], py = sPos[p + 1], pz = sPos[p + 2];
+  if (px - r < b.x0) { b.x0 = px - r; b.bd = true; } if (px + r > b.x1) { b.x1 = px + r; b.bd = true; }
+  if (py - r < b.y0) { b.y0 = py - r; b.bd = true; } if (py + r > b.y1) { b.y1 = py + r; b.bd = true; }
+  if (pz - r < b.z0) { b.z0 = pz - r; b.bd = true; } if (pz + r > b.z1) { b.z1 = pz + r; b.bd = true; }
   markM(id);
 }
 function hideMatrix(id) {
@@ -195,10 +208,17 @@ function hideMatrix(id) {
   markM(id);
 }
 function markM(id) {
-  if (id < nBase) { if (id < mMin) mMin = id; if (id > mMax) mMax = id; }
-  else { if (id < cMin) cMin = id; if (id > cMax) cMax = id; }
+  if (!segBatch) return;
+  const b = batches[segBatch[id]];
+  if (id < b.mMin) b.mMin = id; if (id > b.mMax) b.mMax = id;
+  if (!b.dirty) { b.dirty = true; dirtyBatches.push(b); }
 }
-function markA(id) { if (id < aMin) aMin = id; if (id > aMax) aMax = id; }
+function markA(id) {
+  if (!segBatch) return;
+  const b = batches[segBatch[id]];
+  if (id < b.aMin) b.aMin = id; if (id > b.aMax) b.aMax = id;
+  if (!b.dirty) { b.dirty = true; dirtyBatches.push(b); }
+}
 
 function createFixed(id) {
   const R = G.RAPIER, p = id * 3, q = id * 4;
@@ -212,32 +232,88 @@ function createFixed(id) {
   G.collMap.set(col.handle, id);
 }
 
+// Split [0, nBase) into contiguous id ranges that are spatially compact: runs of one building, merged with the
+// next run while the group stays within `lim` metres and a sane instance count.
+function planBatches() {
+  const out = [];
+  let a = 0;
+  while (a < nBase) {
+    const bld = sBld[a], lim = bld < 0 ? 320 : 64;
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, e = a;
+    while (e < nBase) {
+      // extent of the next run (same building id)
+      let r = e, rx0 = x0, rx1 = x1, rz0 = z0, rz1 = z1;
+      const rb = sBld[e];
+      if ((rb < 0) !== (bld < 0)) break;
+      while (r < nBase && sBld[r] === rb && (rb >= 0 || r === e)) {
+        const x = sPos[r * 3], z = sPos[r * 3 + 2];
+        if (x < rx0) rx0 = x; if (x > rx1) rx1 = x; if (z < rz0) rz0 = z; if (z > rz1) rz1 = z;
+        r++;
+      }
+      if (e > a && (rx1 - rx0 > lim || rz1 - rz0 > lim || r - a > 6000)) break;
+      x0 = rx0; x1 = rx1; z0 = rz0; z1 = rz1; e = r;
+    }
+    out.push([a, e]);
+    a = e;
+  }
+  return out;
+}
+function makeBatch(base, material, a, e, cull) {
+  const geo = new THREE.BufferGeometry();
+  geo.setIndex(base.index);
+  geo.setAttribute('position', base.attributes.position);
+  geo.setAttribute('normal', base.attributes.normal);
+  geo.setAttribute('uv', base.attributes.uv);
+  geo.setAttribute('aInfo', new THREE.InstancedBufferAttribute(sInfo.subarray(a * 4, e * 4), 4));
+  geo.setAttribute('aUV', new THREE.InstancedBufferAttribute(sUV.subarray(a * 4, e * 4), 4).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('aWin', new THREE.InstancedBufferAttribute(sWin.subarray(a * 4, e * 4), 4));
+  geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(sTint.subarray(a * 3, e * 3), 3));
+  const m = new THREE.InstancedMesh(geo, material, 0);
+  m.count = e - a;
+  m.instanceMatrix = new THREE.InstancedBufferAttribute(sMat.subarray(a * 16, e * 16), 16).setUsage(THREE.DynamicDrawUsage);
+  m.boundingSphere = new THREE.Sphere();
+  m.cullable = cull;
+  m.frustumCulled = cull && culling;
+  m.castShadow = true;
+  m.receiveShadow = true;
+  m.matrixAutoUpdate = false;
+  return { mesh: m, a, e, x0: 1e9, y0: 1e9, z0: 1e9, x1: -1e9, y1: -1e9, z1: -1e9, bd: false, dirty: false, mMin: 1e9, mMax: -1, aMin: 1e9, aMax: -1 };
+}
+function fitBounds(b) {
+  b.bd = false;
+  if (b.x1 < b.x0) return;
+  const s = b.mesh.boundingSphere;
+  s.center.set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
+  s.radius = 0.5 * Math.hypot(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0);
+}
+
 // Build GPU buffers + fixed colliders once the whole city has been generated.
 export function finalize(scene, material) {
   nBase = nSegs;
   total = nBase + CHUNK_CAP;
-  const geo = new THREE.BoxGeometry(1, 1, 1);
-  geo.setAttribute('aInfo', new THREE.InstancedBufferAttribute(sInfo.subarray(0, total * 4), 4));
-  geo.setAttribute('aUV', new THREE.InstancedBufferAttribute(sUV.subarray(0, total * 4), 4));
-  geo.setAttribute('aWin', new THREE.InstancedBufferAttribute(sWin.subarray(0, total * 4), 4));
-  geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(sTint.subarray(0, total * 3), 3));
-  mesh = new THREE.InstancedMesh(geo, material, total);
-  mesh.instanceMatrix = new THREE.InstancedBufferAttribute(sMat.subarray(0, total * 16), 16);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  geo.attributes.aUV.setUsage(THREE.DynamicDrawUsage);
-  mesh.frustumCulled = false;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  const base = new THREE.BoxGeometry(1, 1, 1);
+  segBatch = new Uint16Array(total);
+  for (const [a, e] of planBatches()) {
+    const bi = batches.length;
+    batches.push(makeBatch(base, material, a, e, true));
+    for (let id = a; id < e; id++) segBatch[id] = bi;
+  }
+  // loose rubble chunks can appear anywhere: one batch that is never culled
+  const cb = batches.length;
+  batches.push(chunkBatch = makeBatch(base, material, nBase, total, false));
+  chunkBatch.mesh.count = 0;
+  for (let id = nBase; id < total; id++) segBatch[id] = cb;
   for (let id = 0; id < nBase; id++) {
     writeMatrix(id);
     gridAdd(id);
   }
   for (let id = nBase; id < total; id++) { sState[id] = ST.DEAD; hideMatrix(id); }
-  mMin = cMin = aMin = 1e9; mMax = cMax = aMax = -1;
-  scene.add(mesh);
-  G.segMesh = mesh;
-  return mesh;
+  for (const b of batches) { fitBounds(b); b.dirty = false; b.mMin = b.aMin = 1e9; b.mMax = b.aMax = -1; scene.add(b.mesh); }
+  dirtyBatches.length = 0;
+  G.segBatches = batches;
 }
+// debug / verification switch: draw every batch regardless of the view frustum
+export function setCulling(on) { culling = !!on; for (const b of batches) b.mesh.frustumCulled = b.mesh.cullable && culling; }
 
 export const segOfCollider = (handle) => G.collMap.get(handle);
 
@@ -338,6 +414,7 @@ function freeze(id) {
 
 function allocChunk(type, x, y, z, q, sx, sy, sz, tint, seed) {
   const id = nBase + (chunkNext++ % CHUNK_CAP);
+  if (chunkNext <= CHUNK_CAP) chunkBatch.mesh.count = chunkNext;   // draw only the slots that have ever been used
   if (sState[id] !== ST.DEAD) kill(id);
   setSeg(id, { type, bld: -1, floor: 0, x, y, z, q, sx, sy, sz, tint, seed, style: 0, flags: 0 });
   markA(id);
@@ -774,26 +851,34 @@ function land(id, gy) {
   gridAdd(id);
   writeMatrix(id);
 }
+// three.js keeps every range it is given until the buffer is next drawn; a batch that stays off-screen would
+// pile them up, so past a handful they are folded into one covering range.
+function addRange(attr, start, count) {
+  const ur = attr.updateRanges;
+  if (ur.length >= 6) {
+    let lo = start, hi = start + count;
+    for (const r of ur) { if (r.start < lo) lo = r.start; if (r.start + r.count > hi) hi = r.start + r.count; }
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(lo, hi - lo);
+  } else attr.addUpdateRange(start, count);
+  attr.needsUpdate = true;
+}
 function flush() {
-  if (!mesh) return;
-  const im = mesh.instanceMatrix;
-  let any = false;
-  if (mMax >= mMin) { im.addUpdateRange(mMin * 16, (mMax - mMin + 1) * 16); any = true; }
-  if (cMax >= cMin) { im.addUpdateRange(cMin * 16, (cMax - cMin + 1) * 16); any = true; }
-  if (any) im.needsUpdate = true;
-  mMin = cMin = 1e9; mMax = cMax = -1;
-  if (aMax >= aMin) {
-    const g = mesh.geometry.attributes, n = aMax - aMin + 1;
-    g.aInfo.addUpdateRange(aMin * 4, n * 4); g.aInfo.needsUpdate = true;
-    g.aUV.addUpdateRange(aMin * 4, n * 4); g.aUV.needsUpdate = true;
-    g.aWin.addUpdateRange(aMin * 4, n * 4); g.aWin.needsUpdate = true;
-    g.aTint.addUpdateRange(aMin * 3, n * 3); g.aTint.needsUpdate = true;
-    aMin = 1e9; aMax = -1;
+  for (const b of dirtyBatches) {
+    b.dirty = false;
+    if (b.mMax >= b.mMin) { addRange(b.mesh.instanceMatrix, (b.mMin - b.a) * 16, (b.mMax - b.mMin + 1) * 16); b.mMin = 1e9; b.mMax = -1; }
+    if (b.aMax >= b.aMin) {
+      const g = b.mesh.geometry.attributes, o = b.aMin - b.a, n = b.aMax - b.aMin + 1;
+      addRange(g.aInfo, o * 4, n * 4); addRange(g.aUV, o * 4, n * 4); addRange(g.aWin, o * 4, n * 4); addRange(g.aTint, o * 3, n * 3);
+      b.aMin = 1e9; b.aMax = -1;
+    }
+    if (b.bd) fitBounds(b);
   }
+  dirtyBatches.length = 0;
 }
 
 export function counts() {
-  return { segs: nBase, dyn: dyn.length, ghosts: ghosts.length, pending: schN, fixed: nFixed, cells: onCells.length };
+  return { segs: nBase, dyn: dyn.length, ghosts: ghosts.length, pending: schN, fixed: nFixed, cells: onCells.length, batches: batches.length };
 }
 // Pose of a segment (for C4 charges stuck to it). Returns false if the segment no longer exists.
 export function segPose(id, outPos, outQuat) {

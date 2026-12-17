@@ -5,14 +5,15 @@ import { G } from './ctx.js';
 import { clamp } from './util.js';
 import { loadMap } from './map.js';
 import { buildCity, city, makeSignTexture } from './city.js';
-import { finalize, blast, update as segUpdate, counts, buildings, sState, ST, demolish, activate } from './segs.js';
+import { finalize, setCulling, blast, update as segUpdate, counts, buildings, sState, ST, demolish, activate } from './segs.js';
 import { makeSegMaterial, makeSky, shared, SUN_DIR, HAZE, FOG_DENSITY } from './materials.js';
 import { buildVehicles, buildProps, vehicles, propsApi } from './things.js';
 import { initFX, fx } from './fx.js';
 import { audio } from './audio.js';
 import { player, input, initPlayer, updatePlayer, applyCamera, bindInput, knock, teleport } from './player.js';
 import { initWeapons, updateWeapons, selectWeapon, fireOnce, altOnce, W, WEAPONS, resizeVM } from './weapons.js';
-import { initHUD, setStatus, showReady, setOverlay, updateHUD, hudFlash, hudFps } from './hud.js';
+import { initHUD, setStatus, showReady, setOverlay, updateHUD, hudFlash, setScaleHUD } from './hud.js';
+import { makeDRS } from './drs.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -100,8 +101,10 @@ function tick(dt) {
   if (th) th.light.intensity = sState[th.marqueeSeg] === ST.STATIC ? 260 + Math.sin(G.time * 7) * 25 : 0;
   updateSun();
 }
+const draw = { calls: 0, tris: 0 };
 function render() {
   renderer.render(scene, camera);
+  draw.calls = renderer.info.render.calls; draw.tris = renderer.info.render.triangles;
   if (photo) return;
   renderer.autoClear = false;
   renderer.clearDepth();
@@ -109,10 +112,93 @@ function render() {
   renderer.autoClear = true;
 }
 
-let last = 0, slow = 0, quality = 2;
+// ---- automatic resolution scaling ---------------------------------------------------------------
+// The canvas is rendered at `scale` pixels per CSS pixel and stretched by the browser. src/drs.js decides the scale.
+const SHADOW_TIERS = [4096, 2048, 1024];
+const SCALE_KEY = 'dustfall.render.v1';
+let drs = null, gpuTimer = null, shadowBase = 4096, appliedTier = 0, saveT = 0, hiddenSkip = 0;
+function setShadowTier(t) {
+  appliedTier = t;
+  const size = Math.min(shadowBase, SHADOW_TIERS[t]);
+  if (sun.shadow.mapSize.x === size) return;
+  sun.shadow.mapSize.set(size, size);
+  if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+}
+function applyScale(scale, tier) {
+  if (Math.abs(renderer.getPixelRatio() - scale) > 1e-3) renderer.setPixelRatio(scale);
+  if (tier !== appliedTier) setShadowTier(tier);
+  setScaleHUD(scale * 100 / (window.devicePixelRatio || 1), tier);
+}
+// GPU time per frame where the browser exposes it (Chrome and Edge on desktop); null elsewhere.
+function makeGpuTimer(gl) {
+  const ext = gl.getExtension && gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  if (!ext) return null;
+  const pending = [];
+  let active = null, last = null;
+  return {
+    begin() { if (pending.length < 4) { active = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, active); } },
+    end() { if (active) { gl.endQuery(ext.TIME_ELAPSED_EXT); pending.push(active); active = null; } },
+    // newest finished measurement in ms, or null if none arrived since the last call
+    read() {
+      last = null;
+      const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT);
+      while (pending.length && gl.getQueryParameter(pending[0], gl.QUERY_RESULT_AVAILABLE)) {
+        const q = pending.shift();
+        if (!disjoint) last = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+        gl.deleteQuery(q);
+      }
+      return last;
+    },
+  };
+}
+function initScaling(refreshMs) {
+  const dpr = window.devicePixelRatio || 1;
+  const cap = Math.min(dpr, parseFloat(params.get('dpr')) || 2);
+  const pin = parseFloat(params.get('scale'));
+  if (pin > 0) { applyScale(clamp(pin, 0.25, 3), appliedTier); return; }      // ?scale=0.7 pins it
+  let mem = null;
+  try { mem = JSON.parse(localStorage.getItem(SCALE_KEY) || 'null'); } catch (e) { /* private mode */ }
+  const fresh = mem && mem.w === innerWidth && mem.h === innerHeight && mem.dpr === dpr;
+  drs = makeDRS({
+    maxScale: cap, minScale: Math.min(0.5, cap), softFloor: Math.min(0.8, cap), refreshMs,
+    startScale: fresh ? mem.scale : Math.min(1, cap), startTier: fresh ? mem.tier : 0,
+    shadowTiers: SHADOW_TIERS.filter((s) => s < shadowBase).length,
+  });
+  gpuTimer = makeGpuTimer(renderer.getContext());
+  document.addEventListener('visibilitychange', () => { hiddenSkip = 3; });
+  applyScale(drs.scale, drs.tier);
+}
+function scaleFrame(frameMs, simMs, dt) {
+  if (!drs) return;
+  const g = gpuTimer ? gpuTimer.read() : null;
+  if (G.time < 2) return;                       // shaders are still compiling
+  if (document.hidden) hiddenSkip = 3;          // the first frames after the tab comes back are not a measurement
+  const r = drs.sample(hiddenSkip > 0 ? (hiddenSkip--, 0) : frameMs, simMs, g);
+  if (r) { applyScale(r.scale, r.tier); saveT = 5; }
+  else if (saveT > 0 && (saveT -= dt) <= 0) {
+    try { localStorage.setItem(SCALE_KEY, JSON.stringify({ scale: drs.scale, tier: drs.tier, w: innerWidth, h: innerHeight, dpr: window.devicePixelRatio || 1 })); } catch (e) { /* ignore */ }
+  }
+}
+// Display refresh interval, measured on empty frames while the title screen is up.
+function measureRefresh() {
+  return new Promise((res) => {
+    const d = []; let p = 0, n = 0;
+    const f = (t) => {
+      if (p) d.push(t - p);
+      p = t;
+      if (++n < 24) requestAnimationFrame(f);
+      else { d.sort((a, b) => a - b); res(d[Math.floor(d.length / 2)] || 16.7); }
+    };
+    requestAnimationFrame(f);
+    setTimeout(() => res(16.7), 1500);   // hidden tab: frames never come
+  });
+}
+
+let last = 0;
 function frame(t) {
   requestAnimationFrame(frame);
-  const raw = Math.min((t - last) / 1000, 0.25);
+  const rawMs = t - last;
+  const raw = Math.min(rawMs / 1000, 0.25);
   last = t;
   if (!running) return;
   // below 30 FPS take up to three sub-steps so the game keeps real-time speed instead of going slow-motion
@@ -121,19 +207,13 @@ function frame(t) {
   const t0 = performance.now();
   for (let i = 0; i < n; i++) tick(dt);
   const t1 = performance.now();
+  if (gpuTimer) gpuTimer.begin();
   render();
+  if (gpuTimer) gpuTimer.end();
   const t2 = performance.now();
   perf.sim += (t1 - t0 - perf.sim) * 0.05; perf.render += (t2 - t1 - perf.render) * 0.05;
   updateHUD(dt, raw);
-  // adaptive quality: shed pixel ratio, then shadow resolution, if the frame rate sags
-  if (G.time > 4 && started) {
-    slow = hudFps() < 48 ? slow + dt : Math.max(0, slow - dt * 0.5);
-    if (slow > 3 && quality > 0) {
-      quality--; slow = 0;
-      if (quality === 1) renderer.setPixelRatio(1);
-      else { sun.shadow.mapSize.set(2048, 2048); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-    }
-  }
+  scaleFrame(rawMs, (t1 - t0) / n, raw);    // cost of one tick: what the simulation would take at the target rate
 }
 
 function findSpawn() {
@@ -156,7 +236,7 @@ async function boot() {
   initHUD();
   const canvas = document.getElementById('c');
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: TEST });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, parseFloat(params.get('dpr')) || 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, parseFloat(params.get('dpr')) || 1.5, parseFloat(params.get('scale')) || 9));
   renderer.setSize(innerWidth, innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
@@ -170,8 +250,8 @@ async function boot() {
   // golden-hour key light + sky/ground bounce
   sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1.0, 0.80, 0.58, THREE.SRGBColorSpace), 5.2);
   sun.castShadow = true;
-  const sm = parseInt(params.get('shadow')) || 4096;
-  sun.shadow.mapSize.set(sm, sm);
+  shadowBase = parseInt(params.get('shadow')) || 4096;
+  sun.shadow.mapSize.set(shadowBase, shadowBase);
   sun.shadow.camera.near = 50; sun.shadow.camera.far = 2200;
   sunTarget = new THREE.Object3D();
   scene.add(sunTarget); sun.target = sunTarget; scene.add(sun);
@@ -230,8 +310,10 @@ async function boot() {
 
   tick(1 / 60);
   render();
+  const refreshMs = TEST ? 16.7 : await measureRefresh();
   running = !TEST;
   if (TEST) setOverlay(false);
+  else initScaling(refreshMs);
   requestAnimationFrame(frame);
 
   // ---- automation / debug hooks (used by the headless verification script) ----
@@ -240,10 +322,12 @@ async function boot() {
     source: map.source,
     landmarks: city.landmarks,
     props: pinfo,
-    info: () => ({ source: map.source, buildings: city.blds.length, structures: buildings.length, vehicles: vehicles.list.length, context: city.contextCount, ties: city.tieCount, glass: G.glass.count, ...counts(), stats: G.stats, perf, spawn: player.spawn }),
+    info: () => ({ source: map.source, buildings: city.blds.length, structures: buildings.length, vehicles: vehicles.list.length, context: city.contextCount, ties: city.tieCount, glass: G.glass.count, ...counts(), stats: G.stats, perf, draw, spawn: player.spawn }),
     buildings: () => buildings.filter((b) => !b.parent).map((b) => ({ i: b.idx, name: b.name, x: b.cx, z: b.cz, h: b.totalHeight, F: b.F, rad: b.rad, type: b.style.type, lost: b.lost, segs: b.segs.length, collapsing: b.collapsing })),
     setView(x, y, z, yaw, pitch) { player.fly = true; teleport(x, y - player.eye, z); player.yaw = yaw; player.pitch = pitch; },
     activate,
+    culling(on) { setCulling(on); },
+    scaling: () => (drs ? { scale: drs.scale, tier: drs.tier, pixelRatio: renderer.getPixelRatio(), shadow: sun.shadow.mapSize.x, gpuTimer: !!gpuTimer, ...drs.stats } : { scale: renderer.getPixelRatio(), pixelRatio: renderer.getPixelRatio(), off: true }),
     lookAt(x, y, z) { const dx = x - player.pos.x, dy = y - (player.pos.y + player.eye), dz = z - player.pos.z; player.yaw = Math.atan2(-dx, -dz); player.pitch = Math.atan2(dy, Math.hypot(dx, dz)); applyCamera(camera, 0); camera.updateMatrixWorld(); },
     walkTo(x, z) { player.fly = false; activate(x, z, 40, true); world.step(); teleport(x, 0.95, z); },
     select(i) { selectWeapon(i); },

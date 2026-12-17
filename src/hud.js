@@ -10,7 +10,7 @@ let el = {};
 let acc = 0, fpsS = 60, flash = 0;
 
 export function initHUD() {
-  for (const id of ['overlay', 'status', 'deploy', 'hud', 'street', 'source', 'fps', 'debris', 'destroyed', 'collapsed', 'wname', 'whint', 'cdbar', 'flash', 'compass', 'reticle', 'slots', 'paused', 'mode']) el[id] = $(id);
+  for (const id of ['overlay', 'status', 'deploy', 'hud', 'street', 'source', 'fps', 'rscale', 'debris', 'destroyed', 'collapsed', 'wname', 'whint', 'cdbar', 'flash', 'compass', 'reticle', 'slots', 'paused', 'mode']) el[id] = $(id);
 }
 export function setStatus(t) { if (el.status) el.status.textContent = t; }
 export function showReady(info) {
@@ -53,3 +53,4 @@ export function updateHUD(dt, rawDt) {
   for (let i = 0; i < s.length; i++) s[i].classList.toggle('on', i === W.cur);
 }
 export const hudFps = () => fpsS;
+export function setScaleHUD(pct, tier) { if (el.rscale) el.rscale.textContent = Math.round(pct) + '%' + (tier ? ' \u00b7 SHADOWS ' + (tier > 1 ? 'LOW' : 'MED') : ''); }
