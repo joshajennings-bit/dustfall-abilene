@@ -53,6 +53,12 @@ reflects the sky and the skyline, and lets the sun fall on the floor inside when
 geometry is involved. Everything else is procedural shading too: brick, stone, asphalt, sky and smoke are all computed
 in GLSL.
 
+The parked cars (`src/cars.js`) are lofted shells: a rounded cross-section swept from tail to nose along each model's
+side profile, smooth-shaded, with glass, trim and wheel arches cut along the grid. Lamps, grille, door lines and wheel
+spokes are painted on by the paint shader, which also mirrors the sky. Sedan, pickup and SUV each have a lighter model
+for distance, and only cars whose body or shadow can be on screen are drawn. Hits push smooth dents into the panels;
+a burnt-out car keeps its shape as a crushed, sooty shell.
+
 ## Building
 
 ```bash

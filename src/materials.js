@@ -295,66 +295,168 @@ export function makeGlassMaterial() {
 
 // ---- vehicles: vertex-colour parts, crumple deformation, burn ----------------------------------
 export function makeVehicleMaterial() {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.25, flatShading: true });
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.2 });
+  const VARY = 'flat varying float vPart; varying vec4 vDmg; varying vec3 vTint; varying vec3 vOp; varying vec2 vWh; flat varying vec4 vDA; flat varying vec4 vDB; flat varying vec4 vDC;';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
-        attribute float aPart; attribute vec4 aDmg; attribute vec3 aTint;
-        varying float vPart; varying vec4 vDmg; varying vec3 vTint; varying vec3 vOp;
-        float vh(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}`
+        attribute float aPart; attribute vec4 aDmg; attribute vec3 aTint; attribute vec2 aWh; attribute vec4 aDimA; attribute vec4 aDimB; attribute vec4 aDimC;
+        ${VARY}
+        float vh(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+        vec3 vh3(vec3 c,float s){return vec3(vh(c*13.7+s*9.),vh(c*11.3+s*5.+2.),vh(c*17.1+s*3.+4.));}
+        vec3 vn3(vec3 p){
+          vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); float s=aDmg.z;
+          return mix(mix(mix(vh3(i,s),vh3(i+vec3(1,0,0),s),f.x),mix(vh3(i+vec3(0,1,0),s),vh3(i+vec3(1,1,0),s),f.x),f.y),
+                     mix(mix(vh3(i+vec3(0,0,1),s),vh3(i+vec3(1,0,1),s),f.x),mix(vh3(i+vec3(0,1,1),s),vh3(i+vec3(1,1,1),s),f.x),f.y),f.z);
+        }`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vPart=aPart; vDmg=aDmg; vTint=aTint; vOp=position;
+        vPart=aPart; vDmg=aDmg; vTint=aTint; vOp=position; vWh=aWh; vDA=aDimA; vDB=aDimB; vDC=aDimC;
         {
           float d=aDmg.x;
-          // dents are shared by neighbouring vertices (coarse cells) so a wreck stays a crushed car, not a spiky blob
-          vec3 cp=floor(position*1.6+0.5);
-          vec3 j=vec3(vh(cp*13.7+aDmg.z*9.),vh(cp*11.3+aDmg.z*5.+2.),vh(cp*17.1+aDmg.z*3.+4.))-0.5;
-          vec3 j2=vec3(vh(position*13.7+aDmg.z*9.),vh(position*11.3+aDmg.z*5.+2.),vh(position*17.1+aDmg.z*3.+4.))-0.5;
-          transformed+=(j*vec3(0.26,0.20,0.30)+j2*0.03)*d;
-          transformed.y-=d*0.42*smoothstep(0.75,1.5,position.y)*(0.5+vh(position.xzx*3.+aDmg.z));
+          // crumpling: smooth noise pushes the panels inward and shoves the shell about, so a wreck stays a crushed
+          // car with dents and folds rather than a pile of spikes; wheels are only shoved, not dented
+          vec3 n1=vn3(position*1.5+7.), n2=vn3(position*4.3+19.);
+          float shell=step(aPart,1.5)+step(5.5,aPart);
+          vec3 push=-normal*(0.03+0.30*n1.x*n1.x+0.05*n2.x)*shell;
+          vec3 shove=(n1-0.5)*vec3(0.20,0.08,0.24)+(n2-0.5)*0.04;
+          transformed+=(push+shove)*d;
+          transformed.y-=d*0.36*smoothstep(0.75,1.5,position.y)*(0.35+0.9*n1.y);
           transformed.y=max(transformed.y,0.02);
         }`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\n' + NOISE + ' varying float vPart; varying vec4 vDmg; varying vec3 vTint; varying vec3 vOp;\n vec3 sEmis; float sRough;'
+        '#include <common>\n' + NOISE + VARY + /* glsl */ `
+        vec3 sEmis; float sRough; float sGloss;
+        float vbox(vec2 p,vec2 c,vec2 h,float e){ vec2 d=abs(p-c)-h; return 1.-smoothstep(-e,e,max(d.x,d.y)); }
+        // what the paint and glass mirror: sky overhead, a soft band of facades above the horizon, the street below
+        vec3 vehEnv(vec3 R){
+          vec3 sky=mix(S3(0.88,0.82,0.72)*1.15,S3(0.24,0.37,0.60)*0.95,pow(clamp(R.y,0.,1.),0.45));
+          vec3 c=mix(sky,S3(0.40,0.32,0.26)*0.55,smoothstep(0.17,0.06,R.y)*0.8);
+          return mix(S3(0.30,0.29,0.28)*0.5,c,smoothstep(-0.08,0.02,R.y));
+        }`
       )
       .replace(
         '#include <map_fragment>',
         `{
-          int part=int(vPart+0.5);
-          vec3 c=vTint; sRough=0.38; sEmis=vec3(0.);
-          if(part==1){ c=mix(S3(0.10,0.13,0.16),S3(0.34,0.44,0.54),smoothstep(0.9,1.5,vOp.y)); sRough=0.1; }
-          else if(part==2){ c=S3(0.045,0.045,0.05); sRough=0.95; }
-          else if(part==3){ c=S3(0.62,0.63,0.64); sRough=0.25; }
-          else if(part==4){ c=S3(0.95,0.92,0.80); sRough=0.2; }
-          else if(part==5){ c=S3(0.55,0.04,0.03); sRough=0.3; }
+          int part=int(vPart+0.5), kind=int(vDC.x+0.5);
+          vec3 c=vTint; sRough=0.30; sEmis=vec3(0.); sGloss=1.;
+          float zf=vDA.x, zr=vDA.y, yH=vDA.z, yT=vDA.w, hw=vDB.x, clr=vDC.y, gr=vDC.z, yB=vDC.w;
+          float ax=abs(vOp.x), fz=zf-vOp.z, rz=vOp.z-zr;
+          float e=0.002+0.7*max(fwidth(vOp.y),max(fwidth(vOp.z),fwidth(vOp.x)));
+          if(part==1){
+            // glass: a dark cabin seen through it, lighter where the far windows show, with the seats' headrests
+            float gy=clamp((vOp.y-yB)/0.42,0.,1.);
+            float thru=smoothstep(0.15,0.75,gy);
+            float hr=max(vbox(vOp.zy,vec2(vDB.z+0.33,yB+0.17),vec2(0.10,0.13),0.03),vbox(vOp.zy,vec2(vDB.w+0.30,yB+0.17),vec2(0.10,0.13),0.03))*smoothstep(0.55,0.75,ax/hw);
+            c=mix(S3(0.022,0.026,0.030),S3(0.16,0.19,0.22),thru*(1.-0.85*hr)); sRough=0.05; sGloss=1.5;
+            // hit hard enough, safety glass crazes white
+            float cz=smoothstep(0.22,0.55,vDmg.x)*smoothstep(0.25,0.6,fbm(vOp.zy*5.+vOp.x*3.+vDmg.z*11.));
+            c=mix(c,S3(0.52,0.58,0.58),cz); sRough=mix(sRough,0.7,cz); sGloss*=1.-0.8*cz;
+          }
+          else if(part==2){ float r=length(vWh); c=S3(0.048,0.048,0.052)*(1.+0.8*smoothstep(0.10,0.0,abs(r-1.24))); sRough=0.9; sGloss=0.; }
+          else if(part==3){
+            // alloy wheel: five spokes, a hub and a rim lip, the gaps showing the dark behind
+            float r=length(vWh), an=atan(vWh.y,vWh.x);
+            float sp=abs(fract(an*0.7958+0.5)-0.5)*2.;
+            float w=fwidth(r)+0.02;
+            float m=max(1.-smoothstep(0.30,0.30+w*2.,sp),max(1.-smoothstep(0.24,0.24+w,r),smoothstep(0.86-w,0.86,r)));
+            c=mix(S3(0.025,0.025,0.03),S3(0.62,0.63,0.65)*(0.62+0.38*smoothstep(0.15,0.85,r)),m); sRough=mix(0.9,0.26,m); sGloss=m*0.7;
+          }
+          else if(part==6){ c=S3(0.055,0.055,0.058); sRough=0.6; sGloss=0.25; }
           else {
-            float dust=fbm(vOp.xz*1.3+vDmg.z*30.)*smoothstep(1.2,0.2,vOp.y);
-            c=mix(c,S3(0.60,0.50,0.38),dust*0.45);
+            float dust=fbm(vOp.xz*1.3+vDmg.z*30.)*smoothstep(1.0,0.2,vOp.y);
+            c=mix(c,S3(0.60,0.50,0.38),dust*0.30); sRough+=dust*0.3; sGloss-=dust*0.5;
+            // door shut lines and handles on the flanks
+            float flank=smoothstep(0.80,0.90,ax/hw)*step(clr+0.09,vOp.y)*step(vOp.y,yB+0.03);
+            float ln=min(abs(vOp.z-vDB.y),min(abs(vOp.z-vDB.z),abs(vOp.z-vDB.w)));
+            c*=1.-0.75*flank*(1.-smoothstep(0.004,0.004+e,ln));
+            float hd=max(vbox(vOp.zy,vec2(vDB.z+0.17,yB-0.10),vec2(0.075,0.016),e),vbox(vOp.zy,vec2(vDB.w+0.17,yB-0.10),vec2(0.075,0.016),e))*flank;
+            c=mix(c,c*0.45+0.02,hd);
+            // headlamps: slim units that wrap round the corners, a bright strip in a dark housing
+            float hh=(kind==1?0.075:0.052)*(1.-0.55*smoothstep(0.10,0.46,fz));
+            float hl=(1.-smoothstep(hh-e,hh+e,abs(vOp.y-yH)))*smoothstep(0.40*hw-e,0.40*hw+e,ax)*(1.-smoothstep(0.44,0.48,fz));
+            float led=(1.-smoothstep(hh*0.45-e,hh*0.45+e,abs(vOp.y-yH-hh*0.25)))*smoothstep(0.46*hw,0.46*hw+e*2.,ax)*(1.-smoothstep(0.36,0.40,fz));
+            vec3 lamp=mix(S3(0.05,0.05,0.06),S3(0.90,0.93,0.97),led);
+            // grille and lower intake on the nose
+            float nose=1.-smoothstep(0.10,0.16,fz);
+            float gw=(kind==1?0.60:0.38)*hw;
+            float gm=vbox(vec2(ax,vOp.y),vec2(0.,yH-gr*0.5+0.02),vec2(gw,gr*0.5),e)*nose;
+            float sy=vOp.y/0.04, sw=fwidth(sy);
+            float slat=mix(0.5,smoothstep(0.5-sw,0.5+sw,abs(fract(sy)-0.5)*2.),1.-smoothstep(0.3,0.6,sw));
+            vec3 grc=mix(S3(0.015,0.015,0.018),kind==1?S3(0.34,0.35,0.36):S3(0.13,0.13,0.14),slat);
+            float y0=clr+0.13, y1=yH-gr-0.03;
+            float im=y1>y0+0.03?vbox(vec2(ax,vOp.y),vec2(0.,(y0+y1)*0.5),vec2(0.66*hw,(y1-y0)*0.5),e)*nose:0.;
+            // tail lamps: a light bar across the back, or upright lamps on the pickup's corners
+            float tl;
+            if(kind==1) tl=smoothstep(0.80*hw-e,0.80*hw+e,ax)*vbox(vec2(rz,vOp.y),vec2(0.,yT-0.04),vec2(0.12,0.17),e);
+            else tl=(1.-smoothstep(0.036-e,0.036+e,abs(vOp.y-yT)))*(1.-smoothstep(0.34,0.38,rz));
+            float plate=vbox(vec2(ax,vOp.y),vec2(0.,yT-(kind==1?0.34:0.21)),vec2(0.26,0.075),e)*(1.-smoothstep(0.10,0.16,rz));
+            c=mix(c,grc,max(gm,im)); c=mix(c,lamp,hl); c=mix(c,S3(0.46,0.025,0.02),tl); c=mix(c,S3(0.82,0.82,0.78),plate);
+            float fit=max(max(gm,im),max(hl,tl));
+            sRough=mix(sRough,mix(0.5,0.12,max(hl,tl)),fit); sGloss=mix(sGloss,max(hl,tl)*1.6,fit);
+            sEmis=S3(0.9,0.05,0.03)*tl*0.10*(1.-vDmg.y);
           }
           float burn=vDmg.y;
           float bn=fbm(vOp.xy*2.+vOp.z*1.3+vDmg.z*17.);
           // burnt-out shell: sooty grey steel with rust and ash, still lit by the sun so the wreck keeps its shape
-          vec3 char_=mix(S3(0.36,0.33,0.30),S3(0.56,0.53,0.49),bn);
-          char_=mix(char_,S3(0.60,0.33,0.17),smoothstep(0.50,0.72,fbm(vOp.zy*3.1+vDmg.z*7.))*0.7);
-          c=mix(c,char_,clamp(burn*1.3-bn*0.3,0.,1.));
-          sRough=mix(sRough,0.95,burn);
-          sEmis=S3(1.0,0.33,0.07)*vDmg.w*smoothstep(0.66,0.84,bn)*0.8;
+          vec3 char_=mix(S3(0.13,0.12,0.115),S3(0.34,0.33,0.31),bn);
+          char_=mix(char_,S3(0.40,0.20,0.10),smoothstep(0.50,0.72,fbm(vOp.zy*3.1+vDmg.z*7.))*0.6);
+          if(part==1) char_=S3(0.012,0.012,0.012);              // the glass is gone: dark openings
+          if(part==2) char_*=0.5;
+          float bk=clamp(burn*1.3-bn*0.3,0.,1.);
+          c=mix(c,char_,bk);
+          sRough=mix(sRough,0.95,burn); sGloss*=1.-bk;
+          sEmis+=S3(1.0,0.33,0.07)*vDmg.w*smoothstep(0.66,0.84,bn)*0.8;
           diffuseColor.rgb=c;
         }`
       )
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = sRough;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += sEmis;');
+      .replace('#include <roughnessmap_fragment>', 'float nvar=length(fwidth(normalize(vNormal))); float roughnessFactor = clamp(sRough+nvar*0.9,0.,1.);   // no sparkle on tight curves')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        {
+          // dented panels facet; intact ones stay smooth
+          vec3 fn=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
+          normal=normalize(mix(normal,fn,smoothstep(0.04,0.40,vDmg.x)));
+          vec3 Vv=normalize(vViewPosition);
+          float F=(0.09+0.91*pow(1.-max(dot(normal,Vv),0.),5.))*(1.-smoothstep(0.35,1.0,nvar));
+          totalEmissiveRadiance+=sEmis+vehEnv(inverseTransformDirection(reflect(-Vv,normal),viewMatrix))*F*max(sGloss,0.);
+        }`
+      );
   };
-  mat.customProgramCacheKey = () => 'veh';
+  mat.customProgramCacheKey = () => 'veh2';
   return mat;
+}
+
+// soft dark patch under each parked car, so it sits on the road instead of hovering over its own shadow
+export function makeContactShadowMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { uFogDensity: shared.uFogDensity },
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv; varying float vDist;
+      void main(){
+        vUv=uv;
+        vec4 mv=viewMatrix*modelMatrix*instanceMatrix*vec4(position,1.);
+        vDist=length(mv.xyz);
+        gl_Position=projectionMatrix*mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uFogDensity; varying vec2 vUv; varying float vDist;
+      void main(){
+        vec2 q=abs(vUv*2.-1.)-vec2(0.48,0.64);
+        float d=length(max(q,0.))+min(max(q.x,q.y),0.);
+        float a=1.-smoothstep(-0.20,0.34,d);
+        gl_FragColor=vec4(0.,0.,0.,a*a*0.66*exp(-uFogDensity*uFogDensity*vDist*vDist));
+      }`,
+  });
 }
 
 // ---- particles (instanced billboards) ----------------------------------------------------------

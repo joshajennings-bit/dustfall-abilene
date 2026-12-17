@@ -7,7 +7,7 @@ import { loadMap } from './map.js';
 import { buildCity, city, makeSignTexture } from './city.js';
 import { finalize, setCulling, blast, update as segUpdate, counts, rubbleStats, buildings, sState, ST, demolish, activate } from './segs.js';
 import { makeSegMaterial, makeSky, shared, SUN_DIR, HAZE, FOG_DENSITY } from './materials.js';
-import { buildVehicles, buildProps, vehicles, propsApi } from './things.js';
+import { buildVehicles, buildProps, vehicles, propsApi, cullVehicles, setVehicleCulling } from './things.js';
 import { initFX, fx } from './fx.js';
 import { audio } from './audio.js';
 import { player, input, initPlayer, updatePlayer, applyCamera, bindInput, knock, teleport } from './player.js';
@@ -106,6 +106,7 @@ const draw = { calls: 0, tris: 0 };
 let post = null;
 const drawStats = () => { draw.calls = renderer.info.render.calls; draw.tris = renderer.info.render.triangles; };
 function render() {
+  cullVehicles(camera);
   if (post) post.render(scene, camera, drawStats);
   else { renderer.render(scene, camera); drawStats(); }
   if (photo) return;
@@ -335,7 +336,7 @@ async function boot() {
     buildings: () => buildings.filter((b) => !b.parent).map((b) => ({ i: b.idx, name: b.name, x: b.cx, z: b.cz, h: b.totalHeight, F: b.F, rad: b.rad, type: b.style.type, lost: b.lost, segs: b.segs.length, collapsing: b.collapsing })),
     setView(x, y, z, yaw, pitch) { player.fly = true; teleport(x, y - player.eye, z); player.yaw = yaw; player.pitch = pitch; },
     activate,
-    culling(on) { setCulling(on); },
+    culling(on) { setCulling(on); setVehicleCulling(on); },
     post: () => post,
     rubble: rubbleStats,
     scaling: () => (drs ? { scale: drs.scale, tier: drs.tier, pixelRatio: renderer.getPixelRatio(), shadow: sun.shadow.mapSize.x, gpuTimer: !!gpuTimer, ...drs.stats } : { scale: renderer.getPixelRatio(), pixelRatio: renderer.getPixelRatio(), off: true }),

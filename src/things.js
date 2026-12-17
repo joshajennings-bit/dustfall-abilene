@@ -4,66 +4,20 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { G, CODE_VEH, CODE_PROP, GRP_WORLD, GRP_VEH, GRP_DEBRIS } from './ctx.js';
 import { rng, pointInPoly } from './util.js';
 import { city, onRoad, onRail, insideBuilding, nearIntersection, inContext } from './city.js';
-import { makeVehicleMaterial } from './materials.js';
+import { makeVehicleMaterial, makeContactShadowMaterial } from './materials.js';
+import { sedanGeo, pickupGeo, suvGeo } from './cars.js';
 
 const rnd = Math.random;
 const srgb = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
-function part(geo, id, x = 0, y = 0, z = 0) {
-  geo.translate(x, y, z);
-  geo.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(id), 1));
-  return geo;
-}
-function taper(geo, kx, kz) {
-  const p = geo.attributes.position;
-  for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) { p.setX(i, p.getX(i) * kx); p.setZ(i, p.getZ(i) * kz); }
-  return geo;
-}
-const wheel = (r, w) => { const g = new THREE.CylinderGeometry(r, r, w, 12); g.rotateZ(Math.PI / 2); return g; };
-
-function sedanGeo() {
-  const gs = [];
-  gs.push(part(new THREE.BoxGeometry(1.82, 0.52, 4.5, 3, 2, 8), 0, 0, 0.60, 0));
-  gs.push(part(taper(new THREE.BoxGeometry(1.64, 0.52, 2.4, 2, 2, 4), 0.86, 0.70), 1, 0, 1.12, -0.25));
-  gs.push(part(new THREE.BoxGeometry(1.40, 0.05, 1.62, 2, 1, 2), 0, 0, 1.395, -0.25));
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    gs.push(part(wheel(0.33, 0.24), 2, sx * 0.84, 0.33, sz * 1.42));
-    gs.push(part(wheel(0.17, 0.27), 3, sx * 0.84, 0.33, sz * 1.42));
-  }
-  for (const sz of [-1, 1]) gs.push(part(new THREE.BoxGeometry(1.86, 0.16, 0.14), 3, 0, 0.43, sz * 2.28));
-  for (const sx of [-1, 1]) {
-    gs.push(part(new THREE.BoxGeometry(0.36, 0.14, 0.06), 4, sx * 0.62, 0.70, 2.26));
-    gs.push(part(new THREE.BoxGeometry(0.36, 0.12, 0.06), 5, sx * 0.62, 0.72, -2.26));
-  }
-  return mergeGeometries(gs);
-}
-function pickupGeo() {
-  const gs = [];
-  gs.push(part(new THREE.BoxGeometry(1.96, 0.62, 5.4, 3, 2, 9), 0, 0, 0.80, 0));
-  gs.push(part(taper(new THREE.BoxGeometry(1.86, 0.74, 1.9, 2, 2, 3), 0.9, 0.84), 1, 0, 1.48, 0.55));
-  gs.push(part(new THREE.BoxGeometry(1.68, 0.06, 1.58, 2, 1, 2), 0, 0, 1.87, 0.55));
-  for (const sx of [-1, 1]) gs.push(part(new THREE.BoxGeometry(0.1, 0.30, 2.1, 1, 1, 3), 0, sx * 0.93, 1.26, -1.62));
-  gs.push(part(new THREE.BoxGeometry(1.96, 0.30, 0.1, 2, 1, 1), 0, 0, 1.26, -2.65));
-  gs.push(part(new THREE.BoxGeometry(1.76, 0.02, 2.1), 2, 0, 1.125, -1.6));
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    gs.push(part(wheel(0.42, 0.30), 2, sx * 0.9, 0.42, sz * 1.75));
-    gs.push(part(wheel(0.22, 0.33), 3, sx * 0.9, 0.42, sz * 1.75));
-  }
-  for (const sz of [-1, 1]) gs.push(part(new THREE.BoxGeometry(2.0, 0.2, 0.16), 3, 0, 0.6, sz * 2.74));
-  for (const sx of [-1, 1]) {
-    gs.push(part(new THREE.BoxGeometry(0.34, 0.18, 0.06), 4, sx * 0.7, 0.95, 2.71));
-    gs.push(part(new THREE.BoxGeometry(0.2, 0.3, 0.06), 5, sx * 0.86, 1.0, -2.71));
-  }
-  return mergeGeometries(gs);
-}
-
 // ------------------------------------------------------------------------------------------------
 // vehicles
 // ------------------------------------------------------------------------------------------------
 const VT = [
   { hx: 0.92, hy: 0.70, hz: 2.28, cy: 0.72 },
   { hx: 0.99, hy: 0.94, hz: 2.72, cy: 0.96 },
+  { hx: 0.94, hy: 0.85, hz: 2.30, cy: 0.87 },
 ];
-const PAINT = [[0.86, 0.86, 0.84], [0.60, 0.62, 0.64], [0.06, 0.06, 0.07], [0.56, 0.08, 0.07], [0.10, 0.22, 0.42], [0.64, 0.54, 0.40], [0.10, 0.25, 0.17], [0.30, 0.55, 0.55], [0.62, 0.31, 0.12], [0.80, 0.78, 0.70], [0.35, 0.36, 0.38]];
+const PAINT = [[0.90, 0.90, 0.88], [0.86, 0.86, 0.84], [0.62, 0.64, 0.66], [0.50, 0.52, 0.54], [0.24, 0.25, 0.27], [0.05, 0.05, 0.06], [0.05, 0.05, 0.06], [0.50, 0.06, 0.06], [0.08, 0.17, 0.36], [0.30, 0.38, 0.46], [0.16, 0.22, 0.19], [0.56, 0.50, 0.42]];
 const list = [];
 const meshes = [];
 const tq = new THREE.Quaternion(), tp = new THREE.Vector3(), ts = new THREE.Vector3(1, 1, 1), tm = new THREE.Matrix4(), to = new THREE.Vector3();
@@ -71,15 +25,44 @@ const tq = new THREE.Quaternion(), tp = new THREE.Vector3(), ts = new THREE.Vect
 function vehMatrix(v) {
   to.set(0, -VT[v.type].cy, 0).applyQuaternion(v.q);
   tp.set(v.x + to.x, v.y + to.y, v.z + to.z);
-  tm.compose(tp, v.q, ts);
-  const M = meshes[v.type];
-  M.setMatrixAt(v.idx, tm);
-  M.instanceMatrix.needsUpdate = true;
+  tm.compose(tp, v.q, ts).toArray(v.mat);
 }
-function vehAttr(v) {
-  const M = meshes[v.type], a = M.geometry.attributes.aDmg;
-  a.setXYZW(v.idx, v.dmg, v.burn, v.seed, v.heat);
-  a.needsUpdate = true;
+function vehAttr() {}   // damage state lives on the vehicle; cullVehicles packs it for whatever is drawn this frame
+
+// Cars are drawn from per-frame instance lists: only the ones whose body or shadow can be on screen, the near ones
+// with the full model and the rest with the light one.
+const FAR = 45;
+const UP = new THREE.Vector3(0, 1, 0), tsc = new THREE.Vector3();
+let under = null;
+const frustum = new THREE.Frustum(), pvm = new THREE.Matrix4(), sph = new THREE.Sphere();
+let cullOn = true;
+export function setVehicleCulling(on) { cullOn = on; }
+export function cullVehicles(camera) {
+  camera.updateMatrixWorld();
+  frustum.setFromProjectionMatrix(pvm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  for (const M of meshes) { M[0].count = 0; M[1].count = 0; }
+  under.count = 0;
+  const cp = camera.position;
+  for (const v of list) {
+    sph.center.set(v.x, v.y, v.z); sph.radius = 7 + v.y * 1.7;      // room for the shadow it throws
+    if (cullOn && !frustum.intersectsSphere(sph)) continue;
+    const dx = v.x - cp.x, dy = v.y - cp.y, dz = v.z - cp.z;
+    const im = meshes[v.type][dx * dx + dy * dy + dz * dz < FAR * FAR ? 0 : 1], k = im.count++, g = im.geometry.attributes;
+    im.instanceMatrix.array.set(v.mat, k * 16);
+    g.aDmg.setXYZW(k, v.dmg, v.burn, v.seed, v.heat);
+    g.aTint.setXYZ(k, v.lin[0], v.lin[1], v.lin[2]);
+    // contact shadow while the car stands on its wheels
+    const t = VT[v.type], q = v.q, upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+    if (upY > 0.9 && Math.abs(v.y - t.cy) < 0.3) {
+      tq.setFromAxisAngle(UP, Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)));
+      tm.compose(tp.set(v.x, v.y - t.cy + 0.03, v.z), tq, tsc.set(2 * t.hx + 0.9, 1, 2 * t.hz + 0.9));
+      under.setMatrixAt(under.count++, tm);
+    }
+  }
+  under.instanceMatrix.needsUpdate = true;
+  for (const M of meshes) for (const im of M) {
+    im.instanceMatrix.needsUpdate = true; im.geometry.attributes.aDmg.needsUpdate = true; im.geometry.attributes.aTint.needsUpdate = true;
+  }
 }
 function vehFixed(v) {
   const t = VT[v.type];
@@ -142,25 +125,35 @@ export function buildVehicles(scene) {
     if (list.length >= 170) break;
     if (!free(c[0], c[1])) continue;
     spots.push(c[0], c[1]);
-    const type = R() < 0.48 ? 1 : 0;
+    const tr = R(), type = tr < 0.30 ? 1 : tr < 0.66 ? 2 : 0;
     const v = { i: list.length, type, x: c[0], y: VT[type].cy, z: c[1], q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c[2]), dmg: 0, burn: 0, heat: 0, seed: R(), fuse: -1, exploded: false, after: 0, col: null, body: null, idx: 0, tint: PAINT[Math.floor(R() * PAINT.length)] };
     list.push(v);
   }
   const mat = makeVehicleMaterial();
-  [sedanGeo(), pickupGeo()].forEach((geo, type) => {
-    const mine = list.filter((v) => v.type === type);
-    const n = Math.max(mine.length, 1);
-    geo.setAttribute('aDmg', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4));
-    const tint = new Float32Array(n * 3);
-    mine.forEach((v, k) => { v.idx = k; const c = srgb(...v.tint); tint[k * 3] = c.r; tint[k * 3 + 1] = c.g; tint[k * 3 + 2] = c.b; });
-    geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(tint, 3));
-    geo.attributes.aDmg.setUsage(THREE.DynamicDrawUsage);
-    const im = new THREE.InstancedMesh(geo, mat, n);
-    im.count = mine.length;
-    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
-    meshes[type] = im;
-    scene.add(im);
+  for (const v of list) { const c = srgb(...v.tint); v.lin = [c.r, c.g, c.b]; v.mat = new Float32Array(16); }
+  const ug = new THREE.PlaneGeometry(1, 1); ug.rotateX(-Math.PI / 2);
+  under = new THREE.InstancedMesh(ug, makeContactShadowMaterial(), Math.max(list.length, 1));
+  under.count = 0; under.frustumCulled = false; under.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(under);
+  [sedanGeo, pickupGeo, suvGeo].forEach((make, type) => {
+    const n = Math.max(list.filter((v) => v.type === type).length, 1);
+    meshes[type] = [false, true].map((far) => {
+      const geo = make(far);
+      geo.setAttribute('aDmg', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage));
+      geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      // the measurements the paint shader needs to place lamps, grille and door seams (same for every car of a model)
+      for (const k of ['A', 'B', 'C']) {
+        const d = new Float32Array(n * 4);
+        for (let q = 0; q < n; q++) d.set(geo.userData.dims[k], q * 4);
+        geo.setAttribute('aDim' + k, new THREE.InstancedBufferAttribute(d, 4));
+      }
+      const im = new THREE.InstancedMesh(geo, mat, n);
+      im.count = 0;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false;
+      scene.add(im);
+      return im;
+    });
   });
   for (const v of list) { vehMatrix(v); vehAttr(v); vehFixed(v); }
   G.vehicles = vehicles;
