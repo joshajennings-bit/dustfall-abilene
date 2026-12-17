@@ -92,7 +92,7 @@ vec3 sAlbedo; float sRough; float sBump; vec3 sEmis; float sAO;
 bool fb(float f,float bit){return mod(floor(f/bit+0.001),2.0)>0.5;}
 float det2(vec2 p){vec2 q=p/vec2(0.22,0.078);vec2 fw=fwidth(q);return 1.0-smoothstep(0.10,0.42,max(fw.x,fw.y));}
 // 1 while a periodic pattern (phase in cycles) is resolvable, fading to 0 before it can alias into moire
-float aaf(float ph){return 1.0-smoothstep(0.22,0.55,fwidth(ph));}
+float aaf(float ph){return 1.0-smoothstep(0.14,0.38,fwidth(ph));}
 float detN(vec2 p,float scale){vec2 fw=fwidth(p*scale);return 1.0-smoothstep(0.25,0.9,max(fw.x,fw.y));}
 
 vec3 brickTex(vec2 p,vec3 base,float seed,float dt,out float h){
@@ -505,6 +505,21 @@ void segSurface(){
       sEmis=panel*(1.-tx)*(1.-border)*1.25 + S3(1.0,0.2,0.1)*border*5.0*(0.85+0.15*sin(uTime*9.+a*40.));
       sRough=0.4;
     }
+  } else if(kind==12){
+    // ---- projecting facade trim: sills, lintels, belt courses, tower piers
+    float a=abs(n.x)>0.5?lp.z:lp.x;
+    vec2 g=vec2(vUVo.x+a,y0+lp.y+sz.y*0.5);
+    vec3 c;
+    if(fb(fl,1.)) c=limestone(g,seed);
+    else if(fb(fl,4.)) c=concreteTex(g)*1.05;
+    else c=vTint*(0.9+0.2*vnoise(g*9.));
+    if(abs(n.z)>0.5){
+      if(fb(fl,2.)){ float vj=step(0.12,fract((lp.x+sz.x*0.5)/0.115)); c*=0.8+0.2*vj*detN(lp.xy,8.7); }
+      if(fb(fl,8.)){ float flute=cos(lp.x*48.)*aaf(lp.x*7.64); c*=0.93+0.07*flute; sBump=0.012*flute; }
+    }
+    c*=mix(0.80,1.10,fbm(g*0.28+seed*20.));
+    float streak=fbm(vec2(g.x*2.6,g.y*0.22)+seed*7.); c*=mix(1.0,0.84,smoothstep(0.52,0.82,streak));
+    sAlbedo=c; sRough=0.88;
   } else {
     // ---- rooftop mechanical unit / painted metal
     float a=abs(n.x)>0.5?lp.z:lp.x;

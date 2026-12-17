@@ -7,13 +7,13 @@ import * as THREE from 'three';
 import { G, GRP_WORLD, GRP_DEBRIS } from './ctx.js';
 import { qRot } from './util.js';
 
-export const T = { WALL: 0, PILLAR: 1, SLAB: 2, CORNICE: 3, CHUNK: 4, CHUNKC: 5, TILE: 6, AWNING: 7, CONTEXT: 8, SIGN: 9, MARQUEE: 10, METAL: 11 };
+export const T = { WALL: 0, PILLAR: 1, SLAB: 2, CORNICE: 3, CHUNK: 4, CHUNKC: 5, TILE: 6, AWNING: 7, CONTEXT: 8, SIGN: 9, MARQUEE: 10, METAL: 11, TRIM: 12 };
 export const ST = { STATIC: 0, DYN: 1, GHOST: 2, FROZEN: 3, DEAD: 4 };
 export const MAX_DYN = 800;
 export const CHUNK_CAP = 24000;
 const CHUNK_RUN = 2000;   // rubble slots per render batch
 export const CAP = 150000 + CHUNK_CAP;
-const HP = [60, 150, 95, 16, 1, 1, 16, 6, 1e9, 45, 70, 22];
+const HP = [60, 150, 95, 16, 1, 1, 16, 6, 1e9, 45, 70, 22, 12];
 const PW = 5; // pillar structural weight (wall panel = 1)
 const BRIDGE = 2; // masonry can arch over a gap this many slots from a supported column
 const SLAB_SPAN = 2;
@@ -181,7 +181,7 @@ function setSeg(id, o) {
   const t = o.tint;
   sTint[id * 3] = t[0]; sTint[id * 3 + 1] = t[1]; sTint[id * 3 + 2] = t[2];
   sBit[id] = 0; sHits[id] = 0;
-  sGlass[id] = -1; sPend[id] = 0; sDeps[id] = undefined; sNoCol[id] = sType[id] === T.AWNING ? 1 : 0; sCol[id] = null; sBody[id] = null; sIdx[id] = -1; sCell[id] = -1;
+  sGlass[id] = -1; sPend[id] = 0; sDeps[id] = undefined; sNoCol[id] = sType[id] === T.AWNING || sType[id] === T.TRIM ? 1 : 0; sCol[id] = null; sBody[id] = null; sIdx[id] = -1; sCell[id] = -1;
 }
 export function addDep(host, dep) {
   if (host < 0 || dep < 0) return;
@@ -517,6 +517,11 @@ function rubbleOf(id) {
   tint[0] = sTint[p]; tint[1] = sTint[p + 1]; tint[2] = sTint[p + 2];
   rub.style = 0;
   if (t === T.CHUNK || t === T.CHUNKC) { rub.type = t; rub.style = st; }
+  else if (t === T.TRIM) {
+    // facade trim: dressed stone unless it is a painted or brick piece (flag 1 = stone)
+    rub.type = T.CHUNKC; rub.style = 1;
+    if (sInfo[id * 4 + 2] & 1) { tint[0] = LIME[0]; tint[1] = LIME[1]; tint[2] = LIME[2]; }
+  }
   else if (t === T.SLAB || t === T.CONTEXT || t === T.METAL || (t === T.PILLAR && (sInfo[id * 4 + 2] & 256))) rub.type = T.CHUNKC;
   else if ((t === T.WALL || t === T.PILLAR) && (st === 1 || st === 2)) {
     rub.type = T.CHUNKC; rub.style = 1;
@@ -619,6 +624,14 @@ function releaseDeps(id, vx, vy, vz) {
   for (let i = 0; i < d.length; i++) {
     const c = d[i];
     if (sState[c] !== ST.STATIC) continue;
+    if (sType[c] === T.TRIM) {
+      // sills, lintels and piers come away with the wall they are fixed to and drop as loose pieces; in a full
+      // collapse most are simply lost in the falling mass
+      const B = sBld[c] >= 0 ? buildings[sBld[c]] : null;
+      if (B && B.collapsing && rnd() < 0.6) { kill(c); continue; }
+      makeGhost(c, vx * 0.6 + (rnd() - 0.5) * 1.5, vy * 0.6, vz * 0.6 + (rnd() - 0.5) * 1.5, (rnd() - 0.5) * 4, (rnd() - 0.5) * 4, (rnd() - 0.5) * 4);
+      continue;
+    }
     releaseDeps(c, vx, vy, vz);
     if (sBld[c] >= 0) { buildings[sBld[c]].lost++; G.stats.segsDestroyed++; }
     makeDynamic(c, vx * 0.6 + (rnd() - 0.5), vy * 0.6, vz * 0.6 + (rnd() - 0.5), (rnd() - 0.5) * 3, (rnd() - 0.5) * 3, (rnd() - 0.5) * 3);
@@ -863,6 +876,7 @@ export function blast(x, y, z, R, P) {
       else makeDynamic(id, vx * 0.8, vy * 0.8 + 2, vz * 0.8, rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 4);
       continue;
     }
+    if (type === T.TRIM) { fracture(id, vx, vy, vz, 4 * pk + 2, true, 0.35); continue; }
     releaseDeps(id, vx, vy, vz);
     onGone(id, x, y, z);
     sUV[id * 4 + 2] = Math.min(1, 0.35 + f * 0.6); markA(id);
@@ -1050,7 +1064,7 @@ function land(id, gy) {
   if (G.fx && rnd() < 0.35) G.fx.dust(x, gy + 0.5, z, 3 + rnd() * 3, 0.9);
   if (G.audio && rnd() < 0.12) G.audio.rubble(x, gy, z, 0.45);
   listRemove(ghosts, id);
-  if (sType[id] <= T.SLAB && rnd() < 0.72) {
+  if ((sType[id] <= T.SLAB && rnd() < 0.72) || sType[id] === T.TRIM) {
     // it breaks up where it lands: slabs and blocks of mixed sizes lying around the impact, grit thrown outward
     const R = rubbleOf(id), type = R.type, style = R.style, tint = [R.tint[0], R.tint[1], R.tint[2]];
     const far = farFromCamera(x, z, 160);
@@ -1079,7 +1093,7 @@ function land(id, gy) {
   flatQuat(q, sx, sy, sz, 0.45);
   sPos[p + 1] = gy + rnd() * 0.25;
   sState[id] = ST.FROZEN;
-  sNoCol[id] = nearPlayer(id, 1.5) ? 1 : 0;
+  sNoCol[id] = nearPlayer(id, 1.5) || sType[id] === T.TRIM ? 1 : 0;
   gridAdd(id);
   writeMatrix(id);
 }

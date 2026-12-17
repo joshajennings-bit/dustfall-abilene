@@ -258,12 +258,13 @@ async function boot() {
   shadowBase = parseInt(params.get('shadow')) || 4096;
   sun.shadow.mapSize.set(shadowBase, shadowBase);
   sun.shadow.camera.near = 50; sun.shadow.camera.far = 2200;
+  sun.shadow.radius = 2.2;   // wider filter: softer shadow edges
   sunTarget = new THREE.Object3D();
   scene.add(sunTarget); sun.target = sunTarget; scene.add(sun);
   // cool sky fill from the side away from the sun: gives shaded walls some form and lets their relief read
   const fill = new THREE.DirectionalLight(new THREE.Color().setRGB(0.80, 0.86, 1.0, THREE.SRGBColorSpace), 0.5);
   fill.position.set(0.62, 0.50, -0.60); scene.add(fill);
-  scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.80, 0.85, 0.96, THREE.SRGBColorSpace), new THREE.Color().setRGB(0.86, 0.66, 0.46, THREE.SRGBColorSpace), 2.5));
+  scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.80, 0.85, 0.96, THREE.SRGBColorSpace), new THREE.Color().setRGB(0.66, 0.52, 0.38, THREE.SRGBColorSpace), 2.5));
 
   setStatus('Loading physics engine…');
   await RAPIER.init();

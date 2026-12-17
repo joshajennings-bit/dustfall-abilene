@@ -45,7 +45,9 @@ Buildings are drawn as one batch each and skipped when they are off screen.
 
 The scene is drawn once into a multisampled HDR target. `src/post.js` then adds half-resolution ambient occlusion
 computed from the depth buffer, bloom from a small mip chain (so fire, sparks, lamps and sun glints glow), and a final
-pass that tone-maps, grades the colour and adds a light vignette. Everything else is procedural shading: brick,
+pass that tone-maps, grades the colour and adds a light vignette. Facades have real relief: window sills, lintels,
+keystones, belt courses, storefront cornices and the towers' piers are separate boxes standing proud of the wall, so
+they catch the sun, cast shadows and break off with the wall they hang on. Everything else is procedural shading: brick,
 stone, glass, asphalt, sky and smoke are all computed in GLSL.
 
 ## Building

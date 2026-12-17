@@ -455,7 +455,7 @@ function finishGlass(scene) {
 // ---------------------------------------------------------------------------------------------------
 // building generator
 // ---------------------------------------------------------------------------------------------------
-const TH = 0.38, PROT = 0.06;
+const TH = 0.38, PROT = 0.14;
 
 function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
   const n = poly.length;
@@ -489,14 +489,22 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
     E.push({ a, b, L, ex: (b[0] - a[0]) / L, ez: (b[1] - a[1]) / L, nx: (b[1] - a[1]) / L, nz: -(b[0] - a[0]) / L });
   }
   const slots = [];
+  // how far piers stand proud of a face: nothing on party walls (they would poke into the neighbour and fight its
+  // faces for the same pixels), and a touch different per building so abutting fronts are never coplanar
+  const protB = PROT + ((B.idx * 0.6180339) % 1 - 0.5) * 0.03;
+  const prot = (i) => (cls[i] === 2 ? -0.02 : protB);
   let perim = 0;
   for (let i = 0; i < n; i++) {
     const e = E[i], ep = E[(i + n - 1) % n];
     const dot = ep.nx * e.nx + ep.nz * e.nz;
-    const k = (ps / 2 - PROT) / Math.max(1 + dot, 0.35);
-    slots.push({ P: 1, corner: 1, x: e.a[0] - (ep.nx + e.nx) * k, z: e.a[1] - (ep.nz + e.nz) * k, yaw: Math.atan2(e.nx, e.nz), w: ps, nx: e.nx, nz: e.nz, cls: Math.min(cls[i], cls[(i + n - 1) % n]), s: perim, edge: i });
-    const s0 = ps - PROT - 0.02;
-    const usable = e.L - 2 * s0;
+    // the pier stands proud of each street face by that face's projection, and stays inside a party wall
+    const pa = ps / 2 - prot((i + n - 1) % n), pb = ps / 2 - prot(i), det = 1 - dot * dot;
+    let ka, kb;
+    if (det > 0.25) { ka = (pa - pb * dot) / det; kb = (pb - pa * dot) / det; }
+    else ka = kb = Math.max(pa, pb) / Math.max(1 + dot, 0.35);
+    slots.push({ P: 1, corner: 1, x: e.a[0] - ep.nx * ka - e.nx * kb, z: e.a[1] - ep.nz * ka - e.nz * kb, yaw: Math.atan2(e.nx, e.nz), w: ps, nx: e.nx, nz: e.nz, cls: Math.min(cls[i], cls[(i + n - 1) % n]), s: perim, edge: i });
+    const s0 = ps - prot((i + n - 1) % n) - 0.02;
+    const usable = e.L - s0 - (ps - prot((i + 1) % n) - 0.02);
     if (usable >= 0.7) {
       const nb = usable > 13 ? Math.max(1, Math.round(usable / 10.5)) : 1;
       const bay = (usable - (nb - 1) * ps) / nb;
@@ -506,11 +514,11 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
         const pw = bay / np;
         for (let p = 0; p < np; p++) {
           const sc = start + (p + 0.5) * pw;
-          slots.push({ P: 0, x: e.a[0] + e.ex * sc - e.nx * TH / 2, z: e.a[1] + e.ez * sc - e.nz * TH / 2, yaw: Math.atan2(e.nx, e.nz), w: pw, nx: e.nx, nz: e.nz, cls: cls[i], s: perim + sc, edge: i, k: slots.length });
+          slots.push({ P: 0, x: e.a[0] + e.ex * sc - e.nx * TH / 2, z: e.a[1] + e.ez * sc - e.nz * TH / 2, yaw: Math.atan2(e.nx, e.nz), w: pw, nx: e.nx, nz: e.nz, cls: cls[i], s: perim + sc, edge: i, k: slots.length, first: p === 0, last: p === np - 1 });
         }
         if (kb < nb - 1) {
           const sc = start + bay + ps / 2;
-          slots.push({ P: 1, corner: 0, x: e.a[0] + e.ex * sc - e.nx * (ps / 2 - PROT), z: e.a[1] + e.ez * sc - e.nz * (ps / 2 - PROT), yaw: Math.atan2(e.nx, e.nz), w: ps, nx: e.nx, nz: e.nz, cls: cls[i], s: perim + sc, edge: i });
+          slots.push({ P: 1, corner: 0, x: e.a[0] + e.ex * sc - e.nx * (ps / 2 - prot(i)), z: e.a[1] + e.ez * sc - e.nz * (ps / 2 - prot(i)), yaw: Math.atan2(e.nx, e.nz), w: ps, nx: e.nx, nz: e.nz, cls: cls[i], s: perim + sc, edge: i });
         }
       }
     }
@@ -521,6 +529,50 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
   slots.forEach((s, j) => { B.ringW[j] = s.P ? 5 : 1; B.ringX[j] = s.x; B.ringZ[j] = s.z; });
   const archBits = st.arch * 2;
   const isTall = st.type === 1;
+  // Projecting trim: a real box standing proud of wall panel `host`, covering panel-local u0..u1 (metres along the
+  // wall) and v0..v1 (above the panel's foot), `d` deep. It hangs on the panel and comes away with it.
+  // fl: 1 dressed stone, 2 soldier-course joints, 4 concrete, 8 fluted
+  const headStone = st.type !== 0 || (seed * 7.31) % 1 >= 0.42;
+  const dark = [st.tint[0] * 0.6, st.tint[1] * 0.6, st.tint[2] * 0.6];
+  const trim = (host, s, f, y0, u0, u1, v0, v1, d, fl, tint) => {
+    if (u1 - u0 < 0.08 || v1 - v0 < 0.04) return;
+    const uc = (u0 + u1) / 2 - s.w / 2, o = TH / 2 + d / 2 - 0.02;
+    const id = addSeg({ type: T.TRIM, bld: B.idx, floor: f, x: s.x + s.nz * uc + s.nx * o, y: y0 + (v0 + v1) / 2, z: s.z - s.nx * uc + s.nz * o, q: qYaw(s.yaw), sx: u1 - u0, sy: v1 - v0, sz: d + 0.04, style: st.type, flags: fl, seed, u0: -s.s + uc, y0: y0 + v0, tint: tint || st.tint });
+    addDep(host, id);
+  };
+  const addTrims = (host, s, f, y0, h, flags, win, top) => {
+    const w = s.w, party = flags & 64, store = flags & 8;
+    if (party) return;
+    if (st.type === 1) {
+      // tower: limestone piers between the window bays, a sill under each window
+      const ph = top ? h - 1.5 : h;
+      if (s.last) trim(host, s, f, y0, 0, 0.46, 0, ph, 0.16, 1 | 8);
+      else trim(host, s, f, y0, -0.46, 0.46, 0, ph, 0.16, 1 | 8);
+      if (s.first) trim(host, s, f, y0, w - 0.46, w, 0, ph, 0.16, 1 | 8);
+      if (win && !store) trim(host, s, f, y0, 0.46, w - 0.46, win[1] - 0.07, win[1], 0.09, 1);
+      return;
+    }
+    if (st.type === 2) {
+      if (win && !store) {
+        // painted surround standing proud of the stucco: sill, head and jambs
+        const fc = [st.tint[0] * 0.66, st.tint[1] * 0.66, st.tint[2] * 0.66];
+        const a = win[0] - win[2], b = win[0] + win[2], y1 = win[1] + win[3];
+        trim(host, s, f, y0, a - 0.14, b + 0.14, win[1] - 0.10, win[1], 0.10, 0, fc);
+        trim(host, s, f, y0, a - 0.10, b + 0.10, y1, y1 + 0.10, 0.06, 0, fc);
+        trim(host, s, f, y0, a - 0.10, a, win[1], y1, 0.06, 0, fc);
+        trim(host, s, f, y0, b, b + 0.10, win[1], y1, 0.06, 0, fc);
+      }
+      if (top) trim(host, s, f, y0, 0, w, h - 0.14, h, 0.07, 4);
+      return;
+    }
+    if (flags & 32) trim(host, s, f, y0, 0, w, 0, 0.2, 0.07, 1);
+    if (!win) return;
+    const cx = win[0], yb = win[1], hw = win[2], wh = win[3], arch = (flags >> 1) & 3;
+    if (store) { trim(host, s, f, y0, 0, w, yb + wh + 0.82, yb + wh + 0.93, 0.15, 1); return; }
+    trim(host, s, f, y0, cx - hw - 0.14, cx + hw + 0.14, yb - 0.15, yb, 0.11, 1);
+    if (arch === 0) trim(host, s, f, y0, cx - hw - 0.17, cx + hw + 0.17, yb + wh, yb + wh + 0.25, 0.07, headStone ? 1 : 2, headStone ? null : dark);
+    else trim(host, s, f, y0, cx - 0.12, cx + 0.12, yb + wh - 0.05, yb + wh + 0.32, 0.11, 1);
+  };
   const topRing = [];
   const groundPanels = [];
   for (let f = 0; f < F; f++) {
@@ -553,6 +605,7 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
         if (st.belt && f >= 1) flags |= 32;
         const id = add({ type: T.WALL, floor: f, x: s.x, y: y0 + h / 2, z: s.z, q: qYaw(s.yaw), sx: s.w, sy: h, sz: TH, style: st.type, flags, seed, u0: -s.s, y0, win, tint: st.tint });
         ring[j] = id;
+        if (id >= 0) addTrims(id, s, f, y0, h, flags, win, top);
         if (win && id >= 0) {
           const off = TH / 2 - 0.2;
           addGlass(id, s.x + s.nx * off, y0 + win[1] + win[3] / 2, s.z + s.nz * off, s.yaw, win[2] * 2, win[3], gtype, R());
@@ -565,14 +618,15 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
   }
   // ---- cornice on the parapet ----
   if (st.cornice) {
-    const cy = B.topY - 0.5;
+    const cj = ((B.idx * 0.7548777) % 1 - 0.5) * 0.05;   // per building, so neighbouring cornices never share a plane
+    const cy = B.topY - 0.5 + cj;
     const ct = [st.tint[0] * 0.5 + 0.3, st.tint[1] * 0.5 + 0.28, st.tint[2] * 0.5 + 0.22];
     for (let j = 0; j < nS; j++) {
       const s = slots[j], host = B.ring[F - 1][j];
       let id;
-      if (s.P && s.corner) id = add({ type: T.CORNICE, floor: F - 1, x: s.x, y: cy, z: s.z, q: qYaw(s.yaw), sx: ps + 0.74, sy: 0.46, sz: ps + 0.74, seed, u0: -s.s, tint: ct });
+      if (s.P && s.corner) id = add({ type: T.CORNICE, floor: F - 1, x: s.x, y: cy, z: s.z, q: qYaw(s.yaw), sx: ps + 0.74 + cj, sy: 0.46, sz: ps + 0.74 + cj, seed, u0: -s.s, tint: ct });
       else {
-        const o = (s.P ? ps / 2 - PROT : TH / 2) + 0.21;
+        const o = (s.P ? ps / 2 - prot(s.edge) : TH / 2) + 0.21 + cj * 0.5;
         id = add({ type: T.CORNICE, floor: F - 1, x: s.x + s.nx * o, y: cy, z: s.z + s.nz * o, q: qYaw(s.yaw), sx: s.w, sy: 0.42, sz: 0.42, seed, u0: -s.s, tint: ct });
       }
       addDep(host, id);
