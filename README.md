@@ -47,8 +47,11 @@ The scene is drawn once into a multisampled HDR target. `src/post.js` then adds 
 computed from the depth buffer, bloom from a small mip chain (so fire, sparks, lamps and sun glints glow), and a final
 pass that tone-maps, grades the colour and adds a light vignette. Facades have real relief: window sills, lintels,
 keystones, belt courses, storefront cornices and the towers' piers are separate boxes standing proud of the wall, so
-they catch the sun, cast shadows and break off with the wall they hang on. Everything else is procedural shading: brick,
-stone, glass, asphalt, sky and smoke are all computed in GLSL.
+they catch the sun, cast shadows and break off with the wall they hang on. Windows are single flat panes whose shader
+traces a small room behind the glass (shelves and counters in shops, plain rooms upstairs, a few with a lamp on),
+reflects the sky and the skyline, and lets the sun fall on the floor inside when the pane is in sunlight; no extra
+geometry is involved. Everything else is procedural shading too: brick, stone, asphalt, sky and smoke are all computed
+in GLSL.
 
 ## Building
 

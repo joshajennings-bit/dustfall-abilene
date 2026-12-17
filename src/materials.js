@@ -103,62 +103,188 @@ export function makeSky() {
 }
 
 // ---- window glass (instanced quads sitting in the wall recess) -----------------------------------
+// Each pane shows a room behind it (interior mapping: the view ray is intersected with a box in the pane's own
+// frame, so the room has parallax), reflects the sky and the block opposite, and is shaded by the window recess.
 export function makeGlassMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: { uSunDir: shared.uSunDir, uHaze: shared.uHaze, uFogColor: shared.uFogColor, uFogDensity: shared.uFogDensity, uTime: shared.uTime },
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
-      attribute vec4 aG; // width, height, type, seed
-      varying vec2 vUv; varying vec3 vWN; varying vec3 vWP; varying vec4 vG;
+      attribute vec4 aG; // width, height, type, seed (+1 when the pane gets direct sun)
+      varying vec2 vUv; varying vec3 vWN; varying vec3 vWT; varying vec3 vWP; flat varying vec4 vG; flat varying float vFac;   // per pane: must not pick up interpolation noise, the hashes amplify it
       void main(){
         vUv=uv; vG=aG;
         vec4 wp=instanceMatrix*vec4(position,1.0);
-        vWP=wp.xyz; vWN=normalize(mat3(instanceMatrix)*vec3(0.,0.,1.));
+        vWP=wp.xyz; vWN=normalize(mat3(instanceMatrix)*vec3(0.,0.,1.)); vWT=normalize(mat3(instanceMatrix)*vec3(1.,0.,0.));
+        // one value per facade plane: every pane of a wall shares its sash colour
+        vFac=fract(sin(floor(dot(instanceMatrix[3].xyz,vWN)*0.5+0.25)*12.9898+vWN.x*37.7+vWN.z*17.3)*43758.5453);
         gl_Position=projectionMatrix*viewMatrix*wp;
       }`,
     fragmentShader:
       NOISE + SKYFN + FOGFN + /* glsl */ `
-      varying vec2 vUv; varying vec3 vWN; varying vec3 vWP; varying vec4 vG;
+      varying vec2 vUv; varying vec3 vWN; varying vec3 vWT; varying vec3 vWP; flat varying vec4 vG; flat varying float vFac;   // per pane: must not pick up interpolation noise, the hashes amplify it
+      const vec3 SUNC=vec3(1.0,0.80,0.58)*1.65;      // sunlit surface: albedo * SUNC
+      const vec3 SKYC=vec3(0.80,0.85,0.96);
       float BAR(float d,float w,float px){ float we=max(w,px*0.65); return (1.-smoothstep(we-px*0.5,we+px*0.5,d))*clamp(w/we,0.45,1.); }
+      float inRect(vec2 q,vec2 a,vec2 b){ vec2 e=min(q-a,b-q); return smoothstep(-0.02,0.03,min(e.x,e.y)); }
+      // what a pane reflects: sky, a skyline of blocks across the street, the street itself
+      vec3 envRefl(vec3 R){
+        vec3 c=skyCol(normalize(vec3(R.x,max(R.y,0.02),R.z)));
+        float az=atan(R.z,R.x);
+        float fa=az*7.+0.6*sin(az*3.); float cell=floor(fa); float cf=smoothstep(0.,0.18,fract(fa));
+        float hh=mix(hash11((cell-1.)*1.31+4.),hash11(cell*1.31+4.),cf);
+        float top=0.05+0.30*hh*hh+step(0.86,hh)*0.34;
+        float lit=smoothstep(0.15,-0.3,dot(normalize(R.xz+1e-4),normalize(uSunDir.xz)));
+        vec3 wallc=mix(S3(0.52,0.28,0.20),S3(0.76,0.64,0.47),step(0.5,hash11(cell*2.7+1.)));
+        float rows=0.82+0.18*step(0.35,fract(R.y*26.));
+        c=mix(c,wallc*mix(0.16,0.70,lit)*rows,smoothstep(top+0.05,top-0.05,R.y)*0.8);
+        c=mix(c,mix(S3(0.20,0.20,0.23),S3(0.55,0.50,0.43),lit*0.6),smoothstep(0.04,-0.08,R.y));
+        return c;
+      }
+      // the room behind the pane. p: point on the glass (metres), d: view ray in the pane's frame (z into the room),
+      // sT: direction to the sun in the same frame (z pointing out of the window)
+      vec3 room(vec2 p,vec3 d,vec3 sT,float sunlit,float seed,float type,float lod,float blindY){
+        bool shop=type>0.5&&type<1.5;
+        float r1=hash11(seed*17.3), r2=hash11(seed*41.7), r3=hash11(seed*73.1);
+        vec2 a=shop?vec2(-1.2,-0.10):vec2(-0.7-0.9*r1,type>1.5?-1.0:-0.95);
+        vec2 b=shop?vec2(vG.x+1.2,vG.y+0.75):vec2(vG.x+0.7+0.9*r2,vG.y+0.55);
+        float D=shop?5.5+3.5*r3:3.0+2.6*r3;
+        d.z=max(d.z,0.03);
+        float tx=abs(d.x)>1e-4?((d.x>0.?b.x:a.x)-p.x)/d.x:1e9;
+        float ty=abs(d.y)>1e-4?((d.y>0.?b.y:a.y)-p.y)/d.y:1e9;
+        float tz=D/d.z;
+        float t=min(tx,min(ty,tz));
+        vec3 h=vec3(p,0.)+d*t;
+        float lamp=shop?step(0.30,r1):step(0.88,hash11(seed*29.1));   // lights on
+        // palette
+        vec3 wallc=r2<0.25?S3(0.72,0.68,0.58):r2<0.5?S3(0.61,0.64,0.59):r2<0.75?S3(0.68,0.62,0.55):S3(0.61,0.64,0.67);
+        vec3 alb; vec3 nrm; vec3 emis=vec3(0.);
+        if(tz<=tx&&tz<=ty){
+          nrm=vec3(0.,0.,-1.); alb=wallc;
+          float fy=h.y-a.y;
+          if(shop){
+            // shelving stacked with goods
+            float row=fy/0.44, col=h.x/0.21;
+            float board=smoothstep(0.10,0.06,fract(row));
+            float gh=hash21(vec2(floor(col),floor(row))+seed*7.);
+            vec3 goods=mix(mix(S3(0.55,0.33,0.24),S3(0.36,0.42,0.44),step(0.5,gh)),S3(0.70,0.62,0.44),step(0.78,gh));
+            goods=mix(goods,S3(0.46,0.38,0.29),0.35)*(0.75+0.5*hash21(vec2(floor(col)*1.3,floor(row)*2.1)+seed));
+            float fill=step(fract(row),0.25+0.6*hash21(vec2(floor(col)+3.,floor(row))+seed*3.))*step(0.08,fract(col));
+            vec3 sh=mix(S3(0.20,0.14,0.10),goods,fill*lod);
+            sh=mix(sh,S3(0.30,0.20,0.13),max(board,(1.-lod)*0.4));
+            alb=mix(sh,S3(0.34,0.23,0.15),step(fy,1.0)*step(h.x,a.x+(b.x-a.x)*0.6));   // counter front
+          } else {
+            alb=mix(alb,alb*0.62,step(fy,0.95));                                              // wainscot
+            float dx=h.x-(a.x+0.5+(b.x-a.x-1.9)*r1);
+            float door=step(0.,dx)*step(dx,0.9)*step(fy,2.05);
+            alb=mix(alb,S3(0.34,0.23,0.15)*(0.8+0.2*step(0.12,abs(fract(vec2(dx/0.9,fy/1.02)).x-0.5))),door*step(0.5,r3)*lod);
+            vec2 pc=vec2(h.x-(a.x+(b.x-a.x)*(0.25+0.5*r2)),fy-1.65);
+            float pic=step(abs(pc.x),0.34)*step(abs(pc.y),0.26)*step(r3,0.5);
+            alb=mix(alb,mix(S3(0.36,0.28,0.18),S3(0.50,0.52,0.46),step(abs(pc.x),0.29)*step(abs(pc.y),0.21)),pic*lod);
+          }
+        } else if(tx<=ty){
+          nrm=vec3(d.x>0.?-1.:1.,0.,0.); alb=wallc*0.92;
+          float fy=h.y-a.y;
+          if(shop){ float board=smoothstep(0.10,0.06,fract(fy/0.44))*lod; alb=mix(alb*0.8,S3(0.30,0.20,0.13),board*0.6); }
+          else alb=mix(alb,alb*0.62,step(fy,0.95));
+        } else if(d.y>0.){
+          nrm=vec3(0.,-1.,0.); alb=S3(0.80,0.78,0.72);
+          // ceiling lamps
+          vec2 lc=shop?(fract(vec2(h.x,h.z)/vec2(1.9,1.7)+0.5)-0.5)*vec2(1.9,1.7):vec2(h.x-0.5*(a.x+b.x),h.z-0.5*D);
+          float ld=length(lc);
+          emis=vec3(1.0,0.82,0.55)*lamp*(smoothstep(0.26,0.14,ld)*3.0+0.22/(1.+ld*ld*6.));
+        } else {
+          nrm=vec3(0.,1.,0.);
+          if(shop){ vec2 tq=vec2(h.x,h.z)/0.33; vec2 tl=floor(tq); float ck=mod(tl.x+tl.y,2.); float fl=lod*(1.-smoothstep(0.2,0.5,max(fwidth(tq.x),fwidth(tq.y)))); alb=mix(S3(0.43,0.41,0.37),mix(S3(0.36,0.34,0.31),S3(0.50,0.48,0.43),ck),fl); }
+          else { float pl=fract(h.x/0.13); alb=mix(S3(0.34,0.22,0.13),S3(0.42,0.29,0.17),hash11(floor(h.x/0.13)+seed*50.))*mix(1.,0.85+0.15*smoothstep(0.,0.1,pl),lod*(1.-smoothstep(0.2,0.5,fwidth(h.x/0.13)))); }
+        }
+        // daylight falls off with depth; lamps fill the room warmly
+        float day=0.07+0.50*exp(-h.z*(shop?0.30:0.45))*(0.6+0.4*max(-nrm.z,max(nrm.y,0.3)));
+        vec3 light=SKYC*day*(shop?0.85:1.0)+vec3(1.0,0.74,0.42)*lamp*(shop?0.24:0.42);
+        // the patch of sun that comes in through the opening
+        if(sunlit>0.5&&sT.z>0.04){
+          vec2 q=h.xy+sT.xy*((h.z+0.2)/sT.z);
+          float sp=inRect(q,vec2(0.),vec2(vG.x,min(vG.y,blindY)))*max(dot(nrm,vec3(sT.xy,-sT.z)),0.);
+          light+=SUNC*sp;
+        }
+        vec3 c=alb*light+emis;
+        // window display: goods and dress forms standing just behind a shop pane
+        if(shop){
+          float ti=0.55/d.z; vec3 hi=vec3(p,0.)+d*ti;
+          float cw=0.66; float ci=floor(hi.x/cw); float fx=(fract(hi.x/cw)-0.5)*cw;
+          float q1=hash21(vec2(ci,seed*91.)), q2=hash21(vec2(ci,seed*37.+3.)), q3=hash21(vec2(ci,seed*11.+7.));
+          float iy=hi.y+0.10;
+          float m=0.; vec3 ic=vec3(0.5);
+          if(q1>0.72){
+            // dress form on a stand
+            float torso=step(length(vec2(fx/0.19,(iy-1.18)/0.36)),1.)+step(abs(fx),0.07)*step(1.45,iy)*step(iy,1.62);
+            float pole=step(abs(fx),0.02)*step(iy,0.9)+step(abs(fx),0.17)*step(iy,0.05);
+            m=min(torso+pole,1.);
+            ic=torso>0.5?mix(S3(0.46,0.30,0.24),S3(0.32,0.35,0.39),step(0.5,q2)):S3(0.16,0.13,0.11);
+          } else if(q1>0.22){
+            // stacked boxes and tins
+            float hgt=0.30+0.80*q2, wid=0.15+0.12*q3;
+            float tier=floor(iy/0.21);
+            float wv=wid*(0.75+0.25*hash21(vec2(tier,ci+seed*5.)));
+            m=step(abs(fx),wv)*step(0.,iy)*step(iy,hgt);
+            float tc=hash21(vec2(tier*3.1,ci*1.7+seed*13.));
+            ic=mix(mix(S3(0.60,0.51,0.36),S3(0.50,0.33,0.25),step(0.45,tc)),S3(0.36,0.41,0.39),step(0.75,tc));
+            ic*=mix(1.,0.72+0.28*smoothstep(0.,0.03,fract(iy/0.21)*0.21),lod);
+          }
+          float sunI=(sunlit>0.5&&sT.z>0.04)?inRect(hi.xy+sT.xy*((0.55+0.2)/sT.z),vec2(0.),vec2(vG.x,vG.y))*sT.z:0.;
+          vec3 il=SKYC*0.50+vec3(1.0,0.74,0.42)*lamp*0.30+SUNC*sunI;
+          float ilod=1.-smoothstep(0.04,0.16,fwidth(hi.x)+fwidth(hi.y));
+          if(ti<t&&hi.x>a.x&&hi.x<b.x) c=mix(c,ic*il,m*ilod);
+        }
+        return c;
+      }
       void main(){
         vec3 V=normalize(cameraPosition-vWP);
-        vec3 N=vWN; if(dot(N,V)<0.) N=-N;
-        vec2 p=vUv*vG.xy; float seed=vG.w; float type=vG.z;
-        vec3 Nw=normalize(N+0.02*vec3(vnoise(p*2.3+seed*50.)-.5,vnoise(p*2.9+seed*20.)-.5,vnoise(p*2.1+seed*9.)-.5));
-        vec3 R=reflect(-V,Nw);
-        vec3 refl=skyCol(R);
-        // low reflections pick up the street and the block opposite rather than open sky
-        refl=mix(refl,S3(0.40,0.33,0.27),smoothstep(type>0.5?0.34:0.16,type>0.5?0.06:-0.04,R.y)*0.85);
-        if(R.y<0.) refl=mix(refl,S3(0.26,0.23,0.20),smoothstep(0.,-0.25,R.y));
-        float fres=mix(0.14,1.0,pow(1.-max(dot(Nw,V),0.),4.));
-        // interior: dark, with drawn blinds / lit rooms on some panes
-        vec3 inter=S3(0.10,0.10,0.11)*(0.6+0.6*vnoise(p*0.7+seed*13.));
-        float blind=step(0.55,hash11(seed*71.3));
-        float bl=step(vUv.y,1.0)*step(1.0-0.35-0.5*hash11(seed*13.7),vUv.y)*blind;
-        float slat=0.75+0.25*step(0.5,fract(p.y/0.06));
-        inter=mix(inter,S3(0.72,0.66,0.52)*slat*0.5,bl*step(type,0.5));
-        float lit=step(0.90,hash11(seed*29.1));
-        inter+=S3(1.0,0.72,0.38)*0.55*lit*(0.6+0.4*vnoise(p*1.3));
-        if(type>0.5&&type<1.5){
-          // shop window: hint of displays
-          float disp=smoothstep(0.55,0.0,vUv.y)*vnoise(vec2(p.x*1.7+seed*9.,p.y*2.5));
-          inter+=mix(S3(0.55,0.42,0.28),S3(0.30,0.40,0.45),hash11(seed*3.))*disp*0.5;
+        vec3 N=normalize(vWN), T=normalize(vWT);
+        bool back=dot(N,V)<0.;
+        vec2 p=vUv*vG.xy; float sunlit=floor(vG.w+0.001); float seed=fract(vG.w); float type=vG.z;
+        vec3 Nf=back?-N:N;
+        vec3 Nw=normalize(Nf+0.02*vec3(vnoise(p*2.3+seed*50.)-.5,vnoise(p*2.9+seed*20.)-.5,vnoise(p*2.1+seed*9.)-.5));
+        vec3 R=reflect(-V,Nf);
+        vec2 px=fwidth(p);
+        float lod=1.-smoothstep(0.02,0.10,max(px.x,px.y));
+        // sun in the pane's frame, and how much of it reaches this point past the 20 cm window recess
+        vec3 sT=vec3(dot(uSunDir,T),uSunDir.y,dot(uSunDir,N));
+        float direct=0.;
+        if(sunlit>0.5&&sT.z>0.04&&!back) direct=inRect(p+sT.xy*(0.20/sT.z),vec2(0.),vG.xy);
+        // drawn blinds (upper-floor sashes only)
+        float blind=step(0.55,hash11(seed*71.3))*step(type,0.5);
+        float blindY=blind>0.5?vG.y*(1.0-0.35-0.5*hash11(seed*13.7)):1e3;
+        vec3 inter;
+        if(back){
+          // from inside the building: daylight outside
+          inter=mix(uHaze,skyCol(normalize(vec3(-V.x,0.25,-V.z))),0.5)*0.6;
+        } else {
+          vec3 d=vec3(-dot(V,T),-V.y,dot(V,N));
+          inter=room(p,d,sT,sunlit,seed,type,lod,blindY);
+          float sy=p.y/0.06, sw=fwidth(sy);                    // slats fade to their average before they can alias
+          float slat=mix(0.86,0.72+0.28*smoothstep(0.5-sw,0.5+sw,abs(fract(sy)-0.5)*2.),1.-smoothstep(0.25,0.55,sw));
+          vec3 bc=S3(0.74,0.68,0.54)*slat*(SKYC*0.42+SUNC*direct*sT.z*0.8);
+          inter=mix(inter,bc,smoothstep(-0.5,0.5,(p.y-blindY)/max(fwidth(p.y),1e-4)));
         }
-        refl=min(refl,vec3(0.60,0.56,0.49));                   // the sun's halo must not blank a whole pane
-        vec3 col=mix(inter,refl,fres);
-        vec3 Rg=reflect(-V,normalize(N+0.05*vec3(vnoise(p*3.1+seed*50.)-.5,vnoise(p*3.7+seed*20.)-.5,vnoise(p*2.7+seed*9.)-.5)));
-        col+=vec3(1.0,0.86,0.62)*pow(max(dot(Rg,uSunDir),0.),420.)*2.2;
+        vec3 refl=envRefl(R);
+        refl=min(refl,vec3(0.62,0.58,0.52));                   // the sun's halo must not blank a whole pane
+        float fres=mix(0.12,1.0,pow(1.-max(dot(Nw,V),0.),4.));
+        vec3 col=mix(inter*0.9,refl,fres);
+        if(sunlit>0.5){
+          vec3 Rg=reflect(-V,normalize(Nf+0.05*vec3(vnoise(p*3.1+seed*50.)-.5,vnoise(p*3.7+seed*20.)-.5,vnoise(p*2.7+seed*9.)-.5)));
+          col+=vec3(1.0,0.86,0.62)*pow(max(dot(Rg,uSunDir),0.),420.)*2.2;
+        }
         // sash / mullions
         // bars keep at least ~1.3 px of width (and fade instead) so distant mullions do not break into dashes
-        float bw=0.055; float fr=0.; vec2 px=fwidth(p);
+        float bw=0.055; float fr=0.;
         vec2 e=min(p,vG.xy-p); fr=max(BAR(e.x,bw,px.x),BAR(e.y,bw,px.y));
         if(type<0.5){ fr=max(fr,BAR(abs(p.y-vG.y*0.5),0.03,px.y)); fr=max(fr,BAR(abs(p.x-vG.x*0.5),0.018,px.x)*step(vG.x,1.9)); }
         else if(type<1.5){ fr=max(fr,BAR(abs(p.y-min(2.25,vG.y*0.75)),0.035,px.y)); float nm=max(1.,floor(vG.x/1.5)); fr=max(fr,BAR(vG.x/nm*0.5-abs(fract(p.x/vG.x*nm)-0.5)*vG.x/nm,0.025,px.x)); }
         else { float nm=max(2.,floor(vG.x/0.9)); fr=max(fr,BAR(vG.x/nm*0.5-abs(fract(p.x/vG.x*nm)-0.5)*vG.x/nm,0.02,px.x)); fr=max(fr,BAR(abs(p.y-vG.y*0.62),0.025,px.y)); }
-        vec3 frameC=mix(S3(0.12,0.16,0.13),S3(0.78,0.75,0.68),step(0.6,hash11(floor(seed*8.)*1.7)));
+        vec3 frameC=mix(S3(0.12,0.16,0.13),S3(0.78,0.75,0.68),step(0.6,vFac));
         if(type>0.5) frameC=S3(0.33,0.32,0.30);
-        float nl=max(dot(N,uSunDir),0.);
-        col=mix(col,frameC*(0.70+0.60*nl),fr);
+        col=mix(col,frameC*(SKYC*0.45+SUNC*direct*max(sT.z,0.)),fr);
         col=applyFog(col,length(vWP-cameraPosition));
         gl_FragColor=vec4(col,1.0);
         #include <tonemapping_fragment>

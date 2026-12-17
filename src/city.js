@@ -4,7 +4,7 @@ import { G, MAP_EXT, CODE_GROUND, GRP_WORLD } from './ctx.js';
 import { rng, hashInt, clamp, polyArea, polyCentroid, pointInPoly, distSeg, simplifyRing, qYaw, qMul, qAxis } from './util.js';
 import { RADIUS } from './map.js';
 import { T, addSeg, addDep, setGlass, buildings } from './segs.js';
-import { makeGroundMaterial, makeGlassMaterial } from './materials.js';
+import { makeGroundMaterial, makeGlassMaterial, SUN_DIR } from './materials.js';
 
 const lin = (r, g, b) => { const c = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); return [c.r, c.g, c.b]; };
 const ROADW = { motorway: 16, trunk: 16, primary: 15, secondary: 14, tertiary: 13, residential: 11, unclassified: 11, living_street: 9, service: 5.5, pedestrian: 6, track: 4 };
@@ -422,6 +422,19 @@ function addGlass(host, x, y, z, yaw, w, h, type, seed) {
 }
 function finishGlass(scene) {
   const n = glassA.length / 4;
+  // Which panes get direct sun: walk from each pane towards the sun over the building footprints. A lit pane gets
+  // +1 on its seed; the shader then lets the sun into the room and onto the sash, and draws the glint.
+  for (let gi = 0; gi < n; gi++) {
+    const o = gi * 16, nx = glassM[o + 8], nz = glassM[o + 10];
+    if (nx * SUN_DIR.x + nz * SUN_DIR.z < 0.05) continue;
+    const x = glassM[o + 12] + nx * 0.7, y = glassM[o + 13], z = glassM[o + 14] + nz * 0.7;
+    let lit = 1;
+    for (let t = 2; t < 170; t += 2.5) {
+      const b = insideBuilding(x + SUN_DIR.x * t, z + SUN_DIR.z * t);
+      if (b && (b.topY || 0) > y + SUN_DIR.y * t) { lit = 0; break; }
+    }
+    glassA[gi * 4 + 3] += lit;
+  }
   const g = new THREE.PlaneGeometry(1, 1);
   g.setAttribute('aG', new THREE.InstancedBufferAttribute(new Float32Array(glassA), 4));
   const im = new THREE.InstancedMesh(g, makeGlassMaterial(), Math.max(n, 1));
@@ -479,6 +492,7 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
   for (let f = 0; f < F; f++) { floorY.push(yy); const h = f === 0 && !parent ? st.groundH : st.floorH; floorH.push(h); yy += h; }
   const roofY = baseY + yy;
   B.height = yy + st.parapet; B.topY = roofY + st.parapet;
+  src.topY = Math.max(src.topY || 0, B.topY);   // for sun tests against the footprint
   const ps = st.ps;
 
   // ---- perimeter slots (corner pillars, bay pillars, wall panels) ----
