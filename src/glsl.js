@@ -416,9 +416,9 @@ void segSurface(){
     vec2 q=abs(n.x)>0.5?lp.zy:(abs(n.y)>0.5?lp.xz:lp.xy);
     q+=seed*23.;
     vec3 c=concreteTex(q*1.4);
-    float agg=step(0.82,hash21(floor(q*28.)))*detN(q,28.); c=mix(c,c*0.6,agg);
-    float bar=smoothstep(0.012,0.0,abs(fract(q.x/0.33)-0.5)*0.33)*step(0.6,fract(seed*7.)); c=mix(c,S3(0.30,0.15,0.09),bar*0.7);
-    sAlbedo=c*mix(vec3(1.0),vTint*1.6,0.25); sRough=0.95;
+    float agg=step(0.88,hash21(floor(q*28.)))*detN(q,28.); c=mix(c,c*0.8,agg);
+    float bar=smoothstep(0.012,0.0,abs(fract(q.x/0.33)-0.5)*0.33)*step(0.6,fract(seed*7.))*(style==1?0.:1.); c=mix(c,S3(0.30,0.15,0.09),bar*0.7);
+    sAlbedo=c*mix(vec3(1.0),vTint*1.6,style==1?0.9:0.25); sRough=0.95;   // style 1: stone / stucco in the facade colour
   } else if(kind==6){
     // ---- terracotta barrel roof tile (Spanish Revival)
     if(n.y>0.5){

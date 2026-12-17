@@ -1,6 +1,8 @@
 // Destructible segment store: every structural piece of every building is one instanced box.
 // States: STATIC (fixed collider, costs nothing to simulate) -> DYN (pooled rigid body, max 800)
 //         -> FROZEN (rubble at rest, fixed collider again) / GHOST (cheap kinematic fall for overflow) / DEAD.
+// Breaking a segment yields pieces of every size: slabs and blocks (rigid bodies while the pool has room) and
+// "bits", light rubble that flies, bounces and comes to rest without ever owning a rigid body.
 import * as THREE from 'three';
 import { G, GRP_WORLD, GRP_DEBRIS } from './ctx.js';
 import { qRot } from './util.js';
@@ -8,7 +10,8 @@ import { qRot } from './util.js';
 export const T = { WALL: 0, PILLAR: 1, SLAB: 2, CORNICE: 3, CHUNK: 4, CHUNKC: 5, TILE: 6, AWNING: 7, CONTEXT: 8, SIGN: 9, MARQUEE: 10, METAL: 11 };
 export const ST = { STATIC: 0, DYN: 1, GHOST: 2, FROZEN: 3, DEAD: 4 };
 export const MAX_DYN = 800;
-export const CHUNK_CAP = 5000;
+export const CHUNK_CAP = 24000;
+const CHUNK_RUN = 2000;   // rubble slots per render batch
 export const CAP = 150000 + CHUNK_CAP;
 const HP = [60, 150, 95, 16, 1, 1, 16, 6, 1e9, 45, 70, 22];
 const PW = 5; // pillar structural weight (wall panel = 1)
@@ -34,6 +37,8 @@ const sPend = new Uint8Array(CAP);
 const sIdx = new Int32Array(CAP).fill(-1); // index in dyn / ghost list
 const sCell = new Int32Array(CAP).fill(-1);
 const sCol = new Array(CAP);
+const sBit = new Uint8Array(CAP);   // 1: light rubble. Never a rigid body: flies and bounces as a ghost, rests without a collider
+const sHits = new Uint8Array(CAP);  // bits: bounces so far. Rigid pieces: 1 once a hard knock has shed its grit
 const sNoCol = new Uint8Array(CAP); // 1: never gets a fixed collider (awnings, rubble that settled on the player, loose chunks)
 const sBody = new Array(CAP);
 const sDeps = new Array(CAP);
@@ -55,7 +60,7 @@ const batches = [];
 let segBatch = null;          // id -> batch index
 const dirtyBatches = [];
 let culling = true;
-let chunkBatch = null;
+const chunkBatches = [];
 const dirtyB = new Set();
 const rnd = Math.random;
 const tv = [0, 0, 0];
@@ -175,6 +180,7 @@ function setSeg(id, o) {
   sWin[id * 4] = w ? w[0] : 0; sWin[id * 4 + 1] = w ? w[1] : 0; sWin[id * 4 + 2] = w ? w[2] : 0; sWin[id * 4 + 3] = w ? w[3] : 0;
   const t = o.tint;
   sTint[id * 3] = t[0]; sTint[id * 3 + 1] = t[1]; sTint[id * 3 + 2] = t[2];
+  sBit[id] = 0; sHits[id] = 0;
   sGlass[id] = -1; sPend[id] = 0; sDeps[id] = undefined; sNoCol[id] = sType[id] === T.AWNING ? 1 : 0; sCol[id] = null; sBody[id] = null; sIdx[id] = -1; sCell[id] = -1;
 }
 export function addDep(host, dep) {
@@ -287,6 +293,21 @@ function fitBounds(b) {
   s.radius = 0.5 * Math.hypot(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0);
 }
 
+// Recompute a batch's bounds from the pieces in it (they only ever grow otherwise).
+function refitBounds(b) {
+  b.x0 = b.y0 = b.z0 = 1e9; b.x1 = b.y1 = b.z1 = -1e9;
+  for (let id = b.a; id < b.e; id++) {
+    if (sState[id] === ST.DEAD) continue;
+    const p = id * 3, r = 0.5 * Math.hypot(sSize[p], sSize[p + 1], sSize[p + 2]);
+    const x = sPos[p], y = sPos[p + 1], z = sPos[p + 2];
+    if (x - r < b.x0) b.x0 = x - r; if (x + r > b.x1) b.x1 = x + r;
+    if (y - r < b.y0) b.y0 = y - r; if (y + r > b.y1) b.y1 = y + r;
+    if (z - r < b.z0) b.z0 = z - r; if (z + r > b.z1) b.z1 = z + r;
+  }
+  if (b.x1 < b.x0) b.mesh.boundingSphere.radius = 0;
+  fitBounds(b);
+}
+
 // Build GPU buffers + fixed colliders once the whole city has been generated.
 export function finalize(scene, material) {
   nBase = nSegs;
@@ -298,11 +319,14 @@ export function finalize(scene, material) {
     batches.push(makeBatch(base, material, a, e, true));
     for (let id = a; id < e; id++) segBatch[id] = bi;
   }
-  // loose rubble chunks can appear anywhere: one batch that is never culled
-  const cb = batches.length;
-  batches.push(chunkBatch = makeBatch(base, material, nBase, total, false));
-  chunkBatch.mesh.count = 0;
-  for (let id = nBase; id < total; id++) segBatch[id] = cb;
+  // loose rubble: a ring of slots, drawn in runs. A run is filled within a short time, so mostly in one place.
+  for (let a = nBase; a < total; a += CHUNK_RUN) {
+    const e = Math.min(a + CHUNK_RUN, total), bi = batches.length;
+    const b = makeBatch(base, material, a, e, true);
+    b.mesh.count = 0;
+    batches.push(b); chunkBatches.push(b);
+    for (let id = a; id < e; id++) segBatch[id] = bi;
+  }
   for (let id = 0; id < nBase; id++) {
     writeMatrix(id);
     gridAdd(id);
@@ -388,7 +412,7 @@ function makeGhost(id, vx, vy, vz, wx, wy, wz) {
   const p = id * 3;
   sVel[p] = vx; sVel[p + 1] = vy; sVel[p + 2] = vz;
   sAng[p] = wx; sAng[p + 1] = wy; sAng[p + 2] = wz;
-  sBorn[id] = G.time;
+  sBorn[id] = G.time; sHits[id] = 0;
 }
 function nearPlayer(id, m) {
   const pp = G.playerPos;
@@ -412,11 +436,17 @@ function freeze(id) {
   writeMatrix(id);
 }
 
-function allocChunk(type, x, y, z, q, sx, sy, sz, tint, seed) {
-  const id = nBase + (chunkNext++ % CHUNK_CAP);
-  if (chunkNext <= CHUNK_CAP) chunkBatch.mesh.count = chunkNext;   // draw only the slots that have ever been used
+function allocChunk(type, x, y, z, q, sx, sy, sz, tint, seed, style) {
+  const slot = chunkNext++ % CHUNK_CAP, id = nBase + slot;
+  const run = (slot / CHUNK_RUN) | 0, cb = chunkBatches[run];
+  if (slot % CHUNK_RUN === 0) {
+    // the ring has moved on to the next run: the one just filled holds one stretch of time, usually one place,
+    // so shrink its bounds back to what is in it now
+    refitBounds(chunkBatches[(run + chunkBatches.length - 1) % chunkBatches.length]);
+  }
+  if (chunkNext <= CHUNK_CAP) cb.mesh.count = slot - run * CHUNK_RUN + 1;   // draw only the slots that have ever been used
   if (sState[id] !== ST.DEAD) kill(id);
-  setSeg(id, { type, bld: -1, floor: 0, x, y, z, q, sx, sy, sz, tint, seed, style: 0, flags: 0 });
+  setSeg(id, { type, bld: -1, floor: 0, x, y, z, q, sx, sy, sz, tint, seed, style: style || 0, flags: 0 });
   markA(id);
   return id;
 }
@@ -429,28 +459,146 @@ function shatterGlass(id, bx, by, bz) {
   if (G.glass) G.glass.shatter(gi, bx, by, bz);
 }
 
-// Break a segment into rubble chunks (flying rigid bodies while the pool allows, ghosts otherwise).
-const tq = [0, 0, 0, 1];
-function fracture(id, vx, vy, vz, spread, ghostOnly) {
-  const p = id * 3, q = id * 4;
-  const sx = sSize[p], sy = sSize[p + 1], sz = sSize[p + 2];
-  const nx = sx > 2.0 ? 2 : 1, ny = sy > 2.0 ? 2 : 1, nz = sz > 2.0 ? 2 : 1;
-  tq[0] = sQuat[q]; tq[1] = sQuat[q + 1]; tq[2] = sQuat[q + 2]; tq[3] = sQuat[q + 3];
-  const type = sType[id] === T.SLAB || sType[id] === T.CONTEXT || sType[id] === T.METAL ? T.CHUNKC : T.CHUNK;
-  const tint = [sTint[p], sTint[p + 1], sTint[p + 2]];
-  const px = sPos[p], py = sPos[p + 1], pz = sPos[p + 2];
-  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) {
-    if (nx * ny * nz > 2 && rnd() < 0.18) continue; // some of it is simply pulverised
-    const cx = (sx / nx) * (0.55 + rnd() * 0.38), cy = (sy / ny) * (0.55 + rnd() * 0.38), cz = Math.max((sz / nz) * (0.6 + rnd() * 0.4), 0.14);
-    qRot(tq, ((i + 0.5) / nx - 0.5) * sx, ((j + 0.5) / ny - 0.5) * sy, ((k + 0.5) / nz - 0.5) * sz, tv);
-    const c = allocChunk(type, px + tv[0], py + tv[1], pz + tv[2], tq.slice(), cx, Math.max(cy, 0.14), cz, tint, rnd());
-    const jx = (rnd() - 0.5) * spread, jy = (rnd() - 0.3) * spread, jz = (rnd() - 0.5) * spread;
-    const w = spread * 0.6 + 1;
-    if (ghostOnly) makeGhost(c, vx + jx, vy + jy, vz + jz, (rnd() - 0.5) * w, (rnd() - 0.5) * w, (rnd() - 0.5) * w);
-    else makeDynamic(c, vx + jx, vy + jy, vz + jz, (rnd() - 0.5) * w, (rnd() - 0.5) * w, (rnd() - 0.5) * w);
+// ---- breaking things up --------------------------------------------------------------------------------
+// Shatter pattern: cut a box into up to `n` boxes by repeated off-centre cuts across the longest edge of a piece.
+// Cutting the largest piece less than half the time leaves a few big slabs among many small blocks, instead of
+// an even grid. Result: `cut` holds (centre xyz, size xyz) per piece in the box's own frame; returns the count.
+const CUT_MAX = 28;
+const cut = new Float32Array(6 * CUT_MAX);
+function shatterPattern(sx, sy, sz, n, minEdge) {
+  cut[0] = 0; cut[1] = 0; cut[2] = 0; cut[3] = sx; cut[4] = sy; cut[5] = sz;
+  let m = 1;
+  n = Math.min(n, CUT_MAX);
+  for (let guard = n * 3; m < n && guard > 0; guard--) {
+    let pick = 0;
+    if (rnd() < 0.42) { let bv = -1; for (let i = 0; i < m; i++) { const v = cut[i * 6 + 3] * cut[i * 6 + 4] * cut[i * 6 + 5]; if (v > bv) { bv = v; pick = i; } } }
+    else pick = (rnd() * m) | 0;
+    const o = pick * 6;
+    let ax = 0;
+    if (cut[o + 4] > cut[o + 3 + ax]) ax = 1;
+    if (cut[o + 5] > cut[o + 3 + ax]) ax = 2;
+    const L = cut[o + 3 + ax];
+    if (L < minEdge) continue;
+    const a = L * (0.24 + rnd() * 0.52), b2 = L - a, c = cut[o + ax], d = m * 6;
+    cut.copyWithin(d, o, o + 6);
+    cut[o + ax] = c - L / 2 + a / 2; cut[o + 3 + ax] = a;
+    cut[d + ax] = c + L / 2 - b2 / 2; cut[d + 3 + ax] = b2;
+    m++;
+  }
+  return m;
+}
+const rq = [0, 0, 0, 1];
+function randQuat(o) {
+  const u = rnd(), a = rnd() * 6.2832, b = rnd() * 6.2832, s1 = Math.sqrt(1 - u), s2 = Math.sqrt(u);
+  o[0] = s1 * Math.sin(a); o[1] = s1 * Math.cos(a); o[2] = s2 * Math.sin(b); o[3] = s2 * Math.cos(b);
+  return o;
+}
+// Orientation for a box at rest: thinnest side up, random heading, a little tilt.
+function flatQuat(q, sx, sy, sz, tiltMax) {
+  const yaw = rnd() * 6.283, tilt = (rnd() - 0.5) * tiltMax;
+  let bx = 0, by = 0, bz = 0, bw = 1;
+  if (sz <= sx && sz <= sy) { bx = -Math.SQRT1_2; bw = Math.SQRT1_2; } // thin z -> up
+  else if (sx <= sy && sx <= sz) { bz = Math.SQRT1_2; bw = Math.SQRT1_2; } // thin x -> up
+  const hy = Math.sin(yaw / 2), cy2 = Math.cos(yaw / 2), ht = Math.sin(tilt / 2), ct = Math.cos(tilt / 2);
+  // q = yaw * tiltX * base
+  const ax = cy2 * ht, ay = hy * ct, az = -hy * ht, aw = cy2 * ct;
+  sQuat[q] = aw * bx + ax * bw + ay * bz - az * by;
+  sQuat[q + 1] = aw * by - ax * bz + ay * bw + az * bx;
+  sQuat[q + 2] = aw * bz + ax * by - ay * bx + az * bw;
+  sQuat[q + 3] = aw * bw - ax * bx - ay * by - az * bz;
+}
+// What a segment's rubble is made of: brick (CHUNK), or stone / concrete (CHUNKC; style 1 = it carries the facade
+// colour, for limestone and painted stucco walls). Fills `rub`.
+const LIME = [0.58, 0.5, 0.36];
+const rub = { type: 0, style: 0, tint: [0, 0, 0] };
+function rubbleOf(id) {
+  const t = sType[id], p = id * 3, st = sInfo[id * 4 + 1];
+  const tint = rub.tint;
+  tint[0] = sTint[p]; tint[1] = sTint[p + 1]; tint[2] = sTint[p + 2];
+  rub.style = 0;
+  if (t === T.CHUNK || t === T.CHUNKC) { rub.type = t; rub.style = st; }
+  else if (t === T.SLAB || t === T.CONTEXT || t === T.METAL || (t === T.PILLAR && (sInfo[id * 4 + 2] & 256))) rub.type = T.CHUNKC;
+  else if ((t === T.WALL || t === T.PILLAR) && (st === 1 || st === 2)) {
+    rub.type = T.CHUNKC; rub.style = 1;
+    if (st === 1) { tint[0] = LIME[0]; tint[1] = LIME[1]; tint[2] = LIME[2]; }
+  } else rub.type = T.CHUNK;
+  return rub;
+}
+// Per-piece colour: lighter or darker, and some pieces dusted grey.
+const tt = [0, 0, 0];
+function pieceTint(t) {
+  const k = 0.76 + rnd() * 0.32, d = rnd() < 0.3 ? rnd() * 0.45 : 0;
+  tt[0] = (t[0] * (1 - d) + 0.4 * d) * k; tt[1] = (t[1] * (1 - d) + 0.36 * d) * k; tt[2] = (t[2] * (1 - d) + 0.3 * d) * k;
+  return tt;
+}
+const farFromCamera = (x, z, d) => { const c = G.camera && G.camera.position; return c ? Math.hypot(x - c.x, z - c.z) > d : false; };
+
+// Grit: `n` small bits thrown from random points of a box (half extents hx,hy,hz in the frame of `tq`). Sizes follow
+// a power law, so most are pebbles and a few are fist- to head-sized. A token bucket keeps a big collapse from
+// flooding the rubble ring.
+let gritBudget = 3000;
+function grit(type, style, px, py, pz, hx, hy, hz, n, tint, vx, vy, vz, spread) {
+  n = Math.min(n, gritBudget | 0);
+  gritBudget -= n;
+  for (let i = 0; i < n; i++) {
+    qRot(tq, (rnd() * 2 - 1) * hx, (rnd() * 2 - 1) * hy, (rnd() * 2 - 1) * hz, tv);
+    const s = Math.min(0.5, 0.11 / Math.pow(1 - rnd() * 0.97, 0.6));
+    const k = 0.35 + rnd() * 0.75;   // grit is light: air drag keeps it slower and lower than the blocks
+    const c = allocChunk(type, px + tv[0], py + tv[1], pz + tv[2], randQuat(rq), s * (0.6 + rnd() * 0.8), s * (0.45 + rnd() * 0.6), s * (0.6 + rnd() * 0.8), pieceTint(tint), rnd(), style);
+    sBit[c] = 1;
+    makeGhost(c, vx * k + (rnd() - 0.5) * spread, Math.min(vy * k + (rnd() - 0.3) * spread, 11), vz * k + (rnd() - 0.5) * spread, (rnd() - 0.5) * 16, (rnd() - 0.5) * 16, (rnd() - 0.5) * 16);
     writeMatrix(c);
   }
-  kill(id);
+}
+
+// Break a segment apart. `fine` 0..1 sets how far the break-up goes: near 0 a few big slabs, near 1 many blocks of
+// every size plus a spray of grit. Pieces fly as rigid bodies while the pool allows; the small ones, and everything
+// once the pool is busy, fly as light bouncing bits.
+const RIGID_FRAGS = 400;
+const tq = [0, 0, 0, 1];
+function fracture(id, vx, vy, vz, spread, ghostOnly, fine) {
+  if (fine === undefined) fine = 0.5;
+  const p = id * 3, q = id * 4;
+  const sx = sSize[p], sy = sSize[p + 1], sz = sSize[p + 2];
+  tq[0] = sQuat[q]; tq[1] = sQuat[q + 1]; tq[2] = sQuat[q + 2]; tq[3] = sQuat[q + 3];
+  const R = rubbleOf(id), type = R.type, style = R.style, tint = [R.tint[0], R.tint[1], R.tint[2]];
+  const px = sPos[p], py = sPos[p + 1], pz = sPos[p + 2];
+  kill(id);   // free it now: allocating pieces below may recycle this very slot
+  const far = farFromCamera(px, pz, 150);
+  const volK = Math.min(1.7, Math.max(0.55, Math.cbrt(sx * sy * sz) / 0.95));
+  let n = Math.round((2 + fine * 10) * volK);
+  n = Math.max(sx > 0.6 || sy > 0.6 || sz > 0.6 ? 2 : 1, Math.min(n, far ? 3 : 22));
+  const m = shatterPattern(sx, sy, sz, n, 0.5);
+  for (let i = 0; i < m; i++) {
+    const o = i * 6;
+    const md = Math.max(cut[o + 3], cut[o + 4], cut[o + 5]);
+    const small = md < 0.75;
+    qRot(tq, cut[o], cut[o + 1], cut[o + 2], tv);
+    const x = px + tv[0], y = py + tv[1], z = pz + tv[2];
+    // part of every break is simply crushed: those pieces leave nothing but grit
+    if (m > 2 && rnd() < (small ? 0.28 : 0.07) + fine * 0.12) {
+      if (!far) grit(type, style, x, y, z, cut[o + 3] * 0.4, cut[o + 4] * 0.4, cut[o + 5] * 0.4, 2 + ((rnd() * 3) | 0), tint, vx, vy, vz, spread);
+      continue;
+    }
+    const cx = Math.max(cut[o + 3] * (0.8 + rnd() * 0.17), 0.1), cy = Math.max(cut[o + 4] * (0.8 + rnd() * 0.17), 0.1), cz = Math.max(cut[o + 5] * (0.85 + rnd() * 0.15), 0.1);
+    // a brick wall also sheds some plaster and concrete
+    const plain = type === T.CHUNK && rnd() < 0.16;
+    const c = allocChunk(plain ? T.CHUNKC : type, x, y, z, tq, cx, cy, cz, pieceTint(tint), rnd(), plain ? 0 : style);
+    // small pieces are thrown harder and scatter wider than slabs
+    const kick = small ? 1.1 : md > 1.6 ? 0.8 : 1;
+    const k = kick * (0.8 + rnd() * 0.4), sp = spread * kick;
+    const ux = vx * k + (rnd() - 0.5) * sp, uy = vy * k + (rnd() - 0.3) * sp, uz = vz * k + (rnd() - 0.5) * sp;
+    const w = (spread * 0.6 + 1) * (small ? 2.2 : 1);
+    const wx = (rnd() - 0.5) * w, wy = (rnd() - 0.5) * w, wz = (rnd() - 0.5) * w;
+    // rigid bodies are what costs: blocks get one while the pool is under half full, small pieces only when it is nearly empty
+    const rigid = !ghostOnly && (md >= 0.55 ? dyn.length < RIGID_FRAGS : md >= 0.3 && dyn.length < 120);
+    if (!rigid || !makeDynamic(c, ux, uy, uz, wx, wy, wz)) {
+      if (md < 1.1) sBit[c] = 1;
+      if (sState[c] !== ST.GHOST) makeGhost(c, ux, uy, uz, wx, wy, wz);
+    }
+    writeMatrix(c);
+  }
+  if (!far) grit(type, style, px, py, pz, sx * 0.5, sy * 0.5, sz * 0.5, Math.round((4 + fine * 14) * volK), tint, vx, vy, vz, spread);
 }
 
 // Called whenever a segment stops being part of the standing structure.
@@ -488,6 +636,7 @@ function wakeAbove(id) {
     const o = l[i];
     if (sState[o] !== ST.FROZEN || sPend[o]) continue;
     const op = o * 3;
+    if (sBit[o] && sPos[op + 1] < pileAt(sPos[op], sPos[op + 2]) + 0.6) continue;   // grit already on the ground
     if (sPos[op + 1] < y - 0.4 || sPos[op + 1] > top + 5) continue;
     if (Math.abs(sPos[op] - x) > r || Math.abs(sPos[op + 2] - z) > r) continue;
     if (sPos[op + 1] < 0.9 && pileAt(sPos[op], sPos[op + 2]) < 0.3 && sPos[op + 1] < y) continue;
@@ -541,7 +690,7 @@ function doRelease(id, mode) {
   if (st === ST.STATIC) {
     releaseDeps(id, vx, vy, vz);
     onGone(id, x, y - 3, z);
-  } else wakeAbove(id);
+  } else if (!sBit[id]) wakeAbove(id);
   if (wantDyn) makeDynamic(id, vx, vy, vz, wx, wy, wz);
   else makeGhost(id, vx, vy - 1, vz, wx, wy, wz);
   if (st === ST.STATIC && G.fx) {
@@ -701,8 +850,16 @@ export function blast(x, y, z, R, P) {
     const type = sType[id];
     if (st === ST.FROZEN) {
       wakeAbove(id);
+      if (sBit[id]) {
+        // loose grit is thrown again, or vaporised next to the charge
+        if (d < R * 0.18 && rnd() < 0.4) { kill(id); continue; }
+        const k = 0.5 + rnd() * 0.9;
+        makeGhost(id, vx * k, Math.abs(vy) * k * 0.7 + 2 + rnd() * 4, vz * k, rnd() * 16 - 8, rnd() * 16 - 8, rnd() * 16 - 8);
+        continue;
+      }
       if (sNoCol[id] && d > R * 0.4) makeGhost(id, vx * 0.4, Math.abs(vy) * 0.5 + 2, vz * 0.4, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2);
       else if (d < R * 0.25 && rnd() < 0.5) { if (G.fx) G.fx.dust(sPos[p], sPos[p + 1], sPos[p + 2], 2, 0.8); kill(id); }
+      else if (d < R * 0.55 && (type <= T.SLAB || type === T.CHUNK || type === T.CHUNKC) && Math.max(sSize[p], sSize[p + 1], sSize[p + 2]) > 0.9) fracture(id, vx * 0.8, vy * 0.8 + 2, vz * 0.8, 4 * pk + 2, false, 0.5);   // rubble breaks down further
       else makeDynamic(id, vx * 0.8, vy * 0.8 + 2, vz * 0.8, rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 4);
       continue;
     }
@@ -713,9 +870,12 @@ export function blast(x, y, z, R, P) {
       makeDynamic(id, vx, vy, vz, rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 4);
     } else if (d < R * 0.2) {
       if (G.fx) G.fx.dust(sPos[p], sPos[p + 1], sPos[p + 2], 3.5, 1);
-      fracture(id, vx * 1.2, vy * 1.2, vz * 1.2, 9 * pk + 3, false);
-    } else if (d < R * 0.6 || rnd() < 0.35) {
-      fracture(id, vx, vy, vz, 5 * pk + 2, false);
+      fracture(id, vx * 1.2, vy * 1.2, vz * 1.2, 9 * pk + 3, false, 1);
+    } else if (d < R * 0.6) {
+      fracture(id, vx, vy, vz, 5 * pk + 2, false, 0.78 - 0.55 * (d / R));
+    } else if (rnd() < 0.8) {
+      // edge of the blast: the panel cracks into a few slabs
+      fracture(id, vx * 0.8, vy * 0.8, vz * 0.8, 3 * pk + 1.5, false, 0.1 + rnd() * 0.22);
     } else {
       makeDynamic(id, vx * 0.7, vy * 0.7, vz * 0.7, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2);
     }
@@ -778,19 +938,33 @@ export function update(dt) {
     if (body.isSleeping() || (age > (crowded ? 2.2 : 4.5) && sp < (crowded ? 0.9 : 0.45)) || age > 16) { freeze(id); continue; }
     const type = sType[id];
     const prev = sPrevSp[id];
-    if (type <= T.SLAB && prev > 9 && sp < prev * 0.45 && age > 0.2) {
-      // big piece slammed into something: shatter
-      if (G.fx) G.fx.dust(t.x, t.y, t.z, 3 + rnd() * 2, 0.9);
-      if (G.audio) G.audio.rubble(t.x, t.y, t.z, 0.5);
-      fracture(id, v.x, v.y, v.z, 2.5, false);
-      continue;
+    if (prev > 5 && sp < prev * 0.55 && age > 0.15) {
+      // slammed into something
+      const whole = type <= T.SLAB;
+      if ((whole && prev > 6.5) || (prev > 8.5 && (type === T.CHUNK || type === T.CHUNKC) && Math.max(sSize[p], sSize[p + 1], sSize[p + 2]) > 1.0)) {
+        // big piece: it breaks again, harder hits into smaller pieces
+        if (G.fx) G.fx.dust(t.x, t.y, t.z, 3 + rnd() * 2, 0.9);
+        if (G.audio) G.audio.rubble(t.x, t.y, t.z, 0.5);
+        fracture(id, v.x, v.y, v.z, 2.5, false, 0.25 + Math.min(prev, 22) / 44);
+        continue;
+      }
+      if (!sHits[id] && type <= T.CHUNKC) {
+        // smaller piece: the first hard knock sheds some grit
+        sHits[id] = 1;
+        tq[0] = r.x; tq[1] = r.y; tq[2] = r.z; tq[3] = r.w;
+        const R = rubbleOf(id);
+        grit(R.type, R.style, t.x, t.y, t.z, sSize[p] * 0.4, sSize[p + 1] * 0.4, sSize[p + 2] * 0.4, 1 + ((rnd() * 3) | 0), [R.tint[0], R.tint[1], R.tint[2]], v.x * 0.5, 1.5 + rnd() * 2, v.z * 0.5, 3);
+      }
     }
     sPrevSp[id] = sp;
     writeMatrix(id);
   }
   // ghosts: gravity only, settle on the rubble pile
+  rayBudget = 260;
+  gritBudget = Math.min(3000, gritBudget + dt * 2200);
   for (let i = ghosts.length - 1; i >= 0; i--) {
     const id = ghosts[i];
+    if (sBit[id]) { stepBit(id, dt); continue; }
     const p = id * 3, q = id * 4;
     sVel[p + 1] -= GRAV * dt;
     sPos[p] += sVel[p] * dt; sPos[p + 1] += sVel[p + 1] * dt; sPos[p + 2] += sVel[p + 2] * dt;
@@ -808,43 +982,101 @@ export function update(dt) {
   pumpActivation();
   flush();
 }
+// Light rubble in flight: ballistic, bounces off whatever a short ray along its path finds (walls, floors, cars)
+// and off the rubble height field, skids, then stays where it stops.
+const BIT_RAY = (0xffff << 16) | 0x0011;   // world + vehicles; not other debris, not the player
+let bitRay = null, rayBudget = 0;
+function stepBit(id, dt) {
+  const p = id * 3, q = id * 4;
+  let vx = sVel[p], vy = sVel[p + 1] - GRAV * dt, vz = sVel[p + 2];
+  let x = sPos[p], y = sPos[p + 1], z = sPos[p + 2];
+  const half = Math.min(sSize[p], sSize[p + 1], sSize[p + 2]) * 0.5;
+  let hit = false, nx = 0, ny = 1, nz = 0;
+  if (rayBudget > 0 && vx * vx + vy * vy + vz * vz > 4) {
+    rayBudget--;
+    if (!bitRay) bitRay = new G.RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 });
+    const o = bitRay.origin, d = bitRay.dir;
+    o.x = x; o.y = y; o.z = z; d.x = vx; d.y = vy; d.z = vz;
+    const h = G.world.castRayAndGetNormal(bitRay, dt * 1.05, true, undefined, BIT_RAY);
+    if (h && h.timeOfImpact > 1e-4) {
+      const t = h.timeOfImpact, n = h.normal;
+      nx = n.x; ny = n.y; nz = n.z;
+      x += vx * t + nx * (half + 0.01); y += vy * t + ny * (half + 0.01); z += vz * t + nz * (half + 0.01);
+      hit = true;
+    }
+  }
+  if (!hit) {
+    x += vx * dt; y += vy * dt; z += vz * dt;
+    const gy = pileAt(x, z) + half;
+    if (y <= gy && vy < 0) { y = gy; hit = true; nx = 0; ny = 1; nz = 0; }
+  }
+  if (y < -20 || G.time - sBorn[id] > 14) { kill(id); return; }   // lost, or still rattling around after 14 s
+  let rest = false;
+  if (hit) {
+    const vn = vx * nx + vy * ny + vz * nz;
+    if (vn < 0) {
+      // bounce: lose most of the normal speed, some of the sliding speed
+      const e = 0.16 + rnd() * 0.22, f = 0.62;
+      const tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz;
+      vx = tx * f - e * vn * nx; vy = ty * f - e * vn * ny; vz = tz * f - e * vn * nz;
+      sAng[p] = sAng[p] * 0.5 + (rnd() - 0.5) * 6; sAng[p + 1] = sAng[p + 1] * 0.5 + (rnd() - 0.5) * 6; sAng[p + 2] = sAng[p + 2] * 0.5 + (rnd() - 0.5) * 6;
+      if (vn < -1.5 && sHits[id] < 250) sHits[id]++;
+      if (ny > 0.55 && (sHits[id] > 4 || (vn > -2.4 && tx * tx + tz * tz < 4))) rest = true;
+    }
+  }
+  sPos[p] = x; sPos[p + 1] = y; sPos[p + 2] = z;
+  if (rest) {
+    listRemove(ghosts, id);
+    flatQuat(q, sSize[p], sSize[p + 1], sSize[p + 2], 0.7);
+    sState[id] = ST.FROZEN; sNoCol[id] = 1;
+    gridAdd(id);
+    writeMatrix(id);
+    return;
+  }
+  sVel[p] = vx; sVel[p + 1] = vy; sVel[p + 2] = vz;
+  const wx = sAng[p] * dt * 0.5, wy = sAng[p + 1] * dt * 0.5, wz = sAng[p + 2] * dt * 0.5;
+  const qx = sQuat[q], qy = sQuat[q + 1], qz = sQuat[q + 2], qw = sQuat[q + 3];
+  const ax = qx + wx * qw + wy * qz - wz * qy, ay = qy + wy * qw + wz * qx - wx * qz, az = qz + wz * qw + wx * qy - wy * qx, aw = qw - wx * qx - wy * qy - wz * qz;
+  const il = 1 / Math.hypot(ax, ay, az, aw);
+  sQuat[q] = ax * il; sQuat[q + 1] = ay * il; sQuat[q + 2] = az * il; sQuat[q + 3] = aw * il;
+  writeMatrix(id);
+}
+// A falling panel (ghost) reaches the rubble pile.
 function land(id, gy) {
   const p = id * 3, q = id * 4;
   const sx = sSize[p], sy = sSize[p + 1], sz = sSize[p + 2];
-  const vol = sx * sy * sz;
   const x = sPos[p], z = sPos[p + 2];
-  addPile(x, z, vol);
+  addPile(x, z, sx * sy * sz);
   if (G.fx && rnd() < 0.35) G.fx.dust(x, gy + 0.5, z, 3 + rnd() * 3, 0.9);
   if (G.audio && rnd() < 0.12) G.audio.rubble(x, gy, z, 0.45);
   listRemove(ghosts, id);
-  if (sType[id] <= T.SLAB && rnd() < 0.5) {
-    // pulverise into a couple of resting chunks
-    const type = sType[id] === T.SLAB ? T.CHUNKC : T.CHUNK;
-    const tint = [sTint[p], sTint[p + 1], sTint[p + 2]];
-    for (let k = 0; k < 2; k++) {
-      const cx = Math.max(sx * (0.3 + rnd() * 0.3), 0.3), cy = Math.max(sy * (0.3 + rnd() * 0.3), 0.25), cz = Math.max(sz * (0.5 + rnd() * 0.5), 0.2);
-      const a = rnd() * 6.283, ti = (rnd() - 0.5) * 0.9;
-      const qq = [Math.sin(ti / 2) * Math.cos(a), Math.sin(a / 2) * Math.cos(ti / 2), Math.sin(ti / 2) * Math.sin(a), Math.cos(a / 2) * Math.cos(ti / 2)];
-      const l = Math.hypot(qq[0], qq[1], qq[2], qq[3]);
-      qq[0] /= l; qq[1] /= l; qq[2] /= l; qq[3] /= l;
-      const c = allocChunk(type, x + (rnd() - 0.5) * 2.4, gy + Math.min(cx, cy, cz) * 0.3 + rnd() * 0.3, z + (rnd() - 0.5) * 2.4, qq, cx, cy, cz, tint, rnd());
+  if (sType[id] <= T.SLAB && rnd() < 0.72) {
+    // it breaks up where it lands: slabs and blocks of mixed sizes lying around the impact, grit thrown outward
+    const R = rubbleOf(id), type = R.type, style = R.style, tint = [R.tint[0], R.tint[1], R.tint[2]];
+    const far = farFromCamera(x, z, 160);
+    const B = sBld[id] >= 0 ? buildings[sBld[id]] : null;
+    const k = far ? 0.3 : Math.min(1, Math.max(0.35, 1400 / (B ? B.segs.length : 300)));   // big buildings: fewer pieces per panel
+    const m = shatterPattern(sx, sy, sz, Math.max(2, Math.round((3 + rnd() * 4) * k)), 0.5);
+    const reach = 1 + Math.max(sx, sy, sz) * 0.45;
+    for (let i = 0; i < m; i++) {
+      const o = i * 6;
+      if (m > 2 && rnd() < 0.12) continue;
+      const cx = Math.max(cut[o + 3] * (0.7 + rnd() * 0.27), 0.12), cy = Math.max(cut[o + 4] * (0.7 + rnd() * 0.27), 0.12), cz = Math.max(cut[o + 5] * (0.8 + rnd() * 0.2), 0.12);
+      const px = x + (rnd() - 0.5) * 2 * reach, pz = z + (rnd() - 0.5) * 2 * reach;
+      const c = allocChunk(type, px, 0, pz, rq, cx, cy, cz, pieceTint(tint), rnd(), style);
+      flatQuat(c * 4, cx, cy, cz, 0.9);
+      sPos[c * 3 + 1] = pileAt(px, pz) + Math.min(cx, cy, cz) * 0.5 + rnd() * 0.25;
       sState[c] = ST.FROZEN; sNoCol[c] = 1; gridAdd(c); writeMatrix(c);
+    }
+    if (!far) {
+      tq[0] = 0; tq[1] = 0; tq[2] = 0; tq[3] = 1;
+      grit(type, style, x, gy + 0.3, z, reach * 0.6, 0.2, reach * 0.6, Math.round((3 + rnd() * 5) * k), tint, sVel[p] * 0.3, 3, sVel[p + 2] * 0.3, 4.5);
     }
     sState[id] = ST.DEAD; hideMatrix(id);
     return;
   }
   // lie down flat-ish
-  const yaw = rnd() * 6.283, tilt = (rnd() - 0.5) * 0.45;
-  let bx = 0, by = 0, bz = 0, bw = 1;
-  if (sz <= sx && sz <= sy) { bx = -Math.SQRT1_2; bw = Math.SQRT1_2; } // thin z -> up
-  else if (sx <= sy && sx <= sz) { bz = Math.SQRT1_2; bw = Math.SQRT1_2; } // thin x -> up
-  const hy = Math.sin(yaw / 2), cy2 = Math.cos(yaw / 2), ht = Math.sin(tilt / 2), ct = Math.cos(tilt / 2);
-  // q = yaw * tiltX * base
-  const ax = cy2 * ht, ay = hy * ct, az = -hy * ht, aw = cy2 * ct;
-  sQuat[q] = aw * bx + ax * bw + ay * bz - az * by;
-  sQuat[q + 1] = aw * by - ax * bz + ay * bw + az * bx;
-  sQuat[q + 2] = aw * bz + ax * by - ay * bx + az * bw;
-  sQuat[q + 3] = aw * bw - ax * bx - ay * by - az * bz;
+  flatQuat(q, sx, sy, sz, 0.45);
   sPos[p + 1] = gy + rnd() * 0.25;
   sState[id] = ST.FROZEN;
   sNoCol[id] = nearPlayer(id, 1.5) ? 1 : 0;
@@ -877,6 +1109,19 @@ function flush() {
   dirtyBatches.length = 0;
 }
 
+// Sizes of the loose rubble lying around (longest edge, metres): for the HUD-less checks in test/verify.mjs.
+export function rubbleStats() {
+  const b = [0, 0, 0, 0];
+  let n = 0, bits = 0, min = 1e9, max = 0;
+  for (let id = nBase; id < total; id++) {
+    if (sState[id] !== ST.FROZEN) continue;
+    const p = id * 3, d = Math.max(sSize[p], sSize[p + 1], sSize[p + 2]);
+    b[d < 0.25 ? 0 : d < 0.6 ? 1 : d < 1.2 ? 2 : 3]++;
+    n++; if (sBit[id]) bits++;
+    if (d < min) min = d; if (d > max) max = d;
+  }
+  return { pieces: n, bits, under25cm: b[0], to60cm: b[1], to120cm: b[2], over120cm: b[3], smallest: n ? +min.toFixed(2) : 0, largest: +max.toFixed(2) };
+}
 export function counts() {
   return { segs: nBase, dyn: dyn.length, ghosts: ghosts.length, pending: schN, fixed: nFixed, cells: onCells.length, batches: batches.length };
 }

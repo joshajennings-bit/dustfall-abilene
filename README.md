@@ -17,6 +17,14 @@ A first-person 3D physics-destruction sandbox set in downtown Abilene, Texas, in
 On startup the game asks the OpenStreetMap Overpass API for the building footprints, streets and rail lines within
 350 m of 32.4487, -99.7331. If that request fails it uses an embedded street grid of the same area.
 
+## Destruction
+
+Every wall panel, pier, floor slab and cornice is its own piece with hit points; a building comes down when too
+little of a storey is left to carry the ones above. A piece that breaks is cut into fragments of every size, from
+slabs over a metre long down to fist-sized grit, in the material of the wall it came from (brick, limestone, painted
+stucco, concrete). Up to 800 fragments at a time are full rigid bodies; the small ones fly, bounce and settle with a
+much cheaper simulation, and 14,000 pieces of rubble stay on the ground before the oldest are recycled.
+
 ## Performance
 
 The game picks its own render resolution. It measures frame times while you play and lowers the render scale (shown

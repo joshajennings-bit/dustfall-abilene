@@ -5,7 +5,7 @@ import { G } from './ctx.js';
 import { clamp } from './util.js';
 import { loadMap } from './map.js';
 import { buildCity, city, makeSignTexture } from './city.js';
-import { finalize, setCulling, blast, update as segUpdate, counts, buildings, sState, ST, demolish, activate } from './segs.js';
+import { finalize, setCulling, blast, update as segUpdate, counts, rubbleStats, buildings, sState, ST, demolish, activate } from './segs.js';
 import { makeSegMaterial, makeSky, shared, SUN_DIR, HAZE, FOG_DENSITY } from './materials.js';
 import { buildVehicles, buildProps, vehicles, propsApi } from './things.js';
 import { initFX, fx } from './fx.js';
@@ -327,6 +327,7 @@ async function boot() {
     setView(x, y, z, yaw, pitch) { player.fly = true; teleport(x, y - player.eye, z); player.yaw = yaw; player.pitch = pitch; },
     activate,
     culling(on) { setCulling(on); },
+    rubble: rubbleStats,
     scaling: () => (drs ? { scale: drs.scale, tier: drs.tier, pixelRatio: renderer.getPixelRatio(), shadow: sun.shadow.mapSize.x, gpuTimer: !!gpuTimer, ...drs.stats } : { scale: renderer.getPixelRatio(), pixelRatio: renderer.getPixelRatio(), off: true }),
     lookAt(x, y, z) { const dx = x - player.pos.x, dy = y - (player.pos.y + player.eye), dz = z - player.pos.z; player.yaw = Math.atan2(-dx, -dz); player.pitch = Math.atan2(dy, Math.hypot(dx, dz)); applyCamera(camera, 0); camera.updateMatrixWorld(); },
     walkTo(x, z) { player.fly = false; activate(x, z, 40, true); world.step(); teleport(x, 0.95, z); },

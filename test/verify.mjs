@@ -207,6 +207,12 @@ if (RUN(1)) {
   maxDyn = Math.max(maxDyn, await run(260));
   await page.evaluate(() => { __game.render(); });
   await shot(page, 'c3_aftermath');
+  // debris: a collapse must leave rubble of every size, not one size of block
+  const rub = await page.evaluate(() => __game.rubble());
+  report.passes.fallback.rubble = rub;
+  const share = (n) => n / Math.max(rub.pieces, 1);
+  ok(rub.pieces > 300 && share(rub.under25cm) > 0.08 && share(rub.to60cm) > 0.15 && share(rub.to120cm) > 0.05 && rub.over120cm >= 5 && rub.largest / rub.smallest > 15,
+    `rubble comes in every size: ${rub.pieces} pieces at rest, ${rub.under25cm} under 25 cm, ${rub.to60cm} up to 60 cm, ${rub.to120cm} up to 1.2 m, ${rub.over120cm} larger (${rub.smallest} m to ${rub.largest} m)`);
   const aft = await page.evaluate(() => __game.info());
   ok(aft.stats.collapsed >= 1, `building counted as collapsed (collapsed=${aft.stats.collapsed})`);
 
