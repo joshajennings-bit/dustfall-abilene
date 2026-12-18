@@ -2,8 +2,8 @@
 // belongs to. A place is found by the name on the map data, by its street address, or (in the built-in street map)
 // by the lot it is given. Nothing here is a logo: every sign is plain lettering in a stock typeface.
 //
-// The sign sheet has 64 rows: 0..30 and 32..54 are names that are really there, 55..63 plain words for the lots
-// nobody has identified, and row 31 is the theatre's programme board.
+// The sign sheet has 128 rows: 0..30, 32..54 and 64 onward are names that are really there, 55..63 plain words for
+// the lots nobody has identified, and row 31 is the theatre's programme board.
 
 // [lettering, what the shop behind it sells: 0 goods on shelves, 1 clothing, 2 food and drink, 3 office or parlour]
 export const SIGN_ROWS = [
@@ -26,8 +26,12 @@ export const SIGN_ROWS = [
   ['COCKERELL GALLERIES', 3], ['SEVEN AND ONE BOOKS', 0], ['THE LEAF', 0], ["AYLIN'S BRIDAL", 1], ['12TH ARMORED DIVISION MUSEUM', 3], ['BLIZZARD & ZIMMERMAN', 3],
   // 55..63: for a lot nobody has told us about, no invented trading name: only the plain words such a front carries
   ['FOR LEASE', 3], ['ANTIQUES', 0], ['OFFICES', 3], ['LAW OFFICES', 3], ['CAFE', 2], ['BARBER SHOP', 3], ['INSURANCE', 3], ['GALLERY', 3], ['LOFTS', 3],
+  // 64..79: the rest of what was looked up, at the addresses given in PLACES
+  ['SUPERIOR HAIR STUDIO', 3], ['LILY LANE PLANT CO.', 0], ['WAGSTAFF LLP', 3], ['NEW LIFE COUNSELING', 3], ['IN-FOCUS DIGITAL', 3], ['SIPCO', 3],
+  ['THE KINGS BARBERS', 3], ['DATROO TECHNOLOGIES', 3], ['GOLDEN GIRLS TANNING', 3], ['BODEGISH', 2], ['TRADITIONS REAL ESTATE', 3], ['LIMONE RUSH', 2],
+  ['ABILENE LODGE NO. 559', 3], ['ABILENE PRINTING & STATIONERY', 3], ['3RD STREET PRINTING & SIGN CO.', 3], ['CONDLEY AND COMPANY', 3],
 ];
-export const ROW = { HOTEL: 0, WOOTEN: 1, GRACE: 2, ABILENE: 3, TP: 4, NCCIL: 5, MIMS: 6, ALEXANDER: 7, POST: 8, GRACE_MUSEUM: 9, CYPRESS_BLDG: 11, ELKS: 12, PARAMOUNT: 13, GRANT: 14, PARKING: 27, WINDSOR: 28, PROGRAMME: 31, GENERIC0: 55 };
+export const ROW = { HOTEL: 0, WOOTEN: 1, GRACE: 2, ABILENE: 3, TP: 4, NCCIL: 5, MIMS: 6, ALEXANDER: 7, POST: 8, GRACE_MUSEUM: 9, CYPRESS_BLDG: 11, ELKS: 12, PARAMOUNT: 13, GRANT: 14, PARKING: 27, WINDSOR: 28, PROGRAMME: 31, GENERIC0: 55, GENERIC1: 64 };
 
 const RED = [0.47, 0.19, 0.14], BUFF = [0.74, 0.62, 0.44], CREAM = [0.80, 0.74, 0.60], DARKRED = [0.40, 0.17, 0.13];
 
@@ -47,7 +51,7 @@ export const PLACES = [
   { id: 'cypress', re: /cypress building|texas star trading/i, addr: ['174 cypress'], levels: 3, look: 'brick', tint: DARKRED, tenant: 15, wall: ROW.CYPRESS_BLDG },
   { id: 'compton', re: /compton (building|bldg)|cypress street station/i, addr: ['158 cypress'], levels: 2, look: 'brick', tint: RED, tenant: 16 },
   { id: 'elks', re: /\belks\b/i, addr: ['1174 north 1st'], levels: 2, look: 'brick', tint: RED, wall: ROW.ELKS },
-  { id: 'grant', re: /grant building/i, addr: ['302 pine'], levels: 3, look: 'brick', tint: BUFF, wall: ROW.GRANT },
+  { id: 'grant', re: /grant building|condley/i, addr: ['302 pine', '993 north 3rd'], levels: 3, look: 'brick', tint: BUFF, wall: ROW.GRANT, tenant: 79 },
   { id: 'monks', re: /\bmonks coffee/i, addr: ['233 cypress'], levels: 2, look: 'brick', tenant: 17 },
   { id: 'bogies', re: /bogie/i, addr: ['241 cypress'], levels: 2, look: 'brick', tenant: 18 },
   { id: 'local', re: /free ?play|^the local\b/i, addr: ['250 cypress'], levels: 2, look: 'brick', tenant: 19 },
@@ -79,6 +83,21 @@ export const PLACES = [
   { id: 'aylins', re: /aylin/i, addr: ['1175 north 2nd'], levels: 1, look: 'brick', tenant: 52 },
   { id: 'armored', re: /12th armored/i, addr: ['1289 north 2nd'], levels: 2, look: 'brick', tint: BUFF, wall: 53 },
   { id: 'blizzard', re: /blizzard (&|and) zimmerman/i, addr: ['1174 north 3rd'], levels: 2, look: 'brick', tenant: 54 },
+  { id: 'superior', re: /superior hair/i, addr: ['173 pine'], levels: 1, look: 'brick', tenant: 64 },
+  { id: 'lilylane', re: /lily lane/i, addr: [], levels: 2, look: 'brick', tenant: 65 },
+  { id: 'wagstaff', re: /wagstaff/i, addr: ['290 cedar'], levels: 2, look: 'brick', tint: BUFF, tenant: 66 },
+  { id: 'newlife', re: /new life counseling/i, addr: ['318 cedar'], levels: 1, look: 'brick', tenant: 67 },
+  { id: 'infocus', re: /in-?focus digital/i, addr: ['320 cypress'], levels: 2, look: 'brick', tenant: 68 },
+  { id: 'sipco', re: /^sipco\b/i, addr: ['273 walnut'], levels: 2, look: 'brick', tenant: 69 },
+  { id: 'kings', re: /kings barber/i, addr: [], levels: 1, look: 'brick', tint: RED, tenant: 70 },
+  { id: 'datroo', re: /datroo/i, addr: ['1292 north 1st'], levels: 2, look: 'brick', tenant: 71 },
+  { id: 'goldengirls', re: /golden girls/i, addr: ['959 north 2nd'], levels: 1, look: 'brick', tenant: 72 },
+  { id: 'bodegish', re: /bodegish/i, addr: ['1120 north 2nd'], levels: 1, look: 'brick', tenant: 73 },
+  { id: 'traditions', re: /traditions real estate/i, addr: ['1150 north 2nd'], levels: 1, look: 'brick', tenant: 74 },
+  { id: 'limone', re: /limone rush/i, addr: ['1167 north 2nd'], levels: 1, look: 'brick', tenant: 75 },
+  { id: 'lodge', re: /lodge (no\.? ?)?559/i, addr: ['1265 north 2nd'], levels: 2, look: 'brick', tint: BUFF, wall: 76 },
+  { id: 'printing', re: /abilene printing/i, addr: ['1274 north 2nd'], levels: 1, look: 'brick', tenant: 77 },
+  { id: 'thirdprint', re: /3rd street printing/i, addr: ['1230 north 3rd'], levels: 1, look: 'brick', tenant: 78 },
   { id: 'garage', re: /nccil.*(garage|parking)|dino(saur)? bob|^(city |downtown |public |cedar street )?parking garage$/i, addr: [], levels: 2, look: 'plain', tint: [0.72, 0.70, 0.66], wall: ROW.PARKING, dino: true },
 ];
 

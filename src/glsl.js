@@ -103,10 +103,13 @@ float gPk,gPd;   // wall: a bullet strike near this fragment, and how far away i
 vec2 gPS; float gHK;   // wall: size of the whole panel this fragment belongs to; how scorched it is by the nearest blast hole, 0..1
 
 bool fb(float f,float bit){return mod(floor(f/bit+0.001),2.0)>0.5;}
-// lettering from the sign sheet: row 0..63, u across the row, v up it
+// lettering from the sign sheet: row 0..127, u across the row, v up it. Rows 0..63 are in the red channel and
+// rows 64..127 lie over them in the green one.
 float signTxt(float row,float u,float v){
+  float ch=step(63.5,row); row-=64.*ch;
   float c=step(31.5,row); float r=row-32.*c;
-  return texture2D(uSignTex,vec2(0.125+c*0.375+clamp(u,0.,1.)*0.375,1.-(r+1.-clamp(v,0.03,0.97))*0.03125)).r*step(0.,u)*step(u,1.)*step(0.,v)*step(v,1.);
+  vec4 t=texture2D(uSignTex,vec2(0.125+c*0.375+clamp(u,0.,1.)*0.375,1.-(r+1.-clamp(v,0.03,0.97))*0.03125));
+  return mix(t.r,t.g,ch)*step(0.,u)*step(u,1.)*step(0.,v)*step(v,1.);
 }
 // the colours a shop paints its board in, by the row its name is on
 void signPal(float row,out vec3 board,out vec3 ink){
@@ -340,20 +343,20 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
       col=mix(col,paint*(0.9+0.1*fl2),side); bump=mix(bump,0.02+0.006*fl2,side);
       // the frieze over the window: a painted signboard, letters fixed to the wall, a plain board (the name is on a
       // hanging sign) or nothing at all; the name row and the manner are chosen per shop when the building is made
-      float w0=floor(vUVo.w+0.5); float sv=floor(w0/64.+0.001); float srow=w0-sv*64.;
+      float w0=floor(vUVo.w+0.5); float sv=floor(w0/128.+0.001); float srow=w0-sv*128.;
       vec3 board,ink; signPal(srow,board,ink);
       float sw=max(w-0.3,1.0); float sth=min(sv>0.5?0.58:0.5,sw/6.4);
       float sx=(uv.x-0.5*(w-sw))/sw; float ty=(uv.y-(yb+wh+0.45-0.5*sth))/sth;
       vec2 sgr=vec2(sx*0.75,ty*0.03125);
-      float scol=step(31.5,srow); float sr=srow-32.*scol;
-      float txt=textureGrad(uSignTex,vec2(0.125+scol*0.375+clamp(sx,0.,1.)*0.375,1.-(sr+1.-clamp(ty,0.03,0.97))*0.03125),dFdx(sgr)*0.5,dFdy(sgr)).r*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
+      float sch=step(63.5,srow); float srr=srow-64.*sch; float scol=step(31.5,srr); float sr=srr-32.*scol;
+      vec4 txq=textureGrad(uSignTex,vec2(0.125+scol*0.375+clamp(sx,0.,1.)*0.375,1.-(sr+1.-clamp(ty,0.03,0.97))*0.03125),dFdx(sgr)*0.5,dFdy(sgr)); float txt=mix(txq.r,txq.g,sch)*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
       if(sv<0.5||abs(sv-2.)<0.5){
         float brd=step(uv.y,yb+wh+0.13)+step(yb+wh+0.77,uv.y);
         vec3 fc=mix(board*(0.9+0.2*vnoise(uv*vec2(3.,40.)+seed)),ink,max(txt*step(sv,0.5),brd*0.6));
         col=mix(col,fc,fas); bump=mix(bump,0.02,fas);
       } else if(sv<1.5){
         // separate letters standing off the wall, with the shadow they throw on it
-        float sh2=textureGrad(uSignTex,vec2(0.125+scol*0.375+clamp(sx-0.004,0.,1.)*0.375,1.-(sr+1.-clamp(ty+0.09,0.03,0.97))*0.03125),dFdx(sgr)*0.5,dFdy(sgr)).r*step(0.,sx)*step(sx,1.);
+        vec4 shq=textureGrad(uSignTex,vec2(0.125+scol*0.375+clamp(sx-0.004,0.,1.)*0.375,1.-(sr+1.-clamp(ty+0.09,0.03,0.97))*0.03125),dFdx(sgr)*0.5,dFdy(sgr)); float sh2=mix(shq.r,shq.g,sch)*step(0.,sx)*step(sx,1.);
         vec3 lc=dot(col,vec3(0.333))>0.16?S3(0.10,0.09,0.08):S3(0.90,0.86,0.76);
         col=mix(col,col*0.6,sh2*fas*0.7);
         col=mix(col,lc,txt*fas); bump=mix(bump,0.03,txt*fas);

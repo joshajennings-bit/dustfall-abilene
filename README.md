@@ -181,13 +181,17 @@ Signs are made the way each one is made downtown, all as plain lettering in stoc
   POST OFFICE, NCCIL, ABILENE on the depot) and no shop signs.
 - A shop takes one to three bays of a front and gets one of: a painted signboard across the whole shop, mounted
   letters on the brick, a hanging board on a bracket, a vertical blade (some in neon), or a board and a hanging
-  sign together; plus an awning in its own colour, plain or striped, or none. Some forty businesses and buildings that are really
-  there are lettered at their own addresses (those with North 2nd or North 3rd addresses on the nearest corner of
-  their block). A lot nobody has identified carries no invented trading name, only a plain word such as OFFICES,
-  ANTIQUES or FOR LEASE. The names and addresses were looked up, not surveyed, and storey counts for the smaller
-  buildings are guesses.
+  sign together; plus an awning in its own colour, plain or striped, or none. Some fifty-five businesses and
+  buildings that are really there are lettered at their own addresses. Shops with a North 2nd address stand on
+  North 2nd behind the corner lot, on the side of the street their number puts them (even numbers on the north
+  side); those with North 1st or North 3rd addresses are on the corner of their block. A lot nobody has identified
+  carries no invented trading name, only a plain word such as OFFICES, ANTIQUES or FOR LEASE. The names and
+  addresses were looked up, not surveyed, and storey counts for the smaller buildings are guesses. Bible Hardware
+  and The Arrangement (333 and 357 Walnut) are just past the edge of the built-in map.
 - A green dinosaur in a red cap stands on the roof of the NCCIL parking garage beside a small orange car.
-- Blind side walls carry ghost signs with period Abilene wording.
+- Blind side walls carry faded painted signs. Two belong to their buildings: FULWILER MOTOR CO. on the side of
+  the Fulwiler Building and ROBERTS STUDIO on the bookshop that was the Roberts Studio Building. The rest name a
+  trade and no firm (HARDWARE, STORAGE & TRANSFER, GARAGE).
 
 Sign colours, and the exact form of several signs, are guesses from descriptions rather than photographs.
 

@@ -4,16 +4,16 @@
       "info": {
         "source": "fallback",
         "buildings": 303,
-        "structures": 309,
+        "structures": 308,
         "vehicles": 240,
         "context": 77,
         "ties": 5043,
-        "glass": 13151,
-        "segs": 109989,
+        "glass": 12493,
+        "segs": 106918,
         "dyn": 0,
         "ghosts": 0,
         "pending": 0,
-        "fixed": 1398,
+        "fixed": 1410,
         "cells": 121,
         "batches": 173,
         "stats": {
@@ -26,8 +26,8 @@
           "render": 0
         },
         "draw": {
-          "calls": 130,
-          "tris": 1894556
+          "calls": 145,
+          "tris": 1872624
         },
         "spawn": [
           -42.5,
@@ -37,27 +37,31 @@
       },
       "abilene": {
         "places": [
+          "armored",
+          "datroo",
           "garage",
           "nccil",
-          "armored",
+          "printing",
+          "wagstaff",
           "cedarcoffee",
           "library",
-          "sevenone",
-          "leaf",
+          "newlife",
+          "thirdprint",
+          "aylins",
           "elks",
           "cypress",
           "compton",
           "grace",
-          "aylins",
-          "cockerell",
+          "leaf",
           "okelley",
           "local",
           "unitedway",
           "cca",
+          "bodegish",
           "blizzard",
           "paramount",
+          "infocus",
           "wooten",
-          "vagabond",
           "alexander",
           "mims",
           "bogies",
@@ -71,23 +75,34 @@
           "grant",
           "bettyjune",
           "majestic",
+          "superior",
           "aisd",
           "federal",
+          "kings",
           "icehouse",
           "fulwiler",
           "pfeifer",
+          "sipco",
           "livingchic",
           "depot",
-          "vletas"
+          "vletas",
+          "lodge",
+          "limone",
+          "cockerell",
+          "traditions",
+          "sevenone",
+          "vagabond",
+          "lilylane",
+          "goldengirls"
         ],
         "roof": [
           "The Grace Museum",
           "Hotel Wooten"
         ],
         "lettered": [
+          "12th Armored Division Memorial Museum",
           "NCCIL Parking Garage",
           "NCCIL",
-          "12th Armored Division Memorial Museum",
           "Abilene Public Library",
           "Elks Building",
           "Cypress Building",
@@ -101,17 +116,18 @@
           "The Ice House at Lone Star Dry Goods",
           "Fulwiler Building",
           "Pfeifer Building",
-          "Texas & Pacific Railway Depot"
+          "Texas & Pacific Railway Depot",
+          "Abilene Lodge No. 559"
         ],
         "dino": "NCCIL Parking Garage",
         "signs": {
-          "board": 415,
-          "letters": 176,
-          "hang": 185,
-          "blade": 64,
-          "neon": 23,
-          "awning": 183,
-          "real": 35
+          "board": 394,
+          "letters": 160,
+          "hang": 191,
+          "blade": 81,
+          "neon": 22,
+          "awning": 178,
+          "real": 56
         },
         "th": {
           "x": -50.6,
@@ -120,47 +136,47 @@
         }
       },
       "rubble": {
-        "pieces": 4114,
-        "bits": 3541,
-        "under25cm": 2358,
-        "to60cm": 1216,
-        "to120cm": 331,
-        "over120cm": 209,
+        "pieces": 5932,
+        "bits": 4993,
+        "under25cm": 3285,
+        "to60cm": 1796,
+        "to120cm": 476,
+        "over120cm": 375,
         "smallest": 0.07,
-        "largest": 4.2
+        "largest": 4.67
       },
       "tools": {
-        "target": "#230",
-        "dist": 10.1,
+        "target": "#232",
+        "dist": 13.7,
         "cutLine": {
-          "kerf": 33,
+          "kerf": 32,
           "freed": 0,
           "lost": 0,
-          "dyn": 60,
+          "dyn": 55,
           "breaches": 0
         },
         "cut": {
-          "kerf": 94,
+          "kerf": 127,
           "freed": 2,
           "lost": 0,
           "collapsed": 0,
           "breaches": 0,
-          "wall": 11.2,
-          "through": 14.5
+          "wall": 14.5,
+          "through": 18.8
         },
         "roofT": 7.024059772491455,
         "floor": {
-          "kerf": 56,
+          "kerf": 59,
           "freed": 1,
           "lost": 0,
           "collapsed": 0,
           "before": 7,
-          "through": 9.9
+          "through": 9.7
         },
         "torch": {
           "melts": 1,
           "breaches": 1,
-          "dyn": -8
+          "dyn": -6
         },
         "grab": "veh",
         "lift": 8.4,
@@ -168,23 +184,24 @@
         "held": true,
         "thrown": {
           "hits": 2,
-          "B": 0.95,
-          "damage": 3,
+          "B": 0.64,
+          "damage": 2,
           "carDmg": 1
         },
         "lamp": {
           "kind": "prop",
           "st": 1,
           "thrown": 1,
-          "far": 24.5
+          "far": 25.3
         },
+        "gateFar": 71,
         "gates": [
           true,
           true
         ],
         "seen": 1,
         "jump": {
-          "ticks": 35,
+          "ticks": 39,
           "jumps": 1,
           "toB": 0.7,
           "speed": 10.4,
@@ -192,12 +209,12 @@
         },
         "rocketOut": 1,
         "carGate": {
-          "cars": 2,
-          "nearB": 0.8
+          "cars": 1,
+          "nearB": 0.7
         },
         "hook": true,
         "reel": {
-          "top": 7.3,
+          "top": 7.6,
           "on": true,
           "L": 1.6
         },
@@ -213,11 +230,11 @@
         "recharged": 1
       },
       "perf": {
-        "simMsMidCollapse": 5.16,
-        "liveBodiesMidCollapse": 417,
+        "simMsMidCollapse": 5.98,
+        "liveBodiesMidCollapse": 421,
         "simMsIdle": 0.71,
-        "activeColliders": 2267,
-        "peakLiveBodies": 417
+        "activeColliders": 2215,
+        "peakLiveBodies": 421
       },
       "audio": "running",
       "culling": {
@@ -227,108 +244,108 @@
             "name": "street",
             "same": true,
             "on": {
-              "calls": 144,
-              "tris": 2127060
+              "calls": 163,
+              "tris": 2143456
             },
             "off": {
-              "calls": 396,
-              "tris": 5270200
+              "calls": 400,
+              "tris": 5208110
             }
           },
           {
             "name": "up",
             "same": true,
             "on": {
-              "calls": 102,
-              "tris": 1775582
+              "calls": 104,
+              "tris": 1682254
             },
             "off": {
-              "calls": 398,
-              "tris": 5298586
+              "calls": 402,
+              "tris": 5236496
             }
           },
           {
             "name": "skyline",
             "same": true,
             "on": {
-              "calls": 390,
-              "tris": 5214602
+              "calls": 396,
+              "tris": 5156556
             },
             "off": {
-              "calls": 420,
-              "tris": 5386690
+              "calls": 424,
+              "tris": 5324192
             }
           },
           {
             "name": "wreck0",
             "same": true,
             "on": {
-              "calls": 144,
-              "tris": 2155826
+              "calls": 156,
+              "tris": 2214160
             },
             "off": {
-              "calls": 394,
-              "tris": 5280792
+              "calls": 397,
+              "tris": 5222960
             }
           },
           {
             "name": "away0",
             "same": true,
             "on": {
-              "calls": 229,
-              "tris": 3380700
+              "calls": 234,
+              "tris": 3307584
             },
             "off": {
-              "calls": 411,
-              "tris": 5318950
+              "calls": 421,
+              "tris": 5270330
             }
           },
           {
             "name": "wreck1",
             "same": true,
             "on": {
-              "calls": 184,
-              "tris": 2445848
+              "calls": 190,
+              "tris": 2418128
             },
             "off": {
-              "calls": 412,
-              "tris": 5334192
+              "calls": 417,
+              "tris": 5264468
             }
           },
           {
             "name": "away1",
             "same": true,
             "on": {
-              "calls": 212,
-              "tris": 2917796
+              "calls": 213,
+              "tris": 2913590
             },
             "off": {
-              "calls": 415,
-              "tris": 5311894
+              "calls": 411,
+              "tris": 5228348
             }
           },
           {
             "name": "wreck2",
             "same": true,
             "on": {
-              "calls": 119,
-              "tris": 2001738
+              "calls": 124,
+              "tris": 1995608
             },
             "off": {
-              "calls": 388,
-              "tris": 5258272
+              "calls": 392,
+              "tris": 5195774
             }
           },
           {
             "name": "away2",
             "same": true,
             "on": {
-              "calls": 228,
-              "tris": 3431552
+              "calls": 236,
+              "tris": 3360876
             },
             "off": {
-              "calls": 407,
-              "tris": 5310886
+              "calls": 411,
+              "tris": 5248390
             }
           }
         ]
@@ -336,31 +353,31 @@
       "final": {
         "source": "fallback",
         "buildings": 303,
-        "structures": 309,
+        "structures": 308,
         "vehicles": 240,
         "context": 77,
         "ties": 5043,
-        "glass": 13151,
-        "segs": 109989,
+        "glass": 12493,
+        "segs": 106918,
         "dyn": 0,
         "ghosts": 0,
         "pending": 0,
-        "fixed": 6897,
-        "cells": 621,
+        "fixed": 7485,
+        "cells": 603,
         "batches": 173,
         "stats": {
-          "segsDestroyed": 216,
+          "segsDestroyed": 279,
           "collapsed": 1,
-          "glass": 553,
-          "breaches": 55
+          "glass": 584,
+          "breaches": 46
         },
         "perf": {
           "sim": 0,
           "render": 0
         },
         "draw": {
-          "calls": 228,
-          "tris": 3431552
+          "calls": 236,
+          "tris": 3360876
         },
         "spawn": [
           -42.5,
@@ -419,13 +436,13 @@
     "live": {
       "pointerLock": true,
       "pitch": 0.07,
-      "t": 5.916666666666656,
+      "t": 5.616666666666657,
       "fps": 6,
       "w": 0,
       "shots": 1,
       "perf": {
-        "sim": 8.363972567440785,
-        "render": 6.795389264146525
+        "sim": 9.98030539916366,
+        "render": 7.8144791663266115
       },
       "hud": "1",
       "scaling": {
@@ -435,11 +452,11 @@
           "pixelRatio": 0.33,
           "shadow": 1024,
           "gpuTimer": false,
-          "ms": 527.7666666666677,
-          "cpu": 3.233333333343681,
+          "ms": 811.0666666666657,
+          "cpu": 3.011111111069719,
           "gpu": null,
           "target": 16.666666666666668,
-          "firstMs": 1888.7999999999993,
+          "firstMs": 2027.6999999999996,
           "refreshMs": 16.666666666666668,
           "changes": 4,
           "probing": false,
@@ -452,11 +469,11 @@
           "pixelRatio": 0.33,
           "shadow": 1024,
           "gpuTimer": false,
-          "ms": 494.4333333333295,
-          "cpu": 1.4222222222015262,
+          "ms": 677.7333333333372,
+          "cpu": 3.6222222220773497,
           "gpu": null,
           "target": 16.666666666666668,
-          "firstMs": 1888.7999999999993,
+          "firstMs": 2027.6999999999996,
           "refreshMs": 16.666666666666668,
           "changes": 5,
           "probing": false,
@@ -480,6 +497,9 @@
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k1_paramount.png",
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k2_wooten_sign.png",
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k3_cypress_shops.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k5_north_2nd.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k6_north_2nd_south_side.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k7_fulwiler_wall.png",
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k4_dino_bob.png",
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/a_skyline_rail.png",
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/a2_depot_tracks.png",

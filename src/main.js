@@ -368,7 +368,7 @@ async function boot() {
     landmarks: city.landmarks,
     props: pinfo,
     info: () => ({ source: map.source, buildings: city.blds.length, structures: buildings.length, vehicles: vehicles.list.length, context: city.contextCount, ties: city.tieCount, glass: G.glass.count, ...counts(), stats: G.stats, perf, draw, spawn: player.spawn }),
-    buildings: () => buildings.filter((b) => !b.parent).map((b) => ({ i: b.idx, name: b.name, x: b.cx, z: b.cz, h: b.totalHeight, F: b.F, rad: b.rad, type: b.style.type, lost: b.lost, segs: b.segs.length, collapsing: b.collapsing, ghost: b.ghostAt })),
+    buildings: () => buildings.filter((b) => !b.parent).map((b) => ({ i: b.idx, name: b.name, x: b.cx, z: b.cz, h: b.totalHeight, F: b.F, rad: b.rad, type: b.style.type, lost: b.lost, segs: b.segs.length, collapsing: b.collapsing, ghost: b.ghostAt, box: [Math.min(...b.poly.map((q) => q[0])), Math.max(...b.poly.map((q) => q[0])), Math.min(...b.poly.map((q) => q[1])), Math.max(...b.poly.map((q) => q[1]))] })),
     setView(x, y, z, yaw, pitch) { player.fly = true; teleport(x, y - player.eye, z); player.yaw = yaw; player.pitch = pitch; },
     activate,
     culling(on) { setCulling(on); setVehicleCulling(on); },

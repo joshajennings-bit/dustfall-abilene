@@ -682,6 +682,21 @@ function classifyEdges(B) {
       if (r && r.d < r.s.w / 2 + 1.5) { cls[i] = 0; break; }
     }
   }
+  // a building known for the sign painted on its side wall keeps that wall blind: its longest open side that is
+  // not the street front
+  if (B.place && GHOST_OWN[B.place.id]) {
+    const len = (i) => Math.hypot(p[(i + 1) % n][0] - p[i][0], p[(i + 1) % n][1] - p[i][1]);
+    let front = -1, best = -1, bv = 0;
+    for (let i = 0; i < n; i++) if (cls[i] === 0 && (front < 0 || len(i) > len(front))) front = i;
+    for (let i = 0; i < n; i++) {
+      if (cls[i] === 2 || i === front) continue;
+      const a = p[i], b = p[(i + 1) % n], L = len(i);
+      const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, nx = (b[1] - a[1]) / L, nz = -(b[0] - a[0]) / L;
+      const v = L + ((i + 1) % n === front || (front + 1) % n === i ? 100 : 0);   // a side wall, seen from the street, before the back
+      if (L > 8 && v > bv && !insideBuilding(mx + nx * 4, mz + nz * 4, 0, B)) { bv = v; best = i; }
+    }
+    if (best >= 0) { cls[best] = 2; B.ghostEdge = best; }
+  }
   return cls;
 }
 
@@ -697,7 +712,7 @@ const SHOP_TRADE = SIGN_ROWS.map((r) => r[1]);
 const shopSigns = [];
 function pickShop(x, z, salt) {
   let best = ROW.GENERIC0, bv = -1;
-  for (let r = ROW.GENERIC0; r < SIGN_ROWS.length; r++) {
+  for (let r = ROW.GENERIC0; r < ROW.GENERIC1; r++) {
     let d = 1e6;
     for (let i = 0; i < shopSigns.length; i += 3) if (shopSigns[i + 2] === r) { const e = Math.hypot(shopSigns[i] - x, shopSigns[i + 1] - z); if (e < d) d = e; }
     const v = Math.min(d, 400) + (hashInt(salt * 31 + r * 17) % 100) * 0.3;
@@ -711,7 +726,7 @@ function pickShop(x, z, salt) {
 const SIGN_FONTS = ['900 50px "Arial Black", "Helvetica Neue", Arial, sans-serif', '700 50px Georgia, "Times New Roman", serif', 'italic 700 50px Georgia, "Times New Roman", serif',
   '700 50px "Courier New", Courier, monospace', '800 50px "Trebuchet MS", "Helvetica Neue", Arial, sans-serif', '900 50px Impact, "Arial Narrow", "Arial Black", sans-serif'];
 const SERIF_ROWS = new Set([ROW.POST, ROW.GRACE_MUSEUM, ROW.ELKS, ROW.CYPRESS_BLDG, ROW.MIMS, ROW.ALEXANDER, ROW.GRANT]);
-const signFont = (r) => (r < 15 || (r >= 27 && r < 32) ? SIGN_FONTS[SERIF_ROWS.has(r) ? 1 : 0] : SIGN_FONTS[(r * 7 + 3) % SIGN_FONTS.length]);
+const signFont = (r) => (r < 15 || (r >= 27 && r < 32) ? SIGN_FONTS[SERIF_ROWS.has(r) ? 1 : 0] : r >= 64 ? SIGN_FONTS[[0, 4, 5][r % 3]] : SIGN_FONTS[(r * 7 + 3) % SIGN_FONTS.length]);   // the later rows keep to the heavy faces, which stay whole at a distance
 let signW = null;
 function rowSpan(r) {
   if (!signW) {
@@ -921,9 +936,10 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
   // faded painted signs on blind brick walls: at most one per party wall, kept inside a single bay so no pier cuts
   // through the lettering, and above the ground floor where a lower neighbour leaves it in view
   const ghost = new Map();   // edge -> [left edge in wall coordinates, foot, width, height, sign number]
+  const pid = src.place ? src.place.id : '';
   if ((st.type === 0 || st.type === 3) && F >= 2 && !parent) {
     for (let i = 0; i < n; i++) {
-      if (cls[i] !== 2 || hashInt(B.idx * 31 + i * 7) % 10 >= 7) continue;
+      if (cls[i] !== 2 || (GHOST_OWN[pid] ? src.ghostEdge !== undefined && src.ghostEdge !== i : hashInt(B.idx * 31 + i * 7) % 10 >= 7)) continue;
       let best = null, cur = null;
       for (const s of slots) {
         if (s.P || s.edge !== i) continue;
@@ -931,11 +947,12 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
         cur.b = s.s + s.w / 2;
         if (s.last && (!best || cur.b - cur.a > best.b - best.a)) best = cur;
       }
-      if (!best || best.b - best.a < 7.5) continue;
+      const own = !!GHOST_OWN[pid];   // the sign a building is known for is painted however narrow the bay
+      if (!best || best.b - best.a < (own ? 4.2 : 7.5)) continue;
       const lo = baseY + st.groundH + 0.35, hi = roofY - 0.45;
       const H = Math.min(hi - lo, (best.b - best.a - 0.9) / 2), W = Math.min(best.b - best.a - 0.9, H * 2.3);
-      if (H < 2.4) continue;
-      ghost.set(i, [-((best.a + best.b) / 2 + W / 2), hi - H, W, H, 1 + (hashInt(B.idx * 57 + i * 13) % 8)]);
+      if (H < (own ? 1.5 : 2.4)) continue;
+      ghost.set(i, [-((best.a + best.b) / 2 + W / 2), hi - H, W, H, GHOST_OWN[pid] || GHOST_ANY[hashInt(B.idx * 57 + i * 13) % GHOST_ANY.length]]);
       const e = E[i], sc = (best.a + best.b) / 2 - slots.find((s) => s.edge === i).s;
       (B.ghostAt = B.ghostAt || []).push({ x: e.a[0] + e.ex * sc, z: e.a[1] + e.ez * sc, nx: e.nx, nz: e.nz, y: hi - H / 2, w: W });
     }
@@ -966,6 +983,12 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
           else if (m < 40) t.sv = 0;
           else if (m < 62) t.sv = 1;
           else { t.sv = m < 88 ? 2 : 0; t.hang = F >= 2 && (h >> 8) % 3 === 0 ? 2 : 1; }
+          if (st.type === 0 && t.sv === 1) {
+            // separate letters do not climb over a pier: a name too long for its bay goes on a board instead
+            const a = slots[js[0]], b = slots[js[js.length - 1]], c = (a.s - a.w / 2 + b.s + b.w / 2) / 2;
+            const Wt = Math.min(b.s + b.w / 2 - (a.s - a.w / 2) - 0.7, signLen(row, 0.58));
+            for (let q = js[0] + 1; q < js[js.length - 1]; q++) if (slots[q].P && Math.abs(slots[q].s - c) < Wt / 2 + 0.3) { t.sv = 0; break; }
+          }
           if (st.type === 0 && (h >> 12) % 100 < 42) t.aw = AWN[(h >> 4) % AWN.length];
           sv = t.sv; tenants.push(t);
         }
@@ -998,7 +1021,7 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
           flags |= 1 | 8;
           // the room behind the glass is fitted out for the trade on the signboard
           const tn = tenantOf.get(j) || { row: ROW.HOTEL, sv: 3 };
-          srow = tn.row + 64 * tn.sv;
+          srow = tn.row + 128 * tn.sv;
           gtype = 1 + 16 * SHOP_TRADE[tn.row];
         } else if (s.w >= 1.9 && (!ground || s.cls === 0 || (j % 2 === 0 && st.type !== 2) || (st.type === 2 && j % 3 === 0)) && !(st.type === 2 && !ground && j % 2 === 1 && s.cls !== 0)) {
           if (isTall) { const sill = 1.0; win = [s.w / 2, sill, Math.min((s.w - 1.25) / 2, 1.35), fh - sill - 0.55]; gtype = 2; flags |= 1; }
@@ -1044,7 +1067,7 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
     if (t.hang === 1) sc.hang++; else if (t.hang) sc.blade++;
     if (t.hang && t.neon) sc.neon++;
     if (t.aw) sc.awning++;
-    if (t.row < ROW.GENERIC0) sc.real++;
+    if (t.row < ROW.GENERIC0 || t.row >= ROW.GENERIC1) sc.real++;
     if (t.aw) for (const gp of groundPanels) {
       if (!t.js.includes(gp.j)) continue;
       const s = gp.s, a = 0.4, d = 1.5;
@@ -1365,11 +1388,14 @@ function makeSignTexture() {
   c.font = '900 168px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif';
   const top = 50, cell = (2048 - 2 * top) / word.length;
   for (let i = 0; i < word.length; i++) { const k = Math.min(1, 196 / c.measureText(word[i]).width); c.save(); c.translate(128, top + cell * (i + 0.5) + 8); c.scale(k, 1); c.fillText(word[i], 0, 0); c.restore(); }
-  // sixty-four rows of lettering, 768 x 64 px each, in two columns to the right of it
+  // rows of lettering, 768 x 64 px each, in two columns to the right of it: the first sixty-four in the red channel
+  // and the next sixty-four over the same ground in the green one
+  c.globalCompositeOperation = 'lighter';
   for (let r = 0; r < SIGN_ROWS.length; r++) {
     c.font = signFont(r);
+    c.fillStyle = r < 64 ? '#f00' : '#0f0';
     const k = Math.min(1, 700 / c.measureText(SIGN_ROWS[r][0]).width);
-    const col = r < 32 ? 0 : 1, row = r - col * 32;
+    const q = r % 64, col = q < 32 ? 0 : 1, row = q - col * 32;
     c.save(); c.translate(256 + col * 768 + 384, row * 64 + 35); c.scale(k, 1); c.fillText(SIGN_ROWS[r][0], 0, 0); c.restore();
   }
   const tex = new THREE.CanvasTexture(cv);
@@ -1380,6 +1406,10 @@ function makeSignTexture() {
   return tex;
 }
 // eight painted wall signs, two across and four down, lettering and border in white on black
+// Two of the painted wall signs belong to buildings that are really there (the motor company's on the Fulwiler
+// Building and the photographer's on the Roberts Studio Building, now the bookshop); the other six name a trade and
+// no firm, and go on any blind wall.
+const GHOST_OWN = { fulwiler: 6, sevenone: 4 }, GHOST_ANY = [1, 2, 3, 5, 7, 8];
 function makeGhostTexture() {
   const cv = document.createElement('canvas');
   cv.width = 1024; cv.height = 1024;
@@ -1388,14 +1418,14 @@ function makeGhostTexture() {
   c.fillStyle = '#fff'; c.strokeStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
   const SL = '"Arial Black", Impact, "Helvetica Neue", Arial, sans-serif', SF = 'Georgia, "Times New Roman", serif';
   const signs = [
-    [['BULL', 70, SL], ['DURHAM', 86, SL], ['SMOKING TOBACCO', 32, SF]],
-    [['SUN SUPPLY CO.', 60, SF], ['HARDWARE', 62, SL], ['WHOLESALE', 34, SL]],
+    [['CIGARS', 84, SL], ['TOBACCO', 74, SL], ['NEWS \u00b7 MAGAZINES', 32, SF]],
+    [['HARDWARE', 70, SL], ['FEED & SEED', 60, SF], ['WHOLESALE', 34, SL]],
     [['HOTEL', 104, SL], ['ROOMS $1 UP', 48, SF], ['FIREPROOF', 30, SL]],
     [['ROBERTS', 78, SF], ['STUDIO', 82, SL], ['PORTRAITS', 32, SF]],
-    [['WILLARD', 66, SL], ['OVERLAND', 70, SL], ['SERVICE STATION', 34, SF]],
+    [['GARAGE', 84, SL], ['AUTO REPAIRS', 56, SF], ['TIRES \u00b7 BATTERIES', 32, SL]],
     [['FULWILER', 76, SL], ['MOTOR CO.', 62, SF], ['SALES \u00b7 SERVICE', 30, SL]],
-    [['ABILENE', 84, SL], ['STORAGE &', 52, SF], ['TRANSFER', 62, SL]],
-    [['KEY CITY', 84, SL], ['COFFEE', 80, SF], ['ROASTED DAILY', 30, SL]],
+    [['STORAGE', 84, SL], ['& TRANSFER', 56, SF], ['FIREPROOF WAREHOUSE', 30, SL]],
+    [['ABILENE', 84, SL], ['THE KEY CITY', 58, SF], ['OF WEST TEXAS', 32, SL]],
   ];
   signs.forEach((lines, k) => {
     const x0 = (k % 2) * 512, y0 = Math.floor(k / 2) * 256;

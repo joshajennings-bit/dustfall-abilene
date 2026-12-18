@@ -149,35 +149,49 @@ export function fallbackLayout() {
   // north-south streets from the tracks (the 100 block runs from North 1st to North 2nd) with even numbers on the
   // west side, so 352 Cypress is on the west side of Cypress half way up the 300 block.
   const L = (z0, z1, depth, name, levels, more) => ({ z0, z1, depth, tags: Object.assign({ name, 'building:levels': String(levels) }, more || {}) });
+  const LOT = (z0, z1) => ({ z0, z1, lot: true });   // open ground: a car park
   const forced = {
-    // west side of Cedar
+    // Hickory to Cedar: the east side of Hickory and the west side of Cedar
+    '3|N0|W': [L(-139.4, -122, 30, '12th Armored Division Memorial Museum', 2), L(-62, -44.6, 26, 'Datroo Technologies', 2)],
+    '3|N1|W': [L(-176, -160.6, 26, 'Abilene Printing & Stationery', 1)],
     '3|N0|E': [L(-108, -80, 34, 'NCCIL Parking Garage', 2, { building: 'garage' }), L(-78, -44.6, 30, 'NCCIL', 1)],
+    '3|N1|E': [L(-255.4, -240, 28, 'Wagstaff LLP', 2), L(-204, -193.5, 24, 'Cedar Street Coffee', 1), L(-192, -160.6, 34, 'Abilene Public Library', 2)],
+    '3|N2|E': [L(-303, -291.5, 24, 'New Life Counseling', 1), L(-290, -276.6, 24, '3rd Street Printing & Sign Co', 1)],
     // Cedar to Cypress: the Elks on North 1st at Cedar, then the west side of Cypress from the Grace to the Paramount
-    '4|N0|W': [L(-70, -44.6, 30, 'Elks Building', 2), L(-126, -116, 24, 'The Leaf', 1), L(-139.4, -127, 26, 'Seven and One Books', 2)],
-    // businesses with North 2nd and North 3rd addresses stand on the nearest corner of the block they are in
-    '3|N1|W': [L(-178, -160.6, 30, '12th Armored Division Memorial Museum', 2)],
-    '3|N1|E': [L(-192, -160.6, 34, 'Abilene Public Library', 2), L(-204, -193.5, 24, 'Cedar Street Coffee', 1)],
-    '4|N1|W': [L(-174, -160.6, 26, 'Cockerell Galleries', 2), L(-186, -175.5, 24, "Aylin's Bridal", 1)],
+    '4|N0|W': [L(-139.4, -127, 22, "Aylin's Bridal", 1), L(-70, -44.6, 30, 'Elks Building', 2)],
+    '4|N1|W': [L(-172, -160.6, 22, 'The Leaf', 1)],
     '4|N2|W': [L(-290, -276.6, 26, 'Blizzard & Zimmerman', 2)],
-    '4|N0|E': [L(-139.4, -112, 32, 'Cypress Building', 3), L(-110, -86, 30, 'Compton Building', 2), L(-84, -44.6, 44, 'The Grace Museum', 4, { tourism: 'museum' })],
-    '4|N1|E': [L(-255.4, -238, 30, "O'Kelley Building", 4), L(-215, -203, 26, 'Free Play Arcade', 2), L(-201, -190, 26, 'United Way of Abilene', 2), L(-188, -172, 28, 'Center for Contemporary Arts', 2)],
-    '4|N2|E': [L(-352, -327, 42, 'Paramount Theatre', 3, { amenity: 'theatre' }), L(-300.6, -276.6, 30, 'Hotel Wooten', 16, { building: 'hotel' })],
+    '4|N0|E': [L(-139.4, -112, 28, 'Cypress Building', 3), L(-110, -86, 30, 'Compton Building', 2), L(-84, -44.6, 44, 'The Grace Museum', 4, { tourism: 'museum' })],
+    '4|N1|E': [L(-255.4, -238, 30, "O'Kelley Building", 4), L(-215, -203, 26, 'Free Play Arcade', 2), L(-201, -190, 26, 'United Way of Abilene', 2), L(-188, -172, 28, 'Center for Contemporary Arts', 2), L(-171, -160.6, 22, 'Bodegish', 1)],
+    '4|N2|E': [L(-352, -327, 42, 'Paramount Theatre', 3, { amenity: 'theatre' }), L(-313, -302, 26, 'IN-Focus Digital', 2), L(-300.6, -276.6, 30, 'Hotel Wooten', 16, { building: 'hotel' })],
     // Cypress to Pine: east side of Cypress, west side of Pine
     '5|N1|W': [L(-255.4, -230, 30, 'Mims Building', 8, { building: 'office' }), L(-204, -194.5, 24, "Bogie's Deli", 2), L(-193.5, -183, 24, 'Monks Coffee Shop', 2)],
-    '5|N0|W': [L(-139.4, -126, 24, 'Vagabond Pizza', 2)],
     '5|N2|W': [L(-300, -276.6, 30, 'Landmark on Cypress', 3, { building: 'apartments' })],
     '5|N0|E': [L(-72, -44.6, 32, 'Alexander Building', 7, { building: 'office' })],
     '5|N1|E': [L(-222, -210, 26, 'The Hallows', 2), L(-209, -197, 32, 'Under One Roof', 2), L(-196, -186.5, 24, 'Art Attack Tattoo', 2), L(-185, -173.5, 26, "Fat Boss's Pub", 2), L(-172.5, -160.6, 26, 'Grain Theory', 2)],
     '5|N2|E': [L(-300, -276.6, 30, 'Grant Building', 3, { building: 'office' })],
     // east side of Pine
-    '6|N0|W': [L(-139.4, -127, 24, 'Betty & June', 2), L(-125.5, -115, 24, 'Majestic Coffee', 2)],
+    '6|N0|W': [L(-139.4, -127, 24, 'Betty & June', 2), L(-125.5, -115, 24, 'Majestic Coffee', 2), L(-113.5, -104, 22, 'Superior Hair Studio', 1)],
     '6|N1|W': [L(-212, -188, 32, 'Abilene ISD', 2, { building: 'government' })],
-    // east side of Walnut
-    '7|N0|W': [L(-60, -44.6, 30, 'Pfeifer Building', 2), L(-112, -92, 30, 'Fulwiler Building', 2), L(-126, -113.5, 28, 'The Ice House at Lone Star Dry Goods', 2)],
-    '7|N1|W': [L(-176, -160.6, 28, 'Living Chic', 2)],
-    '7|N2|W': [L(-318, -300, 30, 'Bible Hardware', 1), L(-339, -326, 26, 'The Arrangement', 1)],
     '6|N2|W': [L(-352, -308, 34, 'Federal Building', 3, { building: 'government' })],
+    // east side of Walnut (333 and 357 Walnut, Bible Hardware and The Arrangement, are past the edge of this map);
+    // the ground south of the Fulwiler Building is left open so the motor company's sign on its side wall can be seen
+    '7|N0|W': [L(-139.4, -127.5, 24, 'The Kings Barbers', 1), L(-126, -113.5, 28, 'The Ice House at Lone Star Dry Goods', 2), L(-112, -92, 30, 'Fulwiler Building', 2), LOT(-91, -61), L(-60, -44.6, 30, 'Pfeifer Building', 2)],
+    '7|N1|W': [L(-236, -223, 28, 'SIPCO', 2), L(-176, -160.6, 28, 'Living Chic', 2)],
   };
+  // Shops whose door is on a numbered street stand behind the corner lot, facing that street. Abilene gives the
+  // north side of an east-west street the even numbers, so 1138 North 2nd is on the north side, a third of the way
+  // from Cypress to Cedar. [x0, x1, z0, z1, name, storeys]
+  const sideLots = [
+    [-230.4, -217, -139.4, -124, 'Abilene Lodge No. 559', 2],          // 1265 1/2 North 2nd
+    [-122.5, -102, -139.4, -127.5, 'Limone Rush', 1],                  // 1167
+    [-94.5, -80, -139.4, -125, 'Cockerell Galleries', 2],              // 1133
+    [-122.5, -102, -172, -160.6, 'Traditions Real Estate Group', 1],   // 1150
+    [-94.5, -74, -171.5, -160.6, 'Seven and One Books', 2],            // 1138
+    [-1.5, 14.5, -175, -160.6, 'Vagabond Pizza', 2],                   // 1056
+    [21, 38, -172.5, -160.6, 'Lily Lane Plant Co', 2],                 // 202 Pine, the suites along North 2nd
+    [112.5, 131, -139.4, -127.5, 'Golden Girls Tanning', 1],           // 959
+  ];
 
   const fillHalf = (xa, xb, z0, z1, faceWest, key, dense) => {
     // xa = street-side x, xb = alley-side x. lots are stacked along z.
@@ -193,6 +207,7 @@ export function fallbackLayout() {
     }
     if (z1 > cur + 6) spans.push([cur, z1, null]);
     for (const [a, b, L] of spans) {
+      if (L && L.lot) { out.parking.push({ pts: rect(Math.min(xa, xb), a + 0.5, Math.max(xa, xb), b - 0.5) }); continue; }
       if (L) {
         const d = Math.min(L.depth, depthMax);
         addB(rect(Math.min(xa, xa + dir * d), a, Math.max(xa, xa + dir * d), b), L.tags);
@@ -257,6 +272,13 @@ export function fallbackLayout() {
   out.parks.push({ pts: rect(2, -23, 63, -1), name: 'Everman Park' });
   out.parks.push({ pts: rect(-29.4, -181, -3, -160.6), name: 'Minter Park' });   // 209 Cypress: the east side, at North 2nd
   out.parks.push({ pts: rect(-29.4, -84, 12, -44.6), name: 'Cypress Plaza' });
+  // the side-street shops take their ground from whatever was dealt onto it
+  for (const [x0, x1, z0, z1, name, levels] of sideLots) {
+    const hit = (pts) => { let ax = 1e9, bx = -1e9, az = 1e9, bz = -1e9; for (const q of pts) { ax = Math.min(ax, q[0]); bx = Math.max(bx, q[0]); az = Math.min(az, q[1]); bz = Math.max(bz, q[1]); } return ax < x1 - 0.3 && bx > x0 + 0.3 && az < z1 - 0.3 && bz > z0 + 0.3; };
+    out.buildings = out.buildings.filter((b) => b.tags.name || !hit(b.pts));
+    out.parking = out.parking.filter((b) => !hit(b.pts));
+    addB(rect(x0, z0, x1, z1), { name, 'building:levels': String(levels) });
+  }
   // keep only buildings inside the query radius (+ a little slack, as Overpass returns whole ways)
   out.buildings = out.buildings.filter((b) => {
     let cx = 0, cz = 0;

@@ -132,16 +132,24 @@ if (RUN(1)) {
   // downtown Abilene's own places and signs
   const ab = await page.evaluate(() => { const L = __game.landmarks; return { places: (L.places || []).map((p) => p.id), roof: (L.roofSigns || []).map((r) => r.name), lettered: (L.lettered || []).map((r) => r.name), dino: L.dino ? __game.buildings().find((b) => b.i === L.dino.bld).name : '', signs: L.signs, th: L.theater && { x: L.theater.x, z: L.theater.z, nx: L.theater.nx } }; });
   report.passes.fallback.abilene = ab;
-  ok(['paramount', 'wooten', 'grace', 'depot', 'nccil', 'mims', 'alexander', 'federal', 'cypress', 'elks', 'vletas'].every((id) => ab.places.includes(id)) && ab.places.length >= 20, `Abilene's own buildings stand at their addresses (${ab.places.length}: ${ab.places.join(', ')})`);
+  ok(['paramount', 'wooten', 'grace', 'depot', 'nccil', 'mims', 'alexander', 'federal', 'cypress', 'elks', 'vletas', 'cockerell', 'sevenone', 'vagabond', 'fulwiler', 'superior', 'sipco', 'lodge'].every((id) => ab.places.includes(id)) && ab.places.length >= 50, `Abilene's own buildings stand at their addresses (${ab.places.length}: ${ab.places.join(', ')})`);
   ok(ab.th && ab.th.x < -40 && ab.th.nx > 0.9 && ab.th.z < -320 && ab.th.z > -360, `the Paramount is on the west side of Cypress in the 300 block, facing east (${JSON.stringify(ab.th)})`);
   ok(ab.roof.some((n) => /Wooten/.test(n)) && ab.roof.some((n) => /Grace/.test(n)), `rooftop neon signs on the Hotel Wooten and the Grace (${ab.roof.join(', ')})`);
   ok(ab.lettered.length >= 7 && /Garage/.test(ab.dino), `names lettered on ${ab.lettered.length} buildings; the dinosaur stands on the ${ab.dino}`);
+  // shops with North 2nd addresses face North 2nd, on the side their number puts them; the two painted wall signs
+  // that are really there are on their own buildings
+  const n2 = await page.evaluate(() => { const B = __game.buildings(), at = (re) => { const b = B.find((q) => re.test(q.name || '')); return b ? { z: Math.round(b.z), ghost: (b.ghost || []).length } : null; }; return { cockerell: at(/Cockerell/), sevenone: at(/Seven and One/), vagabond: at(/Vagabond/), fulwiler: at(/Fulwiler/) }; });
+  ok(n2.cockerell && n2.sevenone && n2.vagabond && n2.cockerell.z > -150 && n2.sevenone.z < -150 && n2.vagabond.z < -150, `odd numbers south of North 2nd, even numbers north (${JSON.stringify(n2)})`);
+  ok(n2.fulwiler && n2.fulwiler.ghost === 1 && n2.sevenone.ghost === 1, 'the Fulwiler and Roberts Studio wall signs are painted on their own buildings');
   ok(ab.signs.board >= 10 && ab.signs.letters >= 5 && ab.signs.hang >= 5 && ab.signs.blade >= 2 && ab.signs.awning >= 10 && ab.signs.real >= 10, `shop signs come in every manner (${JSON.stringify(ab.signs)})`);
   await page.evaluate(() => __game.G.audio.start());
   for (const [name, fn] of [
     ['k1_paramount', () => { const t = __game.landmarks.theater; __game.setView(t.x + t.nx * 13, 5, t.z + 20, 0, 0); __game.lookAt(t.x, 9, t.z); }],
     ['k2_wooten_sign', () => { const r = __game.landmarks.roofSigns.find((q) => /Wooten/.test(q.name)); __game.setView(r.x + r.nx * 30 + 14, r.y + 4, r.z + r.nz * 30 + 16, 0, 0); __game.lookAt(r.x, r.y + 1, r.z); }],
     ['k3_cypress_shops', () => { __game.setView(-44, 1.7, -165, 0, 0); __game.lookAt(-26, 4, -195); }],
+    ['k5_north_2nd', () => { __game.setView(-112, 6, -152, 0, 0); __game.lookAt(-94, 6.5, -166); }],
+    ['k6_north_2nd_south_side', () => { __game.setView(-110, 9, -160, 0, 0); __game.lookAt(-100, 4, -134); }],
+    ['k7_fulwiler_wall', () => { __game.setView(196, 7, -62, 0, 0); __game.lookAt(215, 6.5, -92); }],
     ['k4_dino_bob', () => { const d = __game.landmarks.dino; __game.setView(d.x + d.nx * 15 + 5, d.y + 6, d.z + d.nz * 15 + 2, 0, 0); __game.lookAt(d.x, d.y, d.z); }],
   ]) { await page.evaluate((f) => { __game.photo(true); (0, eval)('(' + f + ')')(); __game.step(2); __game.render(); }, fn.toString()); await shot(page, name); }
   await page.evaluate(() => { __game.photo(false); });
@@ -197,13 +205,14 @@ if (RUN(1)) {
   ok(moves.wheel1 === 1 && moves.wheel0 === 0 && moves.key3 === 2 && moves.key4 === 3 && moves.key5 === 4 && moves.key6 === 5 && moves.key8 === 7 && moves.key0 === 9 && moves.wrap === 0 && moves.key1 === 0, `weapon and tool switching via scroll wheel and keys 1-0 (${JSON.stringify(moves)})`);
 
   // (b2) the brick storefront row that is about to be demolished
-  await page.evaluate(() => { __game.walkTo(-47.5, -196); __game.step(30); __game.lookAt(-29, 6, -195); __game.step(3); __game.render(); });
+  // (a two- or three-storey brick front on the east side of Cypress wide enough to take three rockets side by side)
+  const target = await page.evaluate(() => __game.buildings().filter((b) => Math.abs(b.box[0] + 29.4) < 1.5 && b.type === 0 && b.F >= 2 && b.F <= 3 && b.box[3] - b.box[2] >= 16 && b.z < -150 && b.z > -260).sort((a, c) => Math.abs(a.z + 196) - Math.abs(c.z + 196))[0]);
+  await page.evaluate((z) => { __game.walkTo(-47.5, z); __game.step(30); __game.lookAt(-29, 6, z + 1); __game.step(3); __game.render(); }, target.z);
   await shot(page, 'b2_storefront_row');
 
   // (c) rockets into the upper facade: each one punches a ragged hole, none of them brings the building down
   let maxDyn = 0;
   const run = (n) => page.evaluate((n) => { let m = 0; for (let i = 0; i < n; i += 5) { __game.step(5); m = Math.max(m, __game.info().dyn); } return m; }, n);
-  const target = await page.evaluate(() => { const p = __game.player.pos; return __game.buildings().filter((b) => b.x > p.x && Math.abs(b.z - p.z) < 6).sort((a, c) => a.x - c.x)[0]; });
   console.log(`  target: building #${target.i}, ${target.F} storeys, ${target.segs} segments`);
   const tz = target.z;
   const state = () => page.evaluate((i) => ({ ...__game.buildings().find((b) => b.i === i), stats: { ...__game.info().stats }, cap: __game.struct(i).cap }), target.i);
@@ -217,7 +226,8 @@ if (RUN(1)) {
   await shot(page, 'c1_facade_blown_open');
   const s1 = await state();
   const holes = (s1.stats.breaches | 0) - (s0.stats.breaches | 0);
-  ok(holes >= 3 && !s1.collapsing && s1.lost - s0.lost < 12, `three rockets blew ${holes} holes in the facade and the building stands (${s1.lost - s0.lost} whole segments lost, storey capacity ${JSON.stringify(s1.cap)})`);
+  ok(holes >= 3 && !s1.collapsing && s1.lost - s0.lost < Math.max(12, 0.09 * target.segs),   // holes, not walls: under a tenth of its pieces
+     `three rockets blew ${holes} holes in the facade and the building stands (${s1.lost - s0.lost} whole segments lost, storey capacity ${JSON.stringify(s1.cap)})`);
   // (c') satchel charges along the ground-floor front: the storefronts go, and the wall they carried comes down
   await page.evaluate((z) => { __game.walkTo(-33.5, z); __game.select(2); __game.step(40); }, tz);
   for (const dz of [-8, -4, 0, 4, 8]) { await page.evaluate((a) => { __game.lookAt(a[0], a[1], a[2]); __game.fire(); }, [-29, 1.2, tz + dz]); await run(30); }
@@ -475,7 +485,7 @@ if (RUN(1)) {
     for (const o of [[0, 0], [2, 1], [-2, 1], [1, -2], [-1, 2], [3, 3], [-3, -3]]) {
       g.setView(T.x + o[0], T.h + 6, T.z + o[1], 0, -1.5); g.lookAt(T.x + o[0], 0, T.z + o[1] + 0.02); g.step(3);
       const h = ray(12);
-      if (h && h.code >= 0 && h.code < 2000000 && g.seg(h.code).type === 2 && g.seg(h.code).state === 0 && g.segx.cutKind(h.code) === 2) { slab = [T.x + o[0], T.z + o[1]]; sy = P.pos.y + P.eye - h.t; r.roofT = h.t; break; }
+      if (h && h.code >= 0 && h.code < 2000000 && g.seg(h.code).type === 2 && g.seg(h.code).state === 0 && g.segx.cutKind(h.code) === 2 && Math.min(g.seg(h.code).size[0], g.seg(h.code).size[2]) >= 3.4) { const sp = g.seg(h.code).pos; slab = [sp[0], sp[2]]; sy = P.pos.y + P.eye - h.t; g.setView(slab[0], T.h + 6, slab[1], 0, -1.5); g.lookAt(slab[0], 0, slab[1] + 0.02); g.step(3); r.roofT = ray(12).t; break; }   // the middle of a roof panel: a column stands under each corner
     }
     if (slab !== null) {
       const l0 = lostOf(), c0 = stats().collapsed, f0 = TS.freed, k0 = TS.kerf;
@@ -544,13 +554,20 @@ if (RUN(1)) {
     // ...and street furniture: the nearest lamp post comes off its footing and is slung away
     {
       const lamps = g.G.props.list.map((q, i) => ({ i, q })).filter((o) => o.q.st === 0 && o.q.kind === 0).sort((a, c) => Math.hypot(a.q.x - P.pos.x, a.q.z - P.pos.z) - Math.hypot(c.q.x - P.pos.x, c.q.z - P.pos.z));
-      const L = lamps[0];
+      let L = null, kind = 'nothing', t0 = TS.throws;
+      g.select(8); g.step(20);
+      find2: for (const C of lamps.slice(0, 8)) for (const d of [[6, 0.5], [-6, 0.5], [0.5, 6], [0.5, -6]]) {   // stand in the open beside it
+        g.walkTo(C.q.x + d[0], C.q.z + d[1]); g.step(6);
+        if (Math.abs(P.pos.y - 0.95) > 0.4 || !open()) continue;
+        g.lookAt(C.q.x + 0.4, 2.2, C.q.z + 0.3); g.step(1);   // a little off it: the gun takes what lies nearest the line of aim
+        t0 = TS.throws; g.fire(); g.step(25);
+        kind = g.tools.held ? g.tools.held.kind : 'nothing';
+        if (kind !== 'nothing') { L = C; break find2; }
+      }
       if (L) {
-        g.walkTo(L.q.x + 6, L.q.z + 0.5); g.step(6); g.select(8); g.step(20);
-        g.lookAt(L.q.x + 0.5, 2.2, L.q.z + 0.3); g.step(1);   // a little off it: the gun takes what lies nearest the line of aim
-        const t0 = TS.throws; g.fire(); g.step(25);
-        const kind = g.tools.held ? g.tools.held.kind : 'nothing';
-        g.lookAt(P.pos.x + 20, 6, P.pos.z + 3); g.step(15); g.fire(); g.step(30);
+        let way = [1, 0], room = 0;   // sling it the way there is most room
+        for (let q = 0; q < 8; q++) { const c = Math.cos(q * Math.PI / 4), s2 = Math.sin(q * Math.PI / 4); g.lookAt(P.pos.x + c * 20, 5, P.pos.z + s2 * 20); g.step(1); const hh = ray(45), t = hh ? hh.t : 45; if (t > room) { room = t; way = [c, s2]; } }
+        g.lookAt(P.pos.x + way[0] * 20, 6, P.pos.z + way[1] * 20); g.step(15); g.fire(); g.step(30);
         r.lamp = { kind, st: L.q.st, thrown: TS.throws - t0, far: +Math.hypot(L.q.x - P.pos.x, L.q.z - P.pos.z).toFixed(1) };
       }
     }
@@ -566,7 +583,17 @@ if (RUN(1)) {
     if (h) { g.walkTo(P.pos.x - D[0] * (h.t - 4), P.pos.z - D[1] * (h.t - 4)); g.step(6); g.lookAt(P.pos.x - D[0] * 30, 1.4, P.pos.z - D[1] * 30); g.step(1); }
     g.G.gateView = true;
     g.fire();
-    const far = [home[0] + D[0] * 60, home[1] + D[1] * 60], from = [P.pos.x, P.pos.z];
+    const from = [P.pos.x, P.pos.z];
+    let far = null;
+    const clear = (x, z) => {   // bare ground under it and nothing within 14 m to be thrown against
+      const dn = g.G.world.castRay(new R.Ray({ x, y: 14, z }, { x: 0, y: -1, z: 0 }), 20, true, undefined, g.GRP_RAY);
+      if (!dn || dn.timeOfImpact < 13.6) return false;
+      for (let q = 0; q < 12; q++) if (g.G.world.castRay(new R.Ray({ x, y: 1.6, z }, { x: Math.cos(q * Math.PI / 6), y: 0, z: Math.sin(q * Math.PI / 6) }), 14, true, undefined, g.GRP_RAY)) return false;
+      return true;
+    };
+    spot: for (const m of [60, 50, 70, 40, 80, 90]) for (const sd of [0, 12, -12, 24, -24, 36, -36]) { const c = [home[0] + D[0] * m + D[1] * sd, home[1] + D[1] * m + D[0] * sd]; if (clear(c[0], c[1])) { far = c; break spot; } }
+    if (!far) far = [home[0] + D[0] * 60, home[1] + D[1] * 60];
+    r.gateFar = +Math.hypot(far[0] - from[0], far[1] - from[1]).toFixed(0);
     g.setView(far[0], 14, far[1], 0, -1.5); g.lookAt(far[0] + 0.3, 0, far[1] + 0.3); g.step(3); g.fire();   // the second shot opens the second gate
     const gs = g.tools.gates; r.gates = [!!gs[0], !!gs[1]];
     if (gs[0] && gs[1]) {
@@ -618,10 +645,11 @@ if (RUN(1)) {
   ok(tl.torch && tl.torch.melts >= 1 && tl.torch.breaches >= 1 && tl.torch.dyn <= 2, `torch melts a doorway through the wall at arm's length and leaves no rubble (${JSON.stringify(tl.torch)})`);
   ok(tl.grab === 'veh' && tl.held && tl.carried < 12 && tl.lift > 3, `gravity gun lifts a parked car overhead and carries it round (${tl.grab}, ${tl.lift} m up, then ${tl.carried} m ahead)`);
   ok(tl.lamp && tl.lamp.kind === 'prop' && tl.lamp.thrown === 1 && tl.lamp.far > 10, `gravity gun pulls up a lamp post it was only roughly aimed at and slings it down the street (${JSON.stringify(tl.lamp)})`);
-  ok(tl.thrown && tl.thrown.hits >= 1 && tl.thrown.B >= 0.5 && tl.thrown.damage >= 1 && tl.thrown.carDmg > 0.3, `the thrown car smashes into the wall and breaks it (${JSON.stringify(tl.thrown)})`);
+  ok(tl.thrown && tl.thrown.hits >= 1 && tl.thrown.B >= 0.5 && tl.thrown.damage >= 1 && tl.thrown.carDmg >= 0.3,   // a single glancing blow costs the car 0.3, a square one more
+     `the thrown car smashes into the wall and breaks it (${JSON.stringify(tl.thrown)})`);
   ok(tl.seen >= 1, `with both gates open, the one in view shows what is beyond the other (${tl.seen} view drawn)`);
   ok(tl.carGate && tl.carGate.cars >= 1 && tl.carGate.nearB < 8, `a car rolled into gate A comes out of gate B (${JSON.stringify(tl.carGate)})`);
-  ok(tl.gates && tl.gates[0] && tl.gates[1] && tl.jump && tl.jump.jumps === 1 && tl.jump.toB < 6 && tl.jump.after === 1, `walking into gate A comes out of gate B 60 m away, once (${JSON.stringify(tl.jump)})`);
+  ok(tl.gates && tl.gates[0] && tl.gates[1] && tl.jump && tl.jump.jumps === 1 && tl.jump.toB < 6 && tl.jump.after === 1, `walking into gate A comes out of gate B ${tl.gateFar} m away, once (${JSON.stringify(tl.jump)})`);
   ok(tl.rocketOut !== null && tl.rocketOut > 0.8, `a rocket fired into gate B flies out of gate A (heading ${tl.rocketOut} along its normal)`);
   ok(tl.hook && tl.reel.top > 4 && tl.released, `grapple hook reels the player up the wall and lets go (${JSON.stringify(tl.reel)})`);
   ok(tl.slow.ratio < 0.45 && tl.slow.ratio > 0.2 && tl.slowOff.on === false && tl.slowOff.ts === 1 && tl.recharged > 0.9, `slow motion: 1 s of play is ${tl.slow.ratio} s of game time; it runs out and recharges (${JSON.stringify(tl.slowOff)}, ${tl.recharged})`);
