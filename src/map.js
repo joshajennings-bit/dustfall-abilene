@@ -153,17 +153,29 @@ export function fallbackLayout() {
     // west side of Cedar
     '3|N0|E': [L(-108, -80, 34, 'NCCIL Parking Garage', 2, { building: 'garage' }), L(-78, -44.6, 30, 'NCCIL', 1)],
     // Cedar to Cypress: the Elks on North 1st at Cedar, then the west side of Cypress from the Grace to the Paramount
-    '4|N0|W': [L(-70, -44.6, 30, 'Elks Building', 2)],
+    '4|N0|W': [L(-70, -44.6, 30, 'Elks Building', 2), L(-126, -116, 24, 'The Leaf', 1), L(-139.4, -127, 26, 'Seven and One Books', 2)],
+    // businesses with North 2nd and North 3rd addresses stand on the nearest corner of the block they are in
+    '3|N1|W': [L(-178, -160.6, 30, '12th Armored Division Memorial Museum', 2)],
+    '3|N1|E': [L(-192, -160.6, 34, 'Abilene Public Library', 2), L(-204, -193.5, 24, 'Cedar Street Coffee', 1)],
+    '4|N1|W': [L(-174, -160.6, 26, 'Cockerell Galleries', 2), L(-186, -175.5, 24, "Aylin's Bridal", 1)],
+    '4|N2|W': [L(-290, -276.6, 26, 'Blizzard & Zimmerman', 2)],
     '4|N0|E': [L(-139.4, -112, 32, 'Cypress Building', 3), L(-110, -86, 30, 'Compton Building', 2), L(-84, -44.6, 44, 'The Grace Museum', 4, { tourism: 'museum' })],
-    '4|N1|E': [L(-255.4, -238, 30, "O'Kelley Building", 4), L(-215, -203, 26, 'The Local', 2)],
+    '4|N1|E': [L(-255.4, -238, 30, "O'Kelley Building", 4), L(-215, -203, 26, 'Free Play Arcade', 2), L(-201, -190, 26, 'United Way of Abilene', 2), L(-188, -172, 28, 'Center for Contemporary Arts', 2)],
     '4|N2|E': [L(-352, -327, 42, 'Paramount Theatre', 3, { amenity: 'theatre' }), L(-300.6, -276.6, 30, 'Hotel Wooten', 16, { building: 'hotel' })],
     // Cypress to Pine: east side of Cypress, west side of Pine
-    '5|N1|W': [L(-255.4, -230, 30, 'Mims Building', 8, { building: 'office' }), L(-204, -194.5, 24, "Bogie's Deli", 2), L(-193.5, -183, 24, 'Monks Coffee Shop', 2), L(-176, -160.6, 24, 'Vagabond Pizza', 2)],
+    '5|N1|W': [L(-255.4, -230, 30, 'Mims Building', 8, { building: 'office' }), L(-204, -194.5, 24, "Bogie's Deli", 2), L(-193.5, -183, 24, 'Monks Coffee Shop', 2)],
+    '5|N0|W': [L(-139.4, -126, 24, 'Vagabond Pizza', 2)],
+    '5|N2|W': [L(-300, -276.6, 30, 'Landmark on Cypress', 3, { building: 'apartments' })],
     '5|N0|E': [L(-72, -44.6, 32, 'Alexander Building', 7, { building: 'office' })],
-    '5|N1|E': [L(-224, -204, 32, 'Under One Roof', 2), L(-185, -173.5, 26, "Fat Boss's Pub", 2), L(-172.5, -160.6, 26, 'Grain Theory', 2)],
+    '5|N1|E': [L(-222, -210, 26, 'The Hallows', 2), L(-209, -197, 32, 'Under One Roof', 2), L(-196, -186.5, 24, 'Art Attack Tattoo', 2), L(-185, -173.5, 26, "Fat Boss's Pub", 2), L(-172.5, -160.6, 26, 'Grain Theory', 2)],
     '5|N2|E': [L(-300, -276.6, 30, 'Grant Building', 3, { building: 'office' })],
     // east side of Pine
-    '6|N0|W': [L(-139.4, -127, 24, 'Betty & June', 2)],
+    '6|N0|W': [L(-139.4, -127, 24, 'Betty & June', 2), L(-125.5, -115, 24, 'Majestic Coffee', 2)],
+    '6|N1|W': [L(-212, -188, 32, 'Abilene ISD', 2, { building: 'government' })],
+    // east side of Walnut
+    '7|N0|W': [L(-60, -44.6, 30, 'Pfeifer Building', 2), L(-112, -92, 30, 'Fulwiler Building', 2), L(-126, -113.5, 28, 'The Ice House at Lone Star Dry Goods', 2)],
+    '7|N1|W': [L(-176, -160.6, 28, 'Living Chic', 2)],
+    '7|N2|W': [L(-318, -300, 30, 'Bible Hardware', 1), L(-339, -326, 26, 'The Arrangement', 1)],
     '6|N2|W': [L(-352, -308, 34, 'Federal Building', 3, { building: 'government' })],
   };
 
@@ -239,11 +251,11 @@ export function fallbackLayout() {
   addB(rect(120, 27, 170, 46), { building: 'industrial', 'building:levels': '3' });
   out.parking.push({ pts: rect(-56, -21, 0, -9) });
   out.parking.push({ pts: rect(214, 28, 280, 46) });
-  // The downtown greens: Everman Park on North 1st beside the depot, Minter Park, the pocket park on Cypress between
-  // the hotel and the theatre, and Cypress Plaza on the corner the newspaper building used to stand on. (The lots
+  // The downtown greens: Everman Park on North 1st beside the depot, Minter Park on Cypress at North 2nd, and
+  // Cypress Plaza on the corner the newspaper building used to stand on. (The lots
   // generated on that ground are dropped when the city is built.)
   out.parks.push({ pts: rect(2, -23, 63, -1), name: 'Everman Park' });
-  out.parks.push({ pts: rect(-94.75, -326.2, -50.6, -301.4), name: 'Minter Park' });
+  out.parks.push({ pts: rect(-29.4, -181, -3, -160.6), name: 'Minter Park' });   // 209 Cypress: the east side, at North 2nd
   out.parks.push({ pts: rect(-29.4, -84, 12, -44.6), name: 'Cypress Plaza' });
   // keep only buildings inside the query radius (+ a little slack, as Overpass returns whole ways)
   out.buildings = out.buildings.filter((b) => {

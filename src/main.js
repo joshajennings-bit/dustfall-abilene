@@ -5,7 +5,7 @@ import { G, GRP_RAY, CODE_VEH } from './ctx.js';
 import { clamp } from './util.js';
 import { loadMap } from './map.js';
 import { buildCity, city, makeSignTexture, makeGhostTexture } from './city.js';
-import { finalize, setCulling, blast, spoil, update as segUpdate, counts, rubbleStats, buildings, sState, sPos, sType, sSize, segGlass, ST, demolish, activate } from './segs.js';
+import { cutKind, segSevered, segKind, finalize, setCulling, blast, spoil, update as segUpdate, counts, rubbleStats, buildings, sState, sPos, sType, sSize, segGlass, ST, demolish, activate } from './segs.js';
 import { makeSegMaterial, makeSky, shared, SUN_DIR, HAZE, FOG_DENSITY } from './materials.js';
 import { buildVehicles, buildProps, vehicles, propsApi, cullVehicles, setVehicleCulling } from './things.js';
 import { initFX, fx } from './fx.js';
@@ -15,7 +15,7 @@ import { initWeapons, updateWeapons, selectWeapon, fireOnce, altOnce, W, WEAPONS
 import { initHUD, setStatus, showReady, setOverlay, updateHUD, hudFlash, setScaleHUD } from './hud.js';
 import { makeDRS } from './drs.js';
 import { makePost } from './post.js';
-import { initTools, updateTools, timeScale, TOOL } from './tools.js';
+import { initTools, updateTools, timeScale, TOOL, renderGates } from './tools.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -113,6 +113,11 @@ const draw = { calls: 0, tris: 0 };
 let post = null;
 const drawStats = () => { draw.calls = renderer.info.render.calls; draw.tris = renderer.info.render.triangles; };
 function render() {
+  // on the leanest tiers the shadow map is only redrawn every few frames (the sun does not move)
+  frameNo++;
+  if (shadowEvery > 1) { renderer.shadowMap.autoUpdate = false; if (frameNo % shadowEvery === 0 || !sun.shadow.map) renderer.shadowMap.needsUpdate = true; }
+  else renderer.shadowMap.autoUpdate = true;
+  renderGates(renderer, scene, camera, cullVehicles);
   cullVehicles(camera);
   if (post) post.render(scene, camera, drawStats);
   else { renderer.render(scene, camera); drawStats(); }
@@ -128,10 +133,18 @@ function render() {
 const SHADOW_TIERS = [4096, 2048, 1024];
 const SCALE_KEY = 'dustfall.render.v1';
 let drs = null, gpuTimer = null, shadowBase = 4096, appliedTier = 0, saveT = 0, hiddenSkip = 0;
+// Quality tiers, each cheaper than the last: shadow map 4096, 2048, 1024; then ambient occlusion goes; then bloom
+// goes, shadows are redrawn every other frame and the views through the gates shrink; and last, shadows at 512
+// redrawn every fourth frame and the gates show light only.
+const LEAN_TIERS = 3;
+let shadowEvery = 1, frameNo = 0;
 function setShadowTier(t) {
   appliedTier = t;
-  if (post) post.ao = t < SHADOW_TIERS.length;      // last tier: ambient occlusion goes too
-  const size = Math.min(shadowBase, SHADOW_TIERS[Math.min(t, SHADOW_TIERS.length - 1)]);
+  const lean = t - (SHADOW_TIERS.length - 1);       // 1: no ambient occlusion, 2: no bloom either, 3: the least
+  if (post) { post.ao = lean < 1; post.bloom = lean < 2; }
+  shadowEvery = lean >= 3 ? 4 : lean >= 2 ? 2 : 1;
+  G.gateScale = lean >= 2 ? 0.33 : 0.5; G.gateView = lean < 3;
+  const size = Math.min(shadowBase, lean >= 3 ? 512 : SHADOW_TIERS[Math.min(t, SHADOW_TIERS.length - 1)]);
   if (sun.shadow.mapSize.x === size) return;
   sun.shadow.mapSize.set(size, size);
   if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -172,9 +185,9 @@ function initScaling(refreshMs) {
   try { mem = JSON.parse(localStorage.getItem(SCALE_KEY) || 'null'); } catch (e) { /* private mode */ }
   const fresh = mem && mem.w === innerWidth && mem.h === innerHeight && mem.dpr === dpr;
   drs = makeDRS({
-    maxScale: cap, minScale: Math.min(0.5, cap), softFloor: Math.min(0.8, cap), refreshMs,
+    maxScale: cap, minScale: Math.min(0.33, cap), softFloor: Math.min(0.8, cap), refreshMs,
     startScale: fresh ? mem.scale : Math.min(1, cap), startTier: fresh ? mem.tier : 0,
-    shadowTiers: SHADOW_TIERS.filter((s) => s < shadowBase).length + (post ? 1 : 0),
+    shadowTiers: SHADOW_TIERS.length - 1 + LEAN_TIERS,
   });
   gpuTimer = makeGpuTimer(renderer.getContext());
   document.addEventListener('visibilitychange', () => { hiddenSkip = 3; });
@@ -377,7 +390,7 @@ async function boot() {
     render() { updateHUD(0.25, 1 / 60); render(); },
     simMs(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) tick(1 / 60); return (performance.now() - t0) / n; },
     resume() { started = true; setOverlay(false); },
-    player, input, W, G, tools: TOOL,
+    player, input, W, G, tools: TOOL, segx: { cutKind, severed: segSevered, kind: segKind },
     slow(on) { G.tools.setSlow(on); }, timeScale,
   };
 }

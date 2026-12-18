@@ -7,14 +7,15 @@
 //   gpuMs    GPU time of the frame from a timer query, or null where the browser has none
 //
 // Policy
-//   * 60 FPS is the hard floor: scale may fall to `minScale`, then shadows step down, to hold it.
+//   * 60 FPS is the hard floor: scale may fall to `minScale` (a third of full resolution), then quality tiers step
+//     down (shadow resolution, ambient occlusion, bloom, how often shadows are redrawn), to hold it.
 //   * The display's own refresh rate (up to 120 Hz) is a soft goal: scale may fall to `softFloor` to reach it.
 //   * With headroom the scale climbs again, one step at a time. A GPU timer says whether there is room for the
 //     next step; without one the frame rate is pinned at vsync and says nothing, so the controller just tries.
 //     Either way a step up that costs frame rate is undone at once and the next try waits longer.
 //   * When JavaScript, not the GPU, is what is slow (a huge collapse), resolution is left alone.
 
-const STEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
+const STEPS = [0.33, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
 const PIXEL_SHARE = 0.75;   // assumed share of GPU frame time that scales with the pixel count
 const FLOOR_MS = 1000 / 60;
 

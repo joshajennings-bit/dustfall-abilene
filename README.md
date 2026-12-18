@@ -12,8 +12,8 @@ Open `index.html` in a desktop browser and click to deploy.
 | 1 / 2 / 3 | rocket launcher, grenade launcher, satchel charges |
 | 4 / 5 / 6 | .50 heavy machine gun, bunker-buster rocket, artillery fire mission |
 | 7 / 8 | structural cutter, breaching torch (hold left click) |
-| 9 | gravity gun: left click picks up and throws, right click puts down |
-| 0 | portal gun: left click places gate A, right click gate B, X closes both |
+| 9 | gravity gun: left click picks up what you aim at, left click again (or let go of a held click) slings it, right click puts it down |
+| 0 | portal gun: the first shot opens one gate, the next shot the other; further shots move the older gate, right click moves the newer, X closes both |
 | E | grapple hook: fires at the crosshair; hold to reel in, let go to drop off |
 | Q | slow motion on / off |
 | Wheel | cycle weapons and tools |
@@ -61,18 +61,24 @@ stoves in its roof and crazes its glass, without setting it alight.
 
 Four of the ten slots do not explode, and two more keys work whatever is in your hands.
 
-- **Structural cutter (7).** A beam that reaches across the street. Held on a wall it cuts a clean kerf through it,
-  one 30 cm cell after another, with no blast and no rubble. Held on a post, a beam or a floor slab it heats that one
-  member until it is cut free and drops, and nothing else is disturbed: cut the bay you stand over and you have a
-  shaft to the floor below with the roof still up. Thick concrete takes longer than timber.
+- **Structural cutter (7).** A saw, not a blast. Hold the beam on a wall, a floor or a roof and draw: it leaves a
+  clean cut a hand's width wide, held level, plumb or square unless you deliberately take it off at an angle. A line
+  by itself brings nothing down. Close a shape (a rectangle, a triangle, anything) or run the line out to an edge, and
+  the piece it cuts off drops out as it was cut: a doorway in a wall, a shaft through a roof to the floor below. A
+  wall pier is sawn across the same way, and a free-standing column or a run of cornice is sawn through where the
+  beam rests. The structure is worked out again after every piece that goes: a wall with most of its width cut away
+  stands but carries nothing, so take out enough of what holds a floor up and it comes down.
 - **Breaching torch (8).** The same idea at arm's length: hold the flame on one spot for most of a second and a
   doorway-sized piece of the wall is simply gone, reinforced or not, with nothing thrown into the room behind.
-- **Gravity gun (9).** Picks up loose rubble, a fallen slab or a parked car and holds it in front of you; left click
-  throws it. What it does on arrival goes by its weight and speed: a brick chips a wall, a slab holes it, a car goes
-  through it and takes the lamp posts on the way with it. A glancing blow counts for less than a square one.
-- **Portal gun (0).** Two doorways of light, teal and magenta, on any wall, floor or roof. Whatever enters one leaves
-  the other at the same speed, turned to face out of it: you, grenades, rockets and falling debris. A gate closes
-  when the wall it is on comes down.
+- **Gravity gun (9).** Picks up what you point it at, from up to 36 m away, without needing to be dead on: a parked
+  car, a lamp post, a bench, a hydrant, a signal mast, a fallen slab. It hangs in front of you; aim, and left click
+  again (or let go of a held click) slings it. What it does on arrival goes by its weight and speed: a brick chips a
+  wall, a slab holes it, a car goes through it and takes the lamp posts on the way with it. A glancing blow counts
+  for less than a square one.
+- **Portal gun (0).** Two linked doorways of light, teal and magenta, on any wall, floor or roof: the first shot
+  opens one, the next shot the other. Each then shows, live, what lies beyond the other. Whatever enters one leaves
+  the other at the same speed, turned to face out of it: you, grenades, rockets, bullets, falling debris, loose
+  street furniture and cars on the move. A gate closes when the wall it is on comes down.
 - **Grapple hook (E).** Fires a line at whatever the crosshair is on, up to 80 m away. You swing on it at its
   length; holding E reels you in, letting go drops you with the speed you had. If the building it is hooked to
   starts to fall, the hook lets go.
@@ -91,8 +97,10 @@ them sooner and throws less grit, so a falling tower slows a modest CPU about as
 ## Performance
 
 The game picks its own render resolution. It measures frame times while you play and lowers the render scale (shown
-as RENDER SCALE in the HUD, 100% = the display's native resolution) until it holds 60 FPS, dropping shadow-map
-resolution and then ambient occlusion as last steps; with headroom it climbs back up. On displays faster than 60 Hz it will go down to 80% of a
+as RENDER SCALE in the HUD, 100% = the display's native resolution) until it holds 60 FPS, down to a third of full resolution if it has to, and then steps down through quality tiers:
+shadow-map resolution, ambient occlusion, bloom and the size of the views through the gates, and at the last
+shadows redrawn only every fourth frame. With headroom it climbs back up. When it is the simulation rather than the
+graphics card that is slow (a big collapse), more of the debris falls as cheap free-flying rubble instead. On displays faster than 60 Hz it will go down to 80% of a
 CSS pixel to reach the display's refresh rate. The chosen scale is remembered for the next visit.
 
 Buildings are drawn as one batch each and skipped when they are off screen.
@@ -156,8 +164,8 @@ grain elevator beside the tracks, with flat-topped mesas along the horizon.
 
 The built-in map puts the town's own buildings at their addresses (`src/abilene.js` is the table; with live map
 data the same table is matched by name or by `addr:housenumber` + `addr:street`). On the west side of Cypress:
-the Paramount Theatre at 352 and the Hotel Wooten at the corner of North 3rd with Minter Park between them, the
-O'Kelley building and The Local in the 200 block, the Cypress and Compton buildings and the Grace Museum in the
+the Paramount Theatre at 352 and the Hotel Wooten at the corner of North 3rd, the
+O'Kelley building, Free Play Arcade, United Way and the Center for Contemporary Arts in the 200 block, the Cypress and Compton buildings and the Grace Museum in the
 100 block. On the east side: the Mims Building, Bogie's Deli and Monks Coffee Shop. On Pine: the Alexander
 Building, the Grant Building and the old Federal Building and post office. On Cedar: the NCCIL and its parking
 garage. Along North 1st: the Elks Building, the Texas & Pacific depot, the T&P freight warehouse and Candies by
@@ -173,15 +181,18 @@ Signs are made the way each one is made downtown, all as plain lettering in stoc
   POST OFFICE, NCCIL, ABILENE on the depot) and no shop signs.
 - A shop takes one to three bays of a front and gets one of: a painted signboard across the whole shop, mounted
   letters on the brick, a hanging board on a bracket, a vertical blade (some in neon), or a board and a hanging
-  sign together; plus an awning in its own colour, plain or striped, or none. Some forty-five shop names are lettered in
-  six typefaces, the real ones at their real addresses and invented ones everywhere else.
+  sign together; plus an awning in its own colour, plain or striped, or none. Some forty businesses and buildings that are really
+  there are lettered at their own addresses (those with North 2nd or North 3rd addresses on the nearest corner of
+  their block). A lot nobody has identified carries no invented trading name, only a plain word such as OFFICES,
+  ANTIQUES or FOR LEASE. The names and addresses were looked up, not surveyed, and storey counts for the smaller
+  buildings are guesses.
 - A green dinosaur in a red cap stands on the roof of the NCCIL parking garage beside a small orange car.
 - Blind side walls carry ghost signs with period Abilene wording.
 
 Sign colours, and the exact form of several signs, are guesses from descriptions rather than photographs.
 
-Three blocks are parks: Everman Park in front of the depot, with a bandstand, Minter Park with a fountain between
-the Paramount and the hotel, and a plaza on Cypress. All have a watered lawn, brick walks, shade trees,
+Three blocks are parks: Everman Park in front of the depot, with a bandstand, Minter Park with a fountain on Cypress at
+North 2nd, and a plaza on Cypress. All have a watered lawn, brick walks, shade trees,
 benches and lamps, and the bandstand and the fountain come apart like everything else. With live map data, any
 `leisure=park` or `garden` area in range is laid out the same way.
 

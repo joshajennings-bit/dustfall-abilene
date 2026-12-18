@@ -60,6 +60,8 @@ const sHole = new Float32Array(CAP * 4);   // blast hole near this part: centre 
 const sPanel = new Int32Array(CAP).fill(-1);   // part -> the panel it was cut from
 const sVirt = new Uint8Array(CAP);         // 1: a panel that now exists only as its parts (still STATIC: it stands for its slot in the structure)
 const sStamp = new Int32Array(CAP);
+const sClean = new Uint8Array(CAP);       // 1: a piece cut free by the cutter: square edges, and it does not break up when it lands
+const sSever = new Uint8Array(CAP);       // 1: a wall panel or column cut right through: it still stands but carries nothing
 
 export let nSegs = 0;
 let nBase = 0, chunkNext = 0, total = 0, pieceBase = 1e9;
@@ -195,7 +197,7 @@ function setSeg(id, o) {
   sWin[id * 4] = w ? w[0] : 0; sWin[id * 4 + 1] = w ? w[1] : 0; sWin[id * 4 + 2] = w ? w[2] : 0; sWin[id * 4 + 3] = w ? w[3] : 0;
   const t = o.tint;
   sTint[id * 3] = t[0]; sTint[id * 3 + 1] = t[1]; sTint[id * 3 + 2] = t[2];
-  sBit[id] = 0; sHits[id] = 0;
+  sBit[id] = 0; sHits[id] = 0; sClean[id] = 0; sSever[id] = 0;
   sSub[id * 4] = sSub[id * 4 + 1] = sSub[id * 4 + 2] = sSub[id * 4 + 3] = 0; sHole[id * 4] = sHole[id * 4 + 1] = sHole[id * 4 + 2] = sHole[id * 4 + 3] = 0; sPanel[id] = -1; sVirt[id] = 0;
   sGlass[id] = -1; sPend[id] = 0; sDeps[id] = undefined; sNoCol[id] = sType[id] === T.AWNING || sType[id] === T.TRIM ? 1 : 0; sCol[id] = null; sBody[id] = null; sIdx[id] = -1; sCell[id] = -1;
 }
@@ -406,7 +408,7 @@ function pickVictim() {
 }
 // a length of wall that has broken loose is drawn with torn edges (flag: the fractional part of its fourth UV slot)
 function tear(id) {
-  if (sType[id] !== T.WALL) return;
+  if (sType[id] !== T.WALL || sClean[id]) return;
   const q = id * 4 + 3;
   if (sUV[q] === Math.floor(sUV[q])) { sUV[q] += 0.25; markA(id); }
 }
@@ -801,10 +803,10 @@ function solve(B) {
   for (let f = 0; f < F; f++) {
     const ring = B.ring[f];
     cap = 0;
-    for (let j = 0; j < nS; j++) vs[j] = sState[ring[j]] === ST.STATIC && (f === 0 ? baseOK : prev[j]) ? 1 : 0;
+    for (let j = 0; j < nS; j++) vs[j] = sState[ring[j]] === ST.STATIC && !sSever[ring[j]] && (f === 0 ? baseOK : prev[j]) ? 1 : 0;
     for (let j = 0; j < nS; j++) {
       if (vs[j]) { sup[j] = 1; continue; }
-      if (sState[ring[j]] !== ST.STATIC) { sup[j] = 0; continue; }
+      if (sState[ring[j]] !== ST.STATIC || sSever[ring[j]]) { sup[j] = 0; continue; }
       // Masonry arches over a gap below it, but only so far: straight above the gap just one panel's width, and a
       // panel more for each storey further up, so a wide breach brings down a stepped wedge of the wall above it.
       const br = Math.min(age[j], BRIDGE);
@@ -816,13 +818,13 @@ function solve(B) {
     for (let j = 0; j < nS; j++) age[j] = sup[j] ? 0 : Math.min(age[j] + 1, 100);
     for (let j = 0; j < nS; j++) {
       const id = ring[j];
-      if (sState[id] === ST.STATIC) { if (sup[j]) cap += B.ringW[j]; else schedule(id, now + 0.05 + rnd() * 0.3, 0); }
+      if (sState[id] === ST.STATIC) { if (sup[j]) cap += B.ringW[j]; else if (!(sSever[id] && (f === 0 ? baseOK : prev[j]))) schedule(id, now + 0.05 + rnd() * 0.3, 0); }
     }
     if (nC) {
       const ic = B.icol[f];
       for (let c = 0; c < nC; c++) {
         const id = ic[c];
-        const alive = sState[id] === ST.STATIC;
+        const alive = sState[id] === ST.STATIC && !sSever[id];
         const s = alive && (f === 0 ? baseOK : icS[c]);
         icS[c] = s ? 1 : 0;
         if (alive) { if (s) cap += PW; else schedule(id, now + 0.05 + rnd() * 0.3, 0); }
@@ -911,12 +913,15 @@ function toPanel(id, x, y, z) {
   return pl;
 }
 const carvable = (id) => id < nBase && sType[id] === T.WALL && sBld[id] >= 0 && sSize[id * 3] >= 0.9 && sSize[id * 3 + 1] >= 0.9;
-function panelRec(id) {
+function panelRec(id, fine) {
   let r = panels.get(id);
   if (!r) {
-    const p = id * 3, W = sSize[p], H = sSize[p + 1];
-    const nx = Math.min(40, Math.max(2, Math.round(W / CELL))), ny = Math.min(40, Math.max(2, Math.round(H / CELL)));
-    r = { id, W, H, nx, ny, cw: W / nx, ch: H / ny, cells: new Uint8Array(nx * ny).fill(1), tag: new Uint8Array(nx * ny), holes: [], pieces: [], gone: 0, cut: false };
+    // a wall panel lies in its local x-y plane; a floor bay (ax 1) in x-z
+    const p = id * 3, ax = sType[id] === T.SLAB ? 1 : 0, W = sSize[p], H = ax ? sSize[p + 2] : sSize[p + 1];
+    const cs = fine ? (ax ? 0.15 : 0.1) : CELL, cap = fine ? 110 : 40, pier = sType[id] === T.PILLAR;
+    // a wall pier is sawn across or not at all: one cell wide, a stack of short lengths
+    const nx = pier ? 1 : Math.min(cap, Math.max(2, Math.round(W / cs))), ny = Math.min(cap, Math.max(2, Math.round(H / cs)));
+    r = { id, ax, W, H, nx, ny, cw: W / nx, ch: H / ny, cells: new Uint8Array(nx * ny).fill(1), tag: new Uint8Array(nx * ny), holes: [], pieces: [], gone: 0, cut: false, kerf: null, kerfN: 0, lab: null };
     panels.set(id, r);
   }
   return r;
@@ -980,7 +985,8 @@ function bearing(r) {
     if (win && x > wx0 && x < wx1) continue;
     all++;
     let c = 0;
-    for (let cy = 0; cy < ny; cy++) c += cells[cy * nx + cx];
+    // a saw line takes nothing away: the wall above settles a finger's width onto it and goes on carrying
+    for (let cy = 0; cy < ny; cy++) { const i = cy * nx + cx; c += cells[i] | (r.kerf ? r.kerf[i] : 0); }
     if (c >= ny * 0.8) b++;
   }
   return all ? b / all : 0;
@@ -1017,19 +1023,21 @@ function tagCells(r) {
   }
 }
 function pieceOf(P, left, bot, pw, ph, W, H) {
-  const p = P * 3, q = P * 4, ox = left + pw / 2 - W / 2, oy = bot + ph / 2 - H / 2;
+  const p = P * 3, q = P * 4, ox = left + pw / 2 - W / 2, oy = bot + ph / 2 - H / 2, ax = sType[P] === T.SLAB;
   pq[0] = sQuat[q]; pq[1] = sQuat[q + 1]; pq[2] = sQuat[q + 2]; pq[3] = sQuat[q + 3];
-  qRot(pq, ox, oy, 0, tv);
+  if (ax) qRot(pq, ox, 0, oy, tv); else qRot(pq, ox, oy, 0, tv);
   const id = pieceFree.pop();
   if (id === undefined) return -1;
   setSeg(id, {
-    type: T.WALL, bld: sBld[P], floor: sFloor[P], x: sPos[p] + tv[0], y: sPos[p + 1] + tv[1], z: sPos[p + 2] + tv[2], q: pq,
-    sx: pw, sy: ph, sz: sSize[p + 2], style: sInfo[q + 1], flags: sInfo[q + 2], seed: sInfo[q + 3],
-    u0: sUV[q] + ox, y0: sUV[q + 1] + bot, w0: sUV[q + 3], win: [sWin[q], sWin[q + 1], sWin[q + 2], sWin[q + 3]], tint: [sTint[p], sTint[p + 1], sTint[p + 2]],
+    type: sType[P], bld: sBld[P], floor: sFloor[P], x: sPos[p] + tv[0], y: sPos[p + 1] + tv[1], z: sPos[p + 2] + tv[2], q: pq,
+    sx: pw, sy: ax ? sSize[p + 1] : ph, sz: ax ? ph : sSize[p + 2], style: sInfo[q + 1], seed: sInfo[q + 3],
+    // of a pier, only the top length keeps the capital and only the bottom one the plinth
+    flags: sType[P] === T.PILLAR ? sInfo[q + 2] & ~((bot + ph < H - 0.02 ? 16 : 0) | (bot > 0.02 ? 128 : 0)) : sInfo[q + 2],
+    u0: sUV[q] + ox, y0: ax ? sUV[q + 1] : sUV[q + 1] + bot, w0: ax ? sUV[q + 3] + oy : sUV[q + 3], win: [sWin[q], sWin[q + 1], sWin[q + 2], sWin[q + 3]], tint: [sTint[p], sTint[p + 1], sTint[p + 2]],
   });
   const o = id * 4;
   sUV[o + 2] = sUV[q + 2];
-  sSub[o] = left; sSub[o + 1] = bot; sSub[o + 2] = W; sSub[o + 3] = H;
+  if (!ax) { sSub[o] = left; sSub[o + 1] = bot; sSub[o + 2] = W; sSub[o + 3] = H; }
   const b = batches[segBatch[id]];
   if (id - b.a + 1 > b.mesh.count) b.mesh.count = id - b.a + 1;
   markA(id);
@@ -1086,6 +1094,7 @@ function applyPanel(r) {
   tagCells(r);
   return buildPieces(r);
 }
+const ux0 = (v) => v + (rnd() - 0.5) * 0.8;
 // The panel can no longer stand: what is left of it falls, and its slot in the structure is gone.
 function failPanel(r, vx, vy, vz, rigidOK) {
   const P = r.id, p = P * 3;
@@ -1094,16 +1103,22 @@ function failPanel(r, vx, vy, vz, rigidOK) {
   const pcs = r.pieces.slice();
   r.pieces.length = 0;
   // the part of the panel that was window is glass and air, not masonry: nothing falls from there
-  const q4 = P * 4, hasWin = (sInfo[q4 + 2] & 1) !== 0 && sWin[q4 + 2] > 0;
+  const q4 = P * 4, hasWin = sType[P] === T.WALL && (sInfo[q4 + 2] & 1) !== 0 && sWin[q4 + 2] > 0;
   const wx0 = sWin[q4] - sWin[q4 + 2], wx1 = sWin[q4] + sWin[q4 + 2], wy0 = sWin[q4 + 1], wy1 = wy0 + sWin[q4 + 3];
   for (const id of pcs) {
     if (sState[id] !== ST.STATIC) continue;
     sPanel[id] = -1;
-    const ip = id * 3, a = sSize[ip] * sSize[ip + 1];
+    const ip = id * 3, a = sSize[ip] * sSize[ip + 1] * sSize[ip + 2] / Math.min(sSize[ip], sSize[ip + 1], sSize[ip + 2]);
     if (hasWin) {
       const l = sSub[id * 4], bt = sSub[id * 4 + 1];
       const ov = Math.max(0, Math.min(l + sSize[ip], wx1) - Math.max(l, wx0)) * Math.max(0, Math.min(bt + sSize[ip + 1], wy1) - Math.max(bt, wy0));
       if (ov > a * 0.6) { kill(id); continue; }
+    }
+    if (r.kerfN && !r.holes.length && a >= 0.2) {
+      // sawn, never blasted: the parts come down as they were cut
+      sClean[id] = 1;
+      if (!rigidOK || !makeDynamic(id, ux0(vx), vy, ux0(vz), rnd() - 0.5, rnd() * 0.4 - 0.2, rnd() - 0.5)) { if (sState[id] !== ST.GHOST) makeGhost(id, vx, vy - 1, vz, rnd() - 0.5, 0, rnd() - 0.5); }
+      continue;
     }
     const ux = vx + (rnd() - 0.5) * 1.6, uy = vy + (rnd() - 0.5), uz = vz + (rnd() - 0.5) * 1.6;
     if (a < 0.2) {
@@ -1122,7 +1137,7 @@ function failPanel(r, vx, vy, vz, rigidOK) {
     releaseDeps(P, vx, vy, vz);
     onGone(P, sPos[p], sPos[p + 1], sPos[p + 2]);
   }
-  sVirt[P] = 0;
+  sVirt[P] = 0; sSever[P] = 0;
   kill(P);
 }
 // A whole panel coming loose breaks into a few uneven lengths of wall as it goes, each keeping its part of the facade.
@@ -1285,6 +1300,380 @@ export function cutLoose(id) {
   makeDynamic(id, 0, -0.4, 0, (rnd() - 0.5) * 0.3, 0, (rnd() - 0.5) * 0.3);
   return true;
 }
+// ---- clean cuts ------------------------------------------------------------------------------------
+// The cutter saws a narrow kerf through a wall panel or a floor bay, one fine cell wide. Nothing is thrown out and
+// nothing cracks: the member is simply in parts. A part with no uncut masonry joining it to the rest of the
+// building (through its own panel, the panels either side, the one above, or the next floor bay) is free, and
+// drops out as it was cut. A wall panel sawn right across still stands but carries nothing, and a column sawn
+// through is two lengths of column: the structure is re-solved either way.
+const cutDirty = new Set();
+function toRec(r, x, y, z) {
+  const id = r.id, p = id * 3, q = id * 4;
+  pq[0] = -sQuat[q]; pq[1] = -sQuat[q + 1]; pq[2] = -sQuat[q + 2]; pq[3] = sQuat[q + 3];
+  qRot(pq, x - sPos[p], y - sPos[p + 1], z - sPos[p + 2], pl);
+  if (r.ax) { const t = pl[1]; pl[1] = pl[2] + r.H * 0.5; pl[2] = t; } else pl[1] += r.H * 0.5;
+  pl[0] += r.W * 0.5;
+  return pl;
+}
+function fromRec(r, u, v, out) {
+  const id = r.id, p = id * 3, q = id * 4;
+  pq[0] = sQuat[q]; pq[1] = sQuat[q + 1]; pq[2] = sQuat[q + 2]; pq[3] = sQuat[q + 3];
+  if (r.ax) qRot(pq, u - r.W * 0.5, 0, v - r.H * 0.5, out); else qRot(pq, u - r.W * 0.5, v - r.H * 0.5, 0, out);
+  out[0] += sPos[p]; out[1] += sPos[p + 1]; out[2] += sPos[p + 2];
+  return out;
+}
+function refine(r, k) {
+  const nx = r.nx * k, ny = r.ny * k, c = new Uint8Array(nx * ny);
+  for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) c[cy * nx + cx] = r.cells[((cy / k) | 0) * r.nx + ((cx / k) | 0)];
+  r.cells = c; r.tag = new Uint8Array(nx * ny); r.nx = nx; r.ny = ny; r.cw /= k; r.ch /= k; r.gone *= k * k; r.kerf = null;
+}
+const sheet = (id) => id >= 0 && id < nBase && sBld[id] >= 0 && sState[id] === ST.STATIC && (sType[id] === T.SLAB ? sSize[id * 3] >= 0.9 && sSize[id * 3 + 2] >= 0.9 : sType[id] === T.PILLAR ? sSize[id * 3 + 1] >= 0.9 && memberPos(id) >= 0 : carvable(id));
+const BAR = (t) => t === T.PILLAR || t === T.CORNICE || t === T.TRIM || t === T.STONE || t === T.METAL;
+// What the cutter can do to the member a ray has found. 2: saw a line in it (wall, floor). 1: saw it through (a
+// column, a length of cornice or kerb). 0: neither.
+export function cutKind(id) {
+  if (!(id >= 0 && id < CAP) || sState[id] !== ST.STATIC) return 0;
+  const P = sPanel[id] >= 0 ? sPanel[id] : id;
+  const r = panels.get(P);
+  if (r && r.bar) return 1;
+  if (sheet(P)) return 2;
+  if (id === P && id < nBase && !sVirt[id] && BAR(sType[id]) && Math.max(sSize[id * 3], sSize[id * 3 + 1], sSize[id * 3 + 2]) >= 0.7) return 1;
+  return 0;
+}
+// the two directions a floor bay runs in (its own local x and z), for the cutter to keep its lines square to
+export function segAxes(id, e1, e2) {
+  const P = sPanel[id] >= 0 ? sPanel[id] : id, q = P * 4;
+  pq[0] = sQuat[q]; pq[1] = sQuat[q + 1]; pq[2] = sQuat[q + 2]; pq[3] = sQuat[q + 3];
+  qRot(pq, 1, 0, 0, tv); e1.set(tv[0], tv[1], tv[2]);
+  qRot(pq, 0, 0, 1, tv); e2.set(tv[0], tv[1], tv[2]);
+}
+// Saw from one point to another across the member under them (world coordinates; the line is clipped to the
+// member). Returns the number of cells cut. Nothing is redrawn until cutFlush().
+export function cutLine(id, x0, y0, z0, x1, y1, z1) {
+  if (!(id >= 0 && id < CAP)) return 0;
+  const P = sPanel[id] >= 0 ? sPanel[id] : id;
+  if (!sheet(P)) return 0;
+  let r = panels.get(P);
+  if (r && r.bar) return 0;
+  if (!r) r = panelRec(P, true);
+  else if (r.nx > 1 && r.cw > 0.17 && r.nx * 3 <= 120 && r.ny * 3 <= 120) refine(r, 3);
+  const { nx, ny, cw, ch, cells } = r;
+  if (!r.kerf) r.kerf = new Uint8Array(nx * ny);
+  toRec(r, x0, y0, z0); let ax = pl[0], ay = pl[1]; const az = pl[2];
+  toRec(r, x1, y1, z1); let bx = pl[0], by = pl[1];
+  if (nx === 1) {
+    // a pier is sawn across, never slit down its length; and a cut on any face goes right through
+    if (Math.abs(by - ay) > ch && Math.abs(by - ay) > 1.2 * Math.hypot(bx - ax, pl[2] - az)) return 0;
+    if (Math.abs(pl[2]) > sSize[P * 3 + 2] * 0.5 + 0.6 || Math.min(ax, bx) > r.W + 0.6 || Math.max(ax, bx) < -0.6) return 0;
+    ax = bx = r.W * 0.5;
+  }
+  const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (Math.min(cw, ch) * 0.45)));
+  const q = P * 4, win = sType[P] === T.WALL && sGlass[P] >= 0;
+  let m = 0;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+    const cx = Math.floor(x / cw), cy = Math.floor(y / ch);
+    if (cx < 0 || cy < 0 || cx >= nx || cy >= ny) continue;
+    const k = cy * nx + cx;
+    if (!cells[k]) continue;
+    cells[k] = 0; r.kerf[k] = 1; m++;
+    if (win && Math.abs(x - sWin[q]) < sWin[q + 2] && y > sWin[q + 1] && y < sWin[q + 1] + sWin[q + 3]) { fromRec(r, x, y, tv); shatterGlass(P, tv[0], tv[1], tv[2]); }
+  }
+  if (m) { r.gone += m; r.kerfN += m; r.cut = true; cutDirty.add(r); }
+  return m;
+}
+// where a member sits in its building's frame: storey * 65536 + slot
+function memberPos(P) {
+  const B = buildings[sBld[P]];
+  if (!B) return -1;
+  if (!B.pidx) {
+    B.pidx = new Map();
+    for (let f = 0; f < B.F; f++) {
+      const ring = B.ring[f]; for (let j = 0; j < ring.length; j++) B.pidx.set(ring[j], f * 65536 + j);
+      const sl = B.slab[f]; if (sl) for (let c = 0; c < sl.length; c++) B.pidx.set(sl[c], f * 65536 + c);
+    }
+  }
+  const v = B.pidx.get(P);
+  return v === undefined ? -1 : v;
+}
+// the members a part of P could be joined to: [left, right, above, below] for a wall, the four bays round a floor bay
+const nb4 = [-1, -1, -1, -1];
+function neighbours(P) {
+  nb4[0] = nb4[1] = nb4[2] = nb4[3] = -1;
+  const k = memberPos(P);
+  if (k < 0) return nb4;
+  const B = buildings[sBld[P]], f = k >> 16, j = k & 65535;
+  if (sType[P] === T.SLAB) { const sl = B.slab[f]; for (let i = 0; i < 4; i++) { const c = B.cellNbr[j * 4 + i]; nb4[i] = c >= 0 ? sl[c] : -2; } }
+  else {
+    const ring = B.ring[f], nS = ring.length;
+    nb4[0] = ring[(j + nS - 1) % nS]; nb4[1] = ring[(j + 1) % nS];
+    nb4[2] = f + 1 < B.F ? B.ring[f + 1][j] : -1; nb4[3] = f > 0 ? B.ring[f - 1][j] : -1;
+  }
+  return nb4;
+}
+// Is there uncut masonry of member Q at this point? 0: no. 1: yes, and it is part of the standing building.
+// 2 + n: yes, and it belongs to part n of a sawn member that is being looked at in the same pass.
+function probe(Q, x, y, z) {
+  if (Q < 0 || sState[Q] !== ST.STATIC) return 0;
+  const o = panels.get(Q);
+  if (!o || o.bar) {
+    if (o && sSever[Q]) return 0;
+    const p = Q * 3, q = Q * 4;
+    pq[0] = -sQuat[q]; pq[1] = -sQuat[q + 1]; pq[2] = -sQuat[q + 2]; pq[3] = sQuat[q + 3];
+    qRot(pq, x - sPos[p], y - sPos[p + 1], z - sPos[p + 2], pl);
+    return Math.abs(pl[0]) < sSize[p] * 0.5 + 0.7 && Math.abs(pl[1]) < sSize[p + 1] * 0.5 + 0.7 && Math.abs(pl[2]) < sSize[p + 2] * 0.5 + 0.7 ? 1 : 0;
+  }
+  toRec(o, x, y, z);
+  if (pl[0] < -0.7 || pl[0] > o.W + 0.7 || pl[1] < -0.7 || pl[1] > o.H + 0.7 || Math.abs(pl[2]) > 1.1) return 0;
+  const cx = Math.min(o.nx - 1, Math.max(0, Math.floor(pl[0] / o.cw))), cy = Math.min(o.ny - 1, Math.max(0, Math.floor(pl[1] / o.ch)));
+  const k = cy * o.nx + cx;
+  if (!o.cells[k]) return 0;
+  return o.lab ? 2 + o.base + o.lab[k] - 1 : 1;
+}
+// label the connected parts of a sawn member; returns how many there are
+function winMask(r) {
+  const { nx, ny, cw, ch } = r, N = nx * ny, P = r.id, q = P * 4;
+  if (r.wmask && r.wmask.length === N) return r.wmask;
+  const m = r.wmask = new Uint8Array(N);
+  if (sType[P] === T.WALL && (sInfo[q + 2] & 1) !== 0 && sWin[q + 2] > 0) {
+    const x0 = sWin[q] - sWin[q + 2], x1 = sWin[q] + sWin[q + 2], y0 = sWin[q + 1], y1 = y0 + sWin[q + 3];
+    for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) { const x = (cx + 0.5) * cw, y = (cy + 0.5) * ch; if (x > x0 && x < x1 && y > y0 && y < y1) m[cy * nx + cx] = 1; }
+  }
+  return m;
+}
+function labelParts(r) {
+  const { nx, ny } = r, N = nx * ny, wm = winMask(r);
+  // a window opening is glass and air: it joins nothing to anything
+  let cells = r.cells;
+  if (r.solid && r.solid.length === N) r.solid.set(cells); else r.solid = Uint8Array.from(cells);
+  cells = r.solid;
+  for (let k = 0; k < N; k++) if (wm[k]) cells[k] = 0;
+  if (!r.lab || r.lab.length !== N) r.lab = new Int16Array(N); else r.lab.fill(0);
+  if (gridStack.length < N) { gridTmp = new Uint8Array(N); gridStack = new Int32Array(N); }
+  const lab = r.lab, st = gridStack;
+  let n = 0;
+  for (let s0 = 0; s0 < N; s0++) {
+    if (!cells[s0] || lab[s0]) continue;
+    n++;
+    let sp = 0; st[sp++] = s0; lab[s0] = n;
+    while (sp > 0) {
+      const i = st[--sp], cx = i % nx, cy = (i / nx) | 0;
+      if (cx > 0 && cells[i - 1] && !lab[i - 1]) { lab[i - 1] = n; st[sp++] = i - 1; }
+      if (cx < nx - 1 && cells[i + 1] && !lab[i + 1]) { lab[i + 1] = n; st[sp++] = i + 1; }
+      if (cy > 0 && cells[i - nx] && !lab[i - nx]) { lab[i - nx] = n; st[sp++] = i - nx; }
+      if (cy < ny - 1 && cells[i + nx] && !lab[i + nx]) { lab[i + nx] = n; st[sp++] = i + nx; }
+    }
+  }
+  return n;
+}
+// the largest rectangle of cells carrying label L: fills rc = [x, y, w, h], returns its area in cells
+const rc = [0, 0, 0, 0];
+let hist = new Int16Array(128), hstk = new Int16Array(130);
+function bigRect(r, L) {
+  const { nx, ny, lab } = r;
+  if (hist.length < nx + 1) { hist = new Int16Array(nx + 1); hstk = new Int16Array(nx + 2); }
+  hist.fill(0);
+  let best = 0;
+  for (let cy = 0; cy < ny; cy++) {
+    for (let cx = 0; cx < nx; cx++) hist[cx] = lab[cy * nx + cx] === L ? hist[cx] + 1 : 0;
+    let sp = 0;
+    for (let cx = 0; cx <= nx; cx++) {
+      const h = cx < nx ? hist[cx] : 0;
+      while (sp > 0 && hist[hstk[sp - 1]] >= h) {
+        const hh = hist[hstk[--sp]], left = sp > 0 ? hstk[sp - 1] + 1 : 0, a = hh * (cx - left);
+        if (a > best) { best = a; rc[0] = left; rc[1] = cy - hh + 1; rc[2] = cx - left; rc[3] = hh; }
+      }
+      hstk[sp++] = cx;
+    }
+  }
+  return best;
+}
+// a free part leaves the member as a few square-cut blocks, the biggest first; slivers too small to matter are lost
+function dropPart(r, L, vx, vy, vz) {
+  const { nx, ny, cw, ch, cells, lab, W, H } = r, P = r.id, q4 = P * 4, wm = r.wmask;
+  // a part that bordered the window takes the window with it
+  if (wm && !r.winDrop) for (let k = 0; k < lab.length && !r.winDrop; k++) if (lab[k] === L) { const cx = k % nx, cy = (k / nx) | 0; if ((cx > 0 && wm[k - 1]) || (cx < nx - 1 && wm[k + 1]) || (cy > 0 && wm[k - nx]) || (cy < ny - 1 && wm[k + nx])) r.winDrop = true; }
+  const hasWin = sType[P] === T.WALL && (sInfo[q4 + 2] & 1) !== 0 && sWin[q4 + 2] > 0;
+  const wx0 = sWin[q4] - sWin[q4 + 2], wx1 = sWin[q4] + sWin[q4 + 2], wy0 = sWin[q4 + 1], wy1 = wy0 + sWin[q4 + 3];
+  let made = 0;
+  for (let it = 0; it < 14; it++) {
+    const a = bigRect(r, L);
+    if (a < 1) break;
+    const x = rc[0], y = rc[1], w = rc[2], h = rc[3];
+    for (let cy = y; cy < y + h; cy++) for (let cx = x; cx < x + w; cx++) { const k = cy * nx + cx; lab[k] = 0; cells[k] = 0; }
+    r.gone += a;
+    const pw = w * cw, ph = h * ch;
+    if (pw * ph < 0.05 || Math.min(pw, ph) < 0.11) { if (it > 3) break; continue; }
+    if (hasWin) { const ov = Math.max(0, Math.min(x * cw + pw, wx1) - Math.max(x * cw, wx0)) * Math.max(0, Math.min(y * ch + ph, wy1) - Math.max(y * ch, wy0)); if (ov > pw * ph * 0.6) continue; }
+    const id = pieceOf(P, x * cw, y * ch, pw, ph, W, H);
+    if (id < 0) break;
+    sClean[id] = 1;
+    writeMatrix(id);
+    const k = it === 0 ? 1 : 0.7;
+    if (!(dyn.length < MAX_DYN - 40 && makeDynamic(id, vx * k, vy, vz * k, (rnd() - 0.5) * 0.5, (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.5)) && sState[id] !== ST.GHOST) makeGhost(id, vx, vy - 1, vz, rnd() - 0.5, 0, rnd() - 0.5);
+    writeMatrix(id);
+    made++;
+  }
+  // whatever is left of the part is crumbs
+  for (let k = 0; k < lab.length; k++) if (lab[k] === L) { lab[k] = 0; cells[k] = 0; r.gone++; }
+  return made;
+}
+// Settle everything sawn since the last call: free parts drop (pushed gently along vx, vz), severed panels stop
+// carrying, and what is left standing is redrawn. Returns the number of blocks that came free.
+export function cutFlush(vx, vz) {
+  if (!cutDirty.size) return 0;
+  const S = [];
+  for (const r of cutDirty) if (panels.get(r.id) === r && sState[r.id] === ST.STATIC) S.push(r);
+  cutDirty.clear();
+  const nDirty = S.length, seen = new Set(S.map((r) => r.id));
+  // sawn neighbours a part may be hanging from are looked at in the same pass
+  for (let i = 0; i < S.length && S.length < 60; i++) {
+    const nb = neighbours(S[i].id);
+    for (let k = 0; k < 4; k++) { const o = nb[k] >= 0 ? panels.get(nb[k]) : null; if (o && o.kerfN && !o.bar && !seen.has(o.id) && sState[o.id] === ST.STATIC) { seen.add(o.id); S.push(o); } }
+  }
+  let total = 0;
+  for (const r of S) { r.base = total; r.nParts = labelParts(r); total += r.nParts; }
+  const anch = new Uint8Array(total), links = [];
+  const mark = (r, k, res) => { const me = r.base + r.lab[k] - 1; if (res === 1) anch[me] = 1; else if (res >= 2 && res - 2 !== me) links.push(me, res - 2); };
+  for (const r of S) {
+    const { nx, ny, cw, ch, lab } = r, P = r.id, nb = neighbours(P).slice(), E = 0.14;
+    const flat = r.ax === 1;
+    for (let cy = 0; cy < ny; cy++) {
+      const v = (cy + 0.5) * ch;
+      let k = cy * nx;
+      if (lab[k]) { if (nb[0] === -2) mark(r, k, 1); else { fromRec(r, -E, v, tv); const x = tv[0], y = tv[1], z = tv[2]; mark(r, k, probe(nb[0], x, y, z) || (flat ? 0 : probe(nb[1], x, y, z))); } }
+      k = cy * nx + nx - 1;
+      if (lab[k]) { if (nb[1] === -2) mark(r, k, 1); else { fromRec(r, r.W + E, v, tv); const x = tv[0], y = tv[1], z = tv[2]; mark(r, k, probe(nb[1], x, y, z) || (flat ? 0 : probe(nb[0], x, y, z))); } }
+    }
+    for (let cx = 0; cx < nx; cx++) {
+      const u = (cx + 0.5) * cw;
+      let k = (ny - 1) * nx + cx;
+      if (lab[k]) { const Q = flat ? nb[3] : nb[2]; if (Q === -2) mark(r, k, 1); else { fromRec(r, u, r.H + E, tv); mark(r, k, probe(Q, tv[0], tv[1], tv[2])); } }
+      k = cx;
+      if (flat && lab[k]) { if (nb[2] === -2) mark(r, k, 1); else { fromRec(r, u, -E, tv); mark(r, k, probe(nb[2], tv[0], tv[1], tv[2])); } }
+      // the foot of a pier stands on the pier below it, or on the ground
+      else if (lab[k] && sType[P] === T.PILLAR) { if (nb[3] < 0) { if (sFloor[P] === 0) mark(r, k, 1); } else { fromRec(r, u, -E, tv); mark(r, k, probe(nb[3], tv[0], tv[1], tv[2])); } }
+    }
+    if (flat) {
+      // a column under a corner of the bay holds whatever part of the floor sits on it
+      const B = buildings[sBld[P]], pos = memberPos(P);
+      if (pos >= 0) {
+        const f = pos >> 16, ac = B.cellAnchC[pos & 65535], ic = B.icol[f];
+        if (ac && ic) for (let i = 0; i < ac.length; i++) {
+          const c = ic[ac[i]];
+          if (sState[c] !== ST.STATIC || sSever[c]) continue;
+          toRec(r, sPos[c * 3], sPos[c * 3 + 1], sPos[c * 3 + 2]);
+          const cx = Math.min(nx - 1, Math.max(0, Math.floor(pl[0] / cw))), cy = Math.min(ny - 1, Math.max(0, Math.floor(pl[1] / ch)));
+          for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const x = cx + dx, y = cy + dy; if (x >= 0 && y >= 0 && x < nx && y < ny && lab[y * nx + x]) anch[r.base + lab[y * nx + x] - 1] = 1; }
+        }
+      }
+    }
+  }
+  // what a held part is joined to is held too
+  for (let again = true; again; ) { again = false; for (let i = 0; i < links.length; i += 2) { const a = links[i], b = links[i + 1]; if (anch[a] !== anch[b]) { anch[a] = anch[b] = 1; again = true; } } }
+  let freed = 0;
+  for (let i = 0; i < S.length; i++) {
+    const r = S[i], P = r.id, p = P * 3;
+    let dropped = 0;
+    for (let L = 1; L <= r.nParts; L++) if (!anch[r.base + L - 1]) {
+      const flat = r.ax === 1;
+      dropped += dropPart(r, L, flat ? 0 : vx, flat ? -0.6 : -0.2, flat ? 0 : vz) || 1;
+    }
+    r.lab = null;
+    if (r.winDrop && r.wmask) {
+      let n = 0;
+      for (let k = 0; k < r.cells.length; k++) if (r.wmask[k] && r.cells[k]) { r.cells[k] = 0; n++; }
+      r.gone += n; r.winDrop = false; r.wmask.fill(0);
+      shatterGlass(P, sPos[p], sPos[p + 1], sPos[p + 2]);
+    }
+    if (!dropped && i >= nDirty) continue;
+    freed += dropped;
+    if (dropped) {
+      if (G.audio) G.audio.masonry(sPos[p], sPos[p + 1], sPos[p + 2], 0.45);
+      // whatever was fixed to, or stood on, the part that went
+      const dl = sDeps[P];
+      if (dl) for (let k = 0; k < dl.length; k++) {
+        const c = dl[k];
+        if (sState[c] !== ST.STATIC) continue;
+        toRec(r, sPos[c * 3], sPos[c * 3 + 1], sPos[c * 3 + 2]);
+        const cx = Math.min(r.nx - 1, Math.max(0, Math.floor(pl[0] / r.cw))), cy = Math.min(r.ny - 1, Math.max(0, Math.floor(pl[1] / r.ch)));
+        if (r.cells[cy * r.nx + cx]) continue;
+        if (sType[c] === T.TRIM) makeGhost(c, (rnd() - 0.5) * 2, rnd(), (rnd() - 0.5) * 2, rnd() * 6 - 3, rnd() * 6 - 3, rnd() * 6 - 3);
+        else if (sVirt[c]) failPanel(panels.get(c), 0, -0.5, 0, true);
+        else { releaseDeps(c, 0, -0.5, 0); makeDynamic(c, (rnd() - 0.5) * 0.6, -0.3, (rnd() - 0.5) * 0.6, rnd() - 0.5, rnd() - 0.5, rnd() - 0.5); }
+      }
+      if (sBld[P] >= 0) dirtyB.add(sBld[P]);
+    }
+    let left = 0;
+    for (let k = 0; k < r.cells.length; k++) left += r.cells[k];
+    if (!left) { failPanel(r, 0, -0.5, 0, true); continue; }
+    if (!r.ax) { const sev = bearing(r) < 0.45 ? 1 : 0; if (sev !== sSever[P]) { sSever[P] = sev; if (sBld[P] >= 0) dirtyB.add(sBld[P]); } }
+    if (!applyPanel(r)) failPanel(r, 0, -0.5, 0, true);
+  }
+  return freed;
+}
+// Saw a column or a run of stonework through at a point. The lower length of a column stays where it is and the
+// upper comes away; of anything else the shorter end comes away. A column cut through carries nothing.
+export function cutBar(id, x, y, z, vx, vz) {
+  if (cutKind(id) !== 1 || pieceFree.length < 4) return false;
+  let P = id, r = panels.get(sPanel[id] >= 0 ? sPanel[id] : id);
+  if (sPanel[id] >= 0) P = sPanel[id];
+  const p = id * 3, q = id * 4, sz = [sSize[p], sSize[p + 1], sSize[p + 2]];
+  const a = sz[1] >= sz[0] && sz[1] >= sz[2] ? 1 : sz[0] >= sz[2] ? 0 : 2, L = sz[a];
+  if (L < 0.7) return false;
+  pq[0] = -sQuat[q]; pq[1] = -sQuat[q + 1]; pq[2] = -sQuat[q + 2]; pq[3] = sQuat[q + 3];
+  qRot(pq, x - sPos[p], y - sPos[p + 1], z - sPos[p + 2], pl);
+  const c = Math.min(L / 2 - 0.22, Math.max(-L / 2 + 0.22, pl[a])), g = 0.035;
+  const part = (lo, hi) => {
+    const n = pieceFree.pop(), off = (lo + hi) / 2, o = [0, 0, 0], s2 = sz.slice();
+    o[a] = off; s2[a] = hi - lo;
+    pq[0] = sQuat[q]; pq[1] = sQuat[q + 1]; pq[2] = sQuat[q + 2]; pq[3] = sQuat[q + 3];
+    qRot(pq, o[0], o[1], o[2], tv);
+    let fl = sInfo[q + 2];
+    if (sType[id] === T.PILLAR && a === 1) fl = lo > -L / 2 + 1e-3 ? fl & ~128 : fl & ~16;   // only the top length keeps the capital, only the bottom one the plinth
+    setSeg(n, {
+      type: sType[id], bld: sBld[id], floor: sFloor[id], x: sPos[p] + tv[0], y: sPos[p + 1] + tv[1], z: sPos[p + 2] + tv[2], q: pq,
+      sx: s2[0], sy: s2[1], sz: s2[2], style: sInfo[q + 1], flags: fl, seed: sInfo[q + 3],
+      u0: sUV[q] + (a === 0 ? off : 0), y0: sUV[q + 1] + (a === 1 ? lo + L / 2 : 0), w0: sUV[q + 3], win: [sWin[q], sWin[q + 1], sWin[q + 2], sWin[q + 3]], tint: [sTint[p], sTint[p + 1], sTint[p + 2]],
+    });
+    sUV[n * 4 + 2] = sUV[q + 2];
+    const b = batches[segBatch[n]];
+    if (n - b.a + 1 > b.mesh.count) b.mesh.count = n - b.a + 1;
+    markA(n);
+    return n;
+  };
+  const lo = part(-L / 2, c - g), hi = part(c + g, L / 2);
+  if (!r) {
+    r = { id: P, bar: true, pieces: [], holes: [], kerfN: 1, cells: null };
+    panels.set(P, r);
+    sVirt[P] = 1;
+    const col = sCol[P];
+    if (col) { nFixed--; G.collMap.delete(col.handle); G.world.removeCollider(col, false); sCol[P] = null; }
+    gridRemove(P);
+    hideMatrix(P);
+    if (sType[P] === T.PILLAR) { sSever[P] = 1; if (sBld[P] >= 0) dirtyB.add(sBld[P]); }
+  } else {
+    const i = r.pieces.indexOf(id);
+    if (i >= 0) r.pieces.splice(i, 1);
+    sPanel[id] = -1; kill(id);
+  }
+  // which end stays: the foot of anything upright, otherwise the longer end
+  const up = a === 1 && Math.abs(sQuat[q]) < 0.2 && Math.abs(sQuat[q + 2]) < 0.2;
+  const keep = up || c > 0 ? lo : hi, go = keep === lo ? hi : lo;
+  sPanel[keep] = P; gridAdd(keep); writeMatrix(keep); r.pieces.push(keep);
+  sClean[go] = 1; writeMatrix(go);
+  if (!makeDynamic(go, (vx || 0) * 0.7 + (rnd() - 0.5) * 0.3, -0.2, (vz || 0) * 0.7 + (rnd() - 0.5) * 0.3, (rnd() - 0.5) * 0.4, 0, (rnd() - 0.5) * 0.4) && sState[go] !== ST.GHOST) makeGhost(go, vx || 0, -1, vz || 0, rnd() - 0.5, 0, rnd() - 0.5);
+  writeMatrix(go);
+  return true;
+}
+// the direction a wall panel or a floor bay faces (through its thickness)
+export function segNormal(id, out) {
+  const P = sPanel[id] >= 0 ? sPanel[id] : id, q = P * 4;
+  pq[0] = sQuat[q]; pq[1] = sQuat[q + 1]; pq[2] = sQuat[q + 2]; pq[3] = sQuat[q + 3];
+  if (sType[P] === T.SLAB) qRot(pq, 0, 1, 0, tv); else qRot(pq, 0, 0, 1, tv);
+  out.set(tv[0], tv[1], tv[2]);
+}
+export const segSevered = (id) => (id >= 0 && id < CAP ? sSever[id] : 0);
 // The loose piece a ray found, as a rigid body that can be carried: one already tumbling, or one at rest that is
 // picked up again. Returns null for anything still part of a building.
 let heldId = -1;
@@ -1479,6 +1868,7 @@ export function blast(x, y, z, R, P, B) {
       else makeDynamic(id, vx * 0.8, vy * 0.8 + 2, vz * 0.8, rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 4);
       continue;
     }
+    if (sPanel[id] >= 0) { const pr = panels.get(sPanel[id]); if (pr) failPanel(pr, vx * 0.4, vy * 0.4, vz * 0.4, true); continue; }
     if (type === T.TRIM) { fracture(id, vx, vy, vz, 4 * pk + 2, true, 0.35); continue; }
     releaseDeps(id, vx, vy, vz);
     onGone(id, x, y, z);
@@ -1508,10 +1898,12 @@ export function blast(x, y, z, R, P, B) {
 // ---- per-frame update --------------------------------------------------------------------------------
 export function update(dt) {
   const now = G.time;
-  loadK = Math.min(1, Math.max(0, ((G.simLoad || 0) - 6) / 8));
-  RIGID_FRAGS = 400 - 280 * loadK;
+  // when a tick of the simulation costs more than a few milliseconds, less of what breaks off becomes a colliding
+  // body (the rest falls as cheap free-flying rubble) and a collapse is fed out over more frames
+  loadK = Math.min(1, Math.max(0, ((G.simLoad || 0) - 4) / 6));
+  RIGID_FRAGS = 400 - 330 * loadK;
   // due structural releases (rate-limited so a tower collapse cascades over many frames)
-  let budget = 150;
+  let budget = 150 - 100 * loadK;
   for (let i = 0; i < schN && budget > 0; ) {
     if (schT[i] <= now) {
       const id = schId[i], m = schMode[i];
@@ -1560,7 +1952,7 @@ export function update(dt) {
     const prev = sPrevSp[id];
     if (prev > 5 && sp < prev * 0.55 && age > 0.15) {
       // slammed into something
-      const whole = type <= T.SLAB;
+      const whole = type <= T.SLAB && !sClean[id];
       if ((whole && prev > 6.5) || (prev > 8.5 && (type === T.CHUNK || type === T.CHUNKC) && Math.max(sSize[p], sSize[p + 1], sSize[p + 2]) > 1.0)) {
         // big piece: it breaks again, harder hits into smaller pieces
         if (G.fx) G.fx.dust(t.x, t.y, t.z, 3 + rnd() * 2, 0.9);

@@ -445,24 +445,50 @@ if (RUN(1)) {
     r.target = T.name || ('#' + T.i); r.dist = +dist.toFixed(1);
     const home = [P.pos.x, P.pos.z], lostOf = () => g.buildings().find((b) => b.i === T.i).lost;
     const stats = () => ({ ...g.info().stats }), dyn = () => g.info().dyn;
-    // 1. structural cutter, from across the street: a kerf through the wall
+    // 1. structural cutter, from across the street: draw a closed rectangle on the wall with the beam held on. The
+    //    lines are clean saw cuts; when the shape closes, the piece inside drops out and nothing else moves.
     g.select(6); g.step(30);
-    let s0 = stats(); g.input.fire = true;
-    for (let k = 0; k < 4; k++) { g.lookAt(T.x + D[1] * k * 0.3, 1.2 + k * 0.25, T.z + D[0] * k * 0.3); g.step(20); }
+    let s0 = stats();
+    g.lookAt(T.x, 1.5, T.z); g.step(1);
+    const hwG = ray(40), wp = [P.pos.x - D[0] * hwG.t, P.pos.z - D[1] * hwG.t];
+    const cy0 = T.h / T.F + 0.9, cy1 = cy0 + 1.9;   // on the storey above the shop fronts
+    g.lookAt(wp[0], (cy0 + cy1) / 2, wp[1]); g.step(1);
+    const hw0 = ray(60);
+    let ap = null;
+    const drawTo = (x, y, z, n = 14) => { if (!ap) ap = [x, y, z]; for (let k = 1; k <= n; k++) { g.lookAt(ap[0] + (x - ap[0]) * k / n, ap[1] + (y - ap[1]) * k / n, ap[2] + (z - ap[2]) * k / n); g.step(1); } ap = [x, y, z]; };
+    const onWall = (a, y) => [wp[0] + D[1] * a, y, wp[1] + D[0] * a];
+    g.lookAt(...onWall(-1.6, cy0)); g.step(1); ap = onWall(-1.6, cy0);
+    g.input.fire = true; g.step(2);
+    drawTo(...onWall(1.6, cy0));
     g.render(); await shot('j1_cutter');
-    g.input.fire = false; g.step(20);
-    r.cut = { cuts: TS.cuts, breaches: (stats().breaches | 0) - (s0.breaches | 0), lost: lostOf(), dyn: dyn() };
-    // ...and from inside, down through a floor: the bay drops out, nothing else moves
-    let slab = null;
+    r.cutLine = { kerf: TS.kerf, freed: TS.freed, lost: lostOf(), dyn: dyn(), breaches: (stats().breaches | 0) - (s0.breaches | 0) };   // one line: nothing has come loose yet
+    drawTo(...onWall(1.6, cy1)); drawTo(...onWall(-1.6, cy1)); drawTo(...onWall(-1.6, cy0)); drawTo(...onWall(-1.1, cy0), 6);
+    g.input.fire = false; g.step(6);
+    g.render(); await shot('j1b_cutter_piece');
+    g.step(60);
+    g.lookAt(wp[0], (cy0 + cy1) / 2, wp[1]); g.step(1);
+    const hw1 = ray(60);
+    r.cut = { kerf: TS.kerf, freed: TS.freed, lost: lostOf(), collapsed: stats().collapsed - s0.collapsed, breaches: (stats().breaches | 0) - (s0.breaches | 0), wall: +hw0.t.toFixed(1), through: hw1 ? +hw1.t.toFixed(1) : 99 };
+    g.render(); await shot('j1c_cutter_opening');
+    // ...and from above, a square in the roof: the piece drops to the floor below, the roof round it stays
+    let slab = null, sy = 0;
     for (const o of [[0, 0], [2, 1], [-2, 1], [1, -2], [-1, 2], [3, 3], [-3, -3]]) {
-      g.setView(T.x + o[0], 6.0, T.z + o[1], 0, -1.5); g.lookAt(T.x + o[0] + 0.2, 0, T.z + o[1] + 0.2); g.step(3);
-      const h = ray(8);
-      if (h && h.code >= 0 && h.code < 2000000 && g.seg(h.code).type === 2 && g.seg(h.code).state === 0) { slab = h.code; break; }
+      g.setView(T.x + o[0], T.h + 6, T.z + o[1], 0, -1.5); g.lookAt(T.x + o[0], 0, T.z + o[1] + 0.02); g.step(3);
+      const h = ray(12);
+      if (h && h.code >= 0 && h.code < 2000000 && g.seg(h.code).type === 2 && g.seg(h.code).state === 0 && g.segx.cutKind(h.code) === 2) { slab = [T.x + o[0], T.z + o[1]]; sy = P.pos.y + P.eye - h.t; r.roofT = h.t; break; }
     }
     if (slab !== null) {
-      const l0 = lostOf(), c0 = stats().collapsed; g.input.fire = true; g.step(150); g.input.fire = false;
-      r.floor = { dropped: TS.dropped, state: g.seg(slab).state, lost: lostOf() - l0, collapsed: stats().collapsed - c0 };
-      g.step(40); g.render(); await shot('j2_cutter_floor');
+      const l0 = lostOf(), c0 = stats().collapsed, f0 = TS.freed, k0 = TS.kerf;
+      const q = (a, b) => [slab[0] + a, sy, slab[1] + b];
+      g.lookAt(...q(-1.1, -1.1)); g.step(1); ap = q(-1.1, -1.1);
+      g.input.fire = true; g.step(2);
+      drawTo(...q(1.1, -1.1)); drawTo(...q(1.1, 1.1)); drawTo(...q(-1.1, 1.1)); drawTo(...q(-1.1, -1.1)); drawTo(...q(-0.6, -1.1), 6);
+      g.input.fire = false; g.step(8);
+      g.render(); await shot('j2_cutter_floor');
+      g.step(60);
+      g.lookAt(slab[0] + 0.3, 0, slab[1] + 0.3); g.step(1);
+      const h2 = ray(30);
+      r.floor = { kerf: TS.kerf - k0, freed: TS.freed - f0, lost: lostOf() - l0, collapsed: stats().collapsed - c0, before: +r.roofT.toFixed(1), through: h2 ? +h2.t.toFixed(1) : 99 };
     }
     // 2. torch: close up, on a fresh stretch of the wall
     g.select(7); g.step(30);
@@ -515,18 +541,36 @@ if (RUN(1)) {
       r.thrown = { hits: TS.hits, B: +(TS.bestB || 0).toFixed(2), damage: (stats().breaches | 0) - (s1.breaches | 0) + stats().segsDestroyed - s1.segsDestroyed, carDmg: +car.dmg.toFixed(2) };
       g.lookAt(aim[0], 2.5, aim[1]); g.step(1); g.render(); await shot('j4b_car_thrown');
     }
+    // ...and street furniture: the nearest lamp post comes off its footing and is slung away
+    {
+      const lamps = g.G.props.list.map((q, i) => ({ i, q })).filter((o) => o.q.st === 0 && o.q.kind === 0).sort((a, c) => Math.hypot(a.q.x - P.pos.x, a.q.z - P.pos.z) - Math.hypot(c.q.x - P.pos.x, c.q.z - P.pos.z));
+      const L = lamps[0];
+      if (L) {
+        g.walkTo(L.q.x + 6, L.q.z + 0.5); g.step(6); g.select(8); g.step(20);
+        g.lookAt(L.q.x + 0.5, 2.2, L.q.z + 0.3); g.step(1);   // a little off it: the gun takes what lies nearest the line of aim
+        const t0 = TS.throws; g.fire(); g.step(25);
+        const kind = g.tools.held ? g.tools.held.kind : 'nothing';
+        g.lookAt(P.pos.x + 20, 6, P.pos.z + 3); g.step(15); g.fire(); g.step(30);
+        r.lamp = { kind, st: L.q.st, thrown: TS.throws - t0, far: +Math.hypot(L.q.x - P.pos.x, L.q.z - P.pos.z).toFixed(1) };
+      }
+    }
     // 4. portal gun: gate A on the wall, gate B on the ground a long way off; walk in, come out there
     g.select(9); g.step(30);
-    g.walkTo(home[0] + D[1] * 11, home[1] + D[0] * 11); g.step(6);
-    g.lookAt(P.pos.x - D[0] * 30, 1.4, P.pos.z - D[1] * 30); g.step(1);
-    let h = ray(40);
+    let h = null;
+    for (const off of [11, -11, 7, -7, 14, -14, 4, -4]) {   // a stretch of standing wall, clear of the earlier holes
+      g.walkTo(home[0] + D[1] * off, home[1] + D[0] * off); g.step(6);
+      g.lookAt(P.pos.x - D[0] * 30, 1.4, P.pos.z - D[1] * 30); g.step(1);
+      h = ray(40);
+      if (isWall(h)) break;
+    }
     if (h) { g.walkTo(P.pos.x - D[0] * (h.t - 4), P.pos.z - D[1] * (h.t - 4)); g.step(6); g.lookAt(P.pos.x - D[0] * 30, 1.4, P.pos.z - D[1] * 30); g.step(1); }
+    g.G.gateView = true;
     g.fire();
     const far = [home[0] + D[0] * 60, home[1] + D[1] * 60], from = [P.pos.x, P.pos.z];
-    g.setView(far[0], 14, far[1], 0, -1.5); g.lookAt(far[0] + 0.3, 0, far[1] + 0.3); g.step(3); g.alt();
+    g.setView(far[0], 14, far[1], 0, -1.5); g.lookAt(far[0] + 0.3, 0, far[1] + 0.3); g.step(3); g.fire();   // the second shot opens the second gate
     const gs = g.tools.gates; r.gates = [!!gs[0], !!gs[1]];
     if (gs[0] && gs[1]) {
-      g.walkTo(from[0], from[1]); g.step(6); g.lookAt(gs[0].p.x, 1.4, gs[0].p.z); g.step(2); g.render(); await shot('j5_gate');
+      g.walkTo(from[0], from[1]); g.step(6); g.lookAt(gs[0].p.x, 1.4, gs[0].p.z); g.step(2); g.render(); r.seen = g.tools.seen; await shot('j5_gate');
       g.input.keys.KeyW = true; let k = 0; for (; k < 240 && !TS.jumps; k++) g.step(1);
       g.input.keys.KeyW = false;
       r.jump = { ticks: k, jumps: TS.jumps, toB: +Math.hypot(P.pos.x - gs[1].p.x, P.pos.z - gs[1].p.z).toFixed(1), speed: +Math.hypot(P.vel.x, P.vel.y, P.vel.z).toFixed(1) };
@@ -536,6 +580,16 @@ if (RUN(1)) {
       g.setView(gs[1].p.x + 0.2, 10, gs[1].p.z + 0.2, 0, -1.5); g.lookAt(gs[1].p.x, 0, gs[1].p.z); g.step(1); g.fire();
       let out = null; for (let q = 0; q < 30 && !out; q++) { g.step(1); const rk = g.W.rockets[0]; if (rk && Math.hypot(rk.p.x - gs[0].p.x, rk.p.z - gs[0].p.z) < 6) out = +(rk.d.x * gs[0].n.x + rk.d.z * gs[0].n.z).toFixed(2); }
       r.rocketOut = out; g.step(90);
+      // a car on the move goes through too: one rolled at gate A comes up out of gate B
+      const cv = g.G.vehicles.list.filter((v) => !v.gone && !v.body).sort((a, c) => Math.hypot(a.x - gs[0].p.x, a.z - gs[0].p.z) - Math.hypot(c.x - gs[0].p.x, c.z - gs[0].p.z))[0];
+      if (cv) {
+        const body = g.G.vehicles.take(cv.i), A = gs[0];
+        body.setTranslation({ x: A.p.x + A.n.x * 4.5, y: 1.0, z: A.p.z + A.n.z * 4.5 }, true);
+        body.setLinvel({ x: -A.n.x * 14, y: 0, z: -A.n.z * 14 }, true);
+        let best = 1e9; for (let q = 0; q < 40; q++) { g.step(1); const t = body.translation(); best = Math.min(best, Math.hypot(t.x - gs[1].p.x, t.z - gs[1].p.z)); }
+        r.carGate = { cars: TS.cars, nearB: +best.toFixed(1) };
+        g.render(); await shot('j5b_car_through');
+      }
       g.G.tools.closeGate(0); g.G.tools.closeGate(1);
     }
     // 5. grapple hook: up the wall on the rope, then let go
@@ -558,11 +612,15 @@ if (RUN(1)) {
   });
   report.passes.fallback.tools = tl;
   ok(!tl.err, `tools test found a building to work on (${tl.err || tl.target + ', ' + tl.dist + ' m away'})`);
-  ok(tl.cut && tl.cut.cuts >= 2 && tl.cut.breaches >= 2 && tl.cut.lost === 0, `structural cutter kerfs the wall from across the street without bringing anything down (${JSON.stringify(tl.cut)})`);
-  ok(tl.floor && tl.floor.dropped >= 1 && tl.floor.state !== 0 && tl.floor.collapsed === 0 && tl.floor.lost <= 6, `cutter drops one floor bay clean out of the building: no collapse (${JSON.stringify(tl.floor)})`);
+  ok(tl.cutLine && tl.cutLine.kerf >= 10 && tl.cutLine.freed === 0 && tl.cutLine.lost === 0 && tl.cutLine.breaches === 0, `structural cutter: one line across a wall is a clean saw cut and nothing falls (${JSON.stringify(tl.cutLine)})`);
+  ok(tl.cut && tl.cut.freed >= 1 && tl.cut.collapsed === 0 && tl.cut.breaches === 0 && tl.cut.through > tl.cut.wall + 0.4, `closing the rectangle drops the piece out and leaves an opening, nothing else moves (${JSON.stringify(tl.cut)})`);
+  ok(tl.floor && tl.floor.freed >= 1 && tl.floor.collapsed === 0 && tl.floor.lost <= 2 && tl.floor.through > tl.floor.before + 0.15, `a square sawn in the roof drops to the floor below: a clean shaft, no collapse (${JSON.stringify(tl.floor)})`);
   ok(tl.torch && tl.torch.melts >= 1 && tl.torch.breaches >= 1 && tl.torch.dyn <= 2, `torch melts a doorway through the wall at arm's length and leaves no rubble (${JSON.stringify(tl.torch)})`);
   ok(tl.grab === 'veh' && tl.held && tl.carried < 12 && tl.lift > 3, `gravity gun lifts a parked car overhead and carries it round (${tl.grab}, ${tl.lift} m up, then ${tl.carried} m ahead)`);
+  ok(tl.lamp && tl.lamp.kind === 'prop' && tl.lamp.thrown === 1 && tl.lamp.far > 10, `gravity gun pulls up a lamp post it was only roughly aimed at and slings it down the street (${JSON.stringify(tl.lamp)})`);
   ok(tl.thrown && tl.thrown.hits >= 1 && tl.thrown.B >= 0.5 && tl.thrown.damage >= 1 && tl.thrown.carDmg > 0.3, `the thrown car smashes into the wall and breaks it (${JSON.stringify(tl.thrown)})`);
+  ok(tl.seen >= 1, `with both gates open, the one in view shows what is beyond the other (${tl.seen} view drawn)`);
+  ok(tl.carGate && tl.carGate.cars >= 1 && tl.carGate.nearB < 8, `a car rolled into gate A comes out of gate B (${JSON.stringify(tl.carGate)})`);
   ok(tl.gates && tl.gates[0] && tl.gates[1] && tl.jump && tl.jump.jumps === 1 && tl.jump.toB < 6 && tl.jump.after === 1, `walking into gate A comes out of gate B 60 m away, once (${JSON.stringify(tl.jump)})`);
   ok(tl.rocketOut !== null && tl.rocketOut > 0.8, `a rocket fired into gate B flies out of gate A (heading ${tl.rocketOut} along its normal)`);
   ok(tl.hook && tl.reel.top > 4 && tl.released, `grapple hook reels the player up the wall and lets go (${JSON.stringify(tl.reel)})`);

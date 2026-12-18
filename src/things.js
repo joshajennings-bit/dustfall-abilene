@@ -877,6 +877,15 @@ function loosen(p) {
 }
 export const propsApi = {
   list: props,
+  // pulled off its footing by hand: returns the loose body, or null when it cannot be had
+  take(i) {
+    const p = props[i];
+    if (!p || p.st === 2) return null;
+    if (p.st === 0) { if (p.strands) { for (const st of p.strands) dropStrand(st); p.strands = null; } if (!loosen(p)) return null; }
+    if (p.body) p.body.wakeUp();
+    return p.body || null;
+  },
+  size(i) { const p = props[i], d = PDIM[p.kind]; return Math.max(d.h, d.r * 2) * p.s; },
   // a car or a slab flung down the street does not stop for a lamp post: whatever still stands in its path is
   // snapped off and carried along
   knock(x, y, z, r, vx, vy, vz) {
