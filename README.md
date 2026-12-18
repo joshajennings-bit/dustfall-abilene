@@ -49,7 +49,12 @@ mark and fused to burst after they are through the roof. Stand well back.
 
 Parked cars and street furniture answer to the size of the charge as well: a rocket wrecks the car it hits, shoves
 it a metre or so and sets it alight, and leaves the rest of the street dented and unglazed; only a satchel charge
-rolls one over. Lamp posts, meters and hydrants are uprooted only inside the breach radius.
+rolls one over. Lamp posts, meters and hydrants are uprooted only inside the breach radius. Masonry that comes down on a parked car
+stoves in its roof and crazes its glass, without setting it alight.
+
+A rocket, charge or shell that goes off at street level digs a crater in proportion to its size: a bowl of torn
+fill with a heaved rim of broken paving, cracks running out from it, and slabs of asphalt thrown across the street.
+A second burst in the same place deepens it. The last twelve craters are kept.
 
 Up to 800 fragments at a time are full rigid bodies; the small ones fly, bounce and settle with a much cheaper
 simulation, and 14,000 pieces of rubble stay on the ground before the oldest are recycled. The simulation times its

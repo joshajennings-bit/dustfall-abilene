@@ -1,7 +1,7 @@
 // Visual effects: CPU-simulated, GPU-instanced particles; explosion lights, shockwaves, scorch decals.
 import * as THREE from 'three';
 import { G } from './ctx.js';
-import { makeParticleMaterial, makeMoundMaterial } from './materials.js';
+import { makeParticleMaterial, makeMoundMaterial, shared } from './materials.js';
 
 const MAXP = 7000;
 const px = new Float32Array(MAXP), py = new Float32Array(MAXP), pz = new Float32Array(MAXP);
@@ -26,7 +26,7 @@ function spawn(k, x, y, z, ax, ay, az, sz, gr, lf, a, c0, c1, dr, gv) {
   drag[i] = dr; grav[i] = gv; rot[i] = rnd() * 6.283; vrot[i] = (rnd() - 0.5) * 1.2; seedA[i] = rnd() * 0.98;
 }
 
-let meshA, meshB, lights = [], waves = [], decals, decalN = 0;
+let meshA, meshB, lights = [], waves = [], decals, decalN = 0, craterN = 0;
 const MOUNDS = 200;
 let mounds, moundN = 0; const moundData = new Float32Array(MOUNDS * 6);   // x, z, radius, height, yaw, growth 0..1
 const bufs = {};
@@ -108,6 +108,13 @@ export function initFX(scene) {
 
 const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3(), c4 = new THREE.Color();
 export const fx = {
+  // a crater in the ground (drawn by the ground shader); the oldest of twelve is filled in again
+  crater(x, z, r) {
+    const list = shared.uCrater.value;
+    // a second burst on the same spot deepens the hole that is there
+    for (const c of list) if (c.z > 0 && Math.hypot(c.x - x, c.y - z) < Math.max(c.z, r) * 0.7) { c.z = Math.min(2.4, Math.max(c.z, r) * 1.12); return; }
+    list[craterN++ % list.length].set(x, z, r, rnd());
+  },
   mound(x, z, r, h, tint) {
     const i = moundN % MOUNDS; moundN++;
     moundData.set([x, z, r, h, rnd() * 6.283, 0], i * 6);
@@ -184,7 +191,7 @@ export const fx = {
     for (const w of waves) if (w.userData.t >= 1) { w.position.set(x, y, z); w.userData.t = 0; w.userData.R = R * 1.5; w.visible = true; break; }
     if (y < R * 0.55) {
       const i = decalN % 64; decalN++;
-      const s = R * (0.75 + rnd() * 0.3);
+      const s = Math.min(R, 7.5) * (0.75 + rnd() * 0.3);   // the scorch is as wide as the fireball, not as the bang carries
       q4.setFromAxisAngle(v3.set(0, 1, 0), rnd() * 6.283);
       m4.compose(v3.set(x, 0.02, z), q4, s3.set(s, 1, s));
       decals.setMatrixAt(i, m4);

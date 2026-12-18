@@ -5,7 +5,7 @@ import { G, GRP_RAY, CODE_VEH } from './ctx.js';
 import { clamp } from './util.js';
 import { loadMap } from './map.js';
 import { buildCity, city, makeSignTexture, makeGhostTexture } from './city.js';
-import { finalize, setCulling, blast, update as segUpdate, counts, rubbleStats, buildings, sState, sPos, sType, sSize, segGlass, ST, demolish, activate } from './segs.js';
+import { finalize, setCulling, blast, spoil, update as segUpdate, counts, rubbleStats, buildings, sState, sPos, sType, sSize, segGlass, ST, demolish, activate } from './segs.js';
 import { makeSegMaterial, makeSky, shared, SUN_DIR, HAZE, FOG_DENSITY } from './materials.js';
 import { buildVehicles, buildProps, vehicles, propsApi, cullVehicles, setVehicleCulling } from './things.js';
 import { initFX, fx } from './fx.js';
@@ -56,6 +56,8 @@ function doExplode(x, y, z, R, P, opts) {
   fx.explosion(x, y, z, R);
   audio.explosion(x, y, z, clamp(R / 9, 0.5, 1.4));
   const B = opts.B || R * 0.1;
+  // a charge of any size going off on or just above the ground digs into it
+  if (y < 1.3 && B >= 0.9) { const cr = B * 0.5 * (1 - y * 0.35); fx.crater(x, z, cr); spoil(x, z, cr); }
   blast(x, y, z, R, P, B);
   vehicles.blast(x, y, z, R, P, B);
   propsApi.blast(x, y, z, R, P, B);

@@ -759,6 +759,7 @@ uniform sampler2D uMask;
 uniform sampler2D uOcc;
 uniform float uOccExt;
 uniform float uExt;
+uniform vec4 uCrater[12];
 vec3 sAlbedo; float sRough; float sBump;
 void groundSurface(){
   vec2 p=vWp.xz;
@@ -858,6 +859,33 @@ void groundSurface(){
   }
   // contact shade at the foot of the buildings
   { float oc=smoothstep(0.1,0.94,oc3.r); col*=1.-0.5*oc*sqrt(oc); }
+  // craters from shells and heavy charges: a bowl of torn sub-base, a heaved rim of broken paving, cracks running
+  // out from it and spoil thrown across the ground round about
+  for(int i=0;i<12;i++){
+    vec4 cr=uCrater[i]; if(cr.z<=0.) continue;
+    vec2 d=p-cr.xy; float rr=length(d);
+    if(rr>cr.z*2.6) continue;
+    float ang=atan(d.y,d.x);
+    float wob=1.+0.15*sin(ang*3.+cr.w*40.)+0.09*sin(ang*7.+cr.w*17.)+0.16*(vnoise(d*2.3+cr.w*9.)-0.5);
+    float r=rr/(cr.z*wob);
+    float bowl=1.-smoothstep(0.80,1.0,r);
+    float rim=smoothstep(0.78,0.98,r)*(1.-smoothstep(1.02,1.34,r));
+    float spn=vnoise(d*3.1+cr.w*31.)+0.5*vnoise(d*8.3+cr.w*7.);
+    float spoil=(1.-smoothstep(1.1,2.5,r))*smoothstep(0.62,0.95,spn+0.35*(1.-r*0.4));
+    vec3 earth=mix(S3(0.30,0.23,0.16),S3(0.52,0.44,0.32),vnoise(d*5.+cr.w*3.))*(0.45+0.55*smoothstep(0.,0.9,r));
+    earth*=0.75+0.5*vnoise(d*17.);
+    vec3 broken=mix(col*1.2,S3(0.50,0.47,0.42),0.55)*(0.62+0.50*step(0.5,vnoise(d*5.+cr.w*5.)));
+    // soot scorched into the ground by the burst
+    col*=1.-0.30*(1.-smoothstep(0.9,2.4,r));
+    col=mix(col,mix(col,earth,0.85),spoil*(1.-bowl));
+    float ck=(1.-smoothstep(0.0,0.035*(1.+rr),abs(sin(ang*4.+cr.w*23.+vnoise(d*1.3+cr.w)*2.8))*rr*0.5))*(1.-smoothstep(1.2,2.3,r))*step(1.0,r);
+    col*=1.-0.65*ck;
+    col=mix(col,broken,rim);
+    col=mix(col,earth,bowl);
+    float h=-0.30*cr.z*bowl*(1.-min(r*r,1.))+0.07*rim*(0.6+0.8*vnoise(d*4.))+0.03*spoil*vnoise(d*9.)+0.02*bowl*vnoise(d*13.);
+    bump=mix(bump,0.,max(bowl,rim))+h;
+    rough=mix(rough,0.97,max(bowl,max(rim,spoil*0.6)));
+  }
   sAlbedo=col; sRough=rough; sBump=bump;
 }
 `;

@@ -12,6 +12,7 @@ export const shared = {
   uHaze: { value: HAZE },
   uFogColor: { value: HAZE },
   uFogDensity: { value: FOG_DENSITY },
+  uCrater: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 0, 0)) },   // x, z, radius, seed
 };
 
 function injectSurface(shader, pars, call, opts = {}) {
@@ -54,12 +55,13 @@ export function makeGroundMaterial(maskTex, ext, occTex, occExt) {
     shader.uniforms.uOcc = { value: occTex };
     shader.uniforms.uOccExt = { value: occExt };
     shader.uniforms.uExt = { value: ext };
+    shader.uniforms.uCrater = shared.uCrater;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n varying vec3 vWp;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     injectSurface(shader, GROUND_FRAG_PARS, 'groundSurface();');
   };
-  mat.customProgramCacheKey = () => 'ground2';
+  mat.customProgramCacheKey = () => 'ground3';
   return mat;
 }
 
@@ -436,7 +438,9 @@ export function makeVehicleMaterial() {
             float gy=clamp((vOp.y-yB)/0.42,0.,1.);
             float thru=smoothstep(0.15,0.75,gy);
             float hr=max(vbox(vOp.zy,vec2(vDB.z+0.33,yB+0.17),vec2(0.10,0.13),0.03),vbox(vOp.zy,vec2(vDB.w+0.30,yB+0.17),vec2(0.10,0.13),0.03))*smoothstep(0.55,0.75,ax/hw);
-            c=mix(S3(0.022,0.026,0.030),S3(0.16,0.19,0.22),thru*(1.-0.85*hr)); sRough=0.05; sGloss=1.5;
+            c=mix(S3(0.030,0.040,0.048),S3(0.17,0.22,0.26),thru*(1.-0.85*hr)); sRough=0.04; sGloss=2.3;
+            // a black rubber surround so the glass reads against dark paint as well as light
+            c=mix(S3(0.012,0.012,0.013),c,smoothstep(0.0,0.035,vOp.y-yB)); 
             // hit hard enough, safety glass crazes white
             float cz=smoothstep(0.22,0.55,vDmg.x)*smoothstep(0.25,0.6,fbm(vOp.zy*5.+vOp.x*3.+vDmg.z*11.));
             c=mix(c,S3(0.52,0.58,0.58),cz); sRough=mix(sRough,0.7,cz); sGloss*=1.-0.8*cz;
@@ -490,12 +494,18 @@ export function makeVehicleMaterial() {
             }
             vec3 lamp=mix(S3(0.07,0.075,0.085),S3(0.90,0.93,0.97),led);
             // grille: a broad barred one on the trucks, a slim one over a lower intake on the cars
-            float gw=(truck?0.60:van?0.46:0.38)*hw;
+            float gw=(truck?0.56:van?0.46:0.38)*hw;
             float gcy=truck?yH+0.10-gr*0.5:yH-gr*0.5+0.02;
             float gm=vbox(vec2(ax,vOp.y),vec2(0.,gcy),vec2(gw,gr*0.5),e)*nose;
             float sy=vOp.y/(truck?0.085:0.04), sw=fwidth(sy);
             float slat=mix(0.5,smoothstep(0.5-sw,0.5+sw,abs(fract(sy)-0.5)*2.),1.-smoothstep(0.3,0.6,sw));
-            vec3 grc=mix(S3(0.015,0.015,0.018),truck?S3(0.36,0.37,0.38):S3(0.13,0.13,0.14),slat);
+            vec3 grc=mix(S3(0.015,0.015,0.018),truck?S3(0.20,0.21,0.22):S3(0.13,0.13,0.14),slat);
+            if(truck){
+              // a truck's grille is a dark mesh in a heavy bright surround with one broad bar across the middle
+              float fr=1.-vbox(vec2(ax,vOp.y),vec2(0.,gcy),vec2(gw-0.045,gr*0.5-0.04),e);
+              float bar=1.-smoothstep(0.036-e,0.036+e,abs(vOp.y-gcy));
+              grc=mix(grc,S3(0.46,0.47,0.48),max(fr,bar));
+            }
             float y0=clr+0.13, y1=gcy-gr*0.5-0.05;
             float im=(!truck&&y1>y0+0.03)?vbox(vec2(ax,vOp.y),vec2(0.,(y0+y1)*0.5),vec2(0.66*hw,(y1-y0)*0.5),e)*nose:0.;
             // a bright steel bumper across each end of a truck
@@ -560,7 +570,7 @@ export function makeVehicleMaterial() {
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'veh3';
+  mat.customProgramCacheKey = () => 'veh4';
   return mat;
 }
 

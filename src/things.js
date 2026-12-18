@@ -7,6 +7,7 @@ import { rng, pointInPoly } from './util.js';
 import { city, onRoad, onRail, insideBuilding, nearIntersection, inContext, inPark } from './city.js';
 import { makeVehicleMaterial, makeContactShadowMaterial, makeFoliageMaterial } from './materials.js';
 import { treeGeo } from './trees.js';
+import { fallingHeavy } from './segs.js';
 import { sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo } from './cars.js';
 
 const rnd = Math.random;
@@ -23,8 +24,9 @@ const VT = [
   { hx: 1.01, hy: 1.02, hz: 2.79, cy: 1.04 },
   { hx: 0.89, hy: 0.71, hz: 2.14, cy: 0.73 },
 ];
-const PAINT = [[0.90, 0.90, 0.88], [0.86, 0.86, 0.84], [0.62, 0.64, 0.66], [0.50, 0.52, 0.54], [0.24, 0.25, 0.27], [0.05, 0.05, 0.06], [0.05, 0.05, 0.06], [0.50, 0.06, 0.06], [0.08, 0.17, 0.36], [0.30, 0.38, 0.46], [0.16, 0.22, 0.19], [0.56, 0.50, 0.42]];
+const PAINT = [[0.74, 0.74, 0.72], [0.68, 0.69, 0.68], [0.62, 0.64, 0.66], [0.50, 0.52, 0.54], [0.24, 0.25, 0.27], [0.05, 0.05, 0.06], [0.05, 0.05, 0.06], [0.50, 0.06, 0.06], [0.08, 0.17, 0.36], [0.30, 0.38, 0.46], [0.16, 0.22, 0.19], [0.56, 0.50, 0.42]];
 const list = [];
+let crushT = 0;
 const meshes = [];
 const tq = new THREE.Quaternion(), tp = new THREE.Vector3(), ts = new THREE.Vector3(1, 1, 1), tm = new THREE.Matrix4(), to = new THREE.Vector3();
 
@@ -238,6 +240,27 @@ export const vehicles = {
     vehAttr(v);
   },
   update(dt) {
+    // falling masonry stoves in whatever is parked under it: roof and glass first, never a fire by itself
+    crushT -= dt;
+    if (crushT <= 0) {
+      crushT = 0.1;
+      fallingHeavy((x, y, z, vol) => {
+        for (const v of list) {
+          const dx = v.x - x, dz = v.z - z;
+          if (dx > 3 || dx < -3 || dz > 3 || dz < -3) continue;
+          const t = VT[v.type];
+          if (y < v.y - t.cy || y > v.y + t.cy + 0.9 || (v.crushT || 0) > G.time) continue;
+          // the piece in the car's own frame
+          tipV.set(-dx, 0, -dz).applyQuaternion(tq.copy(v.q).invert());
+          if (Math.abs(tipV.x) > t.hx + 0.2 || Math.abs(tipV.z) > t.hz + 0.2) continue;
+          v.dmg = Math.min(0.9, v.dmg + Math.min(0.3, 0.08 + vol * 0.5));
+          v.crushT = G.time + 0.25;
+          if (G.fx) { G.fx.glass(v.x, v.y + 0.4, v.z, 1.2, 0.5, 0, 1, 0.3, 0.5, 0.6); G.fx.dust(v.x, v.y + 0.5, v.z, 1.6, 0.8); }
+          if (G.audio) G.audio.masonry(v.x, v.y, v.z, 0.8);
+          wreckDrag(v); vehAttr(v);
+        }
+      });
+    }
     for (const v of list) {
       let dirty = false;
       if (v.body) {

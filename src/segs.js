@@ -1268,6 +1268,40 @@ export function pierce(id, x, y, z, B) {
   carveAt(sPanel[id] >= 0 ? sPanel[id] : id, x, y, z, B * 2, B, rnd(), 0.39);
   return (G.stats.breaches | 0) > had;
 }
+// Masonry coming down hard: cb(x, y, z, volume) for every fragment of some size falling faster than 4 m/s,
+// whether it is a rigid body or one of the cheaper ones
+export function fallingHeavy(cb) {
+  for (let i = 0; i < dyn.length; i++) {
+    const id = dyn[i], b = sBody[id], p = id * 3;
+    if (!b) continue;
+    const vol = sSize[p] * sSize[p + 1] * sSize[p + 2];
+    if (vol < 0.03) continue;
+    if (b.linvel().y > -4) continue;
+    const t = b.translation();
+    cb(t.x, t.y, t.z, vol);
+  }
+  for (let i = 0; i < ghosts.length; i++) {
+    const id = ghosts[i], p = id * 3;
+    if (sVel[p + 1] > -4) continue;
+    const vol = sSize[p] * sSize[p + 1] * sSize[p + 2];
+    if (vol >= 0.03) cb(sPos[p], sPos[p + 1], sPos[p + 2], vol);
+  }
+}
+// Paving and sub-base thrown out of a crater of radius r: lumps of asphalt and clods of fill
+export function spoil(x, z, r) {
+  if (ghosts.length > 1500) return;
+  const n = Math.round((7 + r * 13) * (1 - 0.6 * loadK));
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * 6.283, d = r * (0.15 + rnd() * 0.85), s = (0.10 + rnd() * rnd() * 0.42) * Math.min(1.3, 0.6 + r * 0.5);
+    // slabs of the wearing course, dark on the face and grey where they broke, and clods of the fill under it
+    const tint = rnd() < 0.6 ? [0.085 + rnd() * 0.02, 0.085 + rnd() * 0.02, 0.09 + rnd() * 0.02] : [0.27, 0.22, 0.16];
+    const c = allocChunk(T.CHUNKC, x + Math.cos(a) * d, 0.12 + rnd() * 0.3, z + Math.sin(a) * d, randQuat(rq), s * (0.8 + rnd() * 0.8), s * (0.7 + rnd() * 0.6), s * (0.28 + rnd() * 0.3), tint, rnd(), 1);
+    if (s < 0.3) sBit[c] = 1;
+    const out = 2.5 + rnd() * 6.5;
+    makeGhost(c, Math.cos(a) * out, 4 + rnd() * 9, Math.sin(a) * out, rnd() * 12 - 6, rnd() * 12 - 6, rnd() * 12 - 6);
+    writeMatrix(c);
+  }
+}
 export function blast(x, y, z, R, P, B) {
   if (!(B > 0)) B = R * 0.1;
   const Rg = R * 2.2;
