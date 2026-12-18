@@ -221,12 +221,20 @@ export const vehicles = {
             if (v.dmg > 0.42 && v.fuse < 0 && !v.exploded) v.fuse = 1.2 + rnd() * 3;
           }
           v.prevSp = sp;
-          // a box can balance on its end; a car cannot, so one left standing on its nose or tail is nudged over
-          if (sp < 1.2 && Math.abs(tipV.set(0, 0, 1).applyQuaternion(v.q).y) > 0.7) {
-            v.tip = (v.tip || 0) + dt;
-            if (v.tip > 0.25) { v.tip = 0; const m = v.body.mass(), a = rnd() * 6.283; v.body.applyTorqueImpulse({ x: Math.cos(a) * m * 3, y: 0, z: Math.sin(a) * m * 3 }, true); }
-          }
           if (t.y < -40) { v.body.setTranslation({ x: v.x, y: 1, z: v.z }, true); v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
+        }
+      }
+      // a box can balance on its end; a car cannot, so one left standing on its nose or tail is pushed over (always
+      // the same way, and hard enough to carry its weight past the edge it stands on)
+      if (v.body && Math.abs(tipV.set(0, 0, 1).applyQuaternion(v.q).y) > 0.72) {
+        v.tip = (v.tip || 0) + dt;
+        if (v.tip > 0.35) {
+          const lv = v.body.linvel();
+          if (Math.hypot(lv.x, lv.y, lv.z) < 1.5) {
+            v.tip = 0; if (v.tipA === undefined) v.tipA = rnd() * 6.283;
+            const m = v.body.mass();
+            v.body.applyTorqueImpulse({ x: Math.cos(v.tipA) * m * 9, y: 0, z: Math.sin(v.tipA) * m * 9 }, true);
+          }
         }
       }
       if (v.fuse >= 0 && !v.exploded) {
@@ -531,7 +539,7 @@ export function buildProps(scene) {
   // overhead string lights zig-zagging between lamp posts
   const BPS = 16;
   const nStr = pairs.length;
-  bulbMesh = mk(new THREE.SphereGeometry(0.05, 6, 4), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.45, 0.8) }), nStr * BPS);
+  bulbMesh = mk(new THREE.SphereGeometry(0.034, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.35, 0.5) }), nStr * BPS);
   bulbMesh.castShadow = false; bulbMesh.receiveShadow = false;
   const wp = new Float32Array(nStr * BPS * 6);
   const m = new THREE.Matrix4();

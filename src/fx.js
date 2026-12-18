@@ -1,7 +1,7 @@
 // Visual effects: CPU-simulated, GPU-instanced particles; explosion lights, shockwaves, scorch decals.
 import * as THREE from 'three';
 import { G } from './ctx.js';
-import { makeParticleMaterial } from './materials.js';
+import { makeParticleMaterial, makeMoundMaterial } from './materials.js';
 
 const MAXP = 7000;
 const px = new Float32Array(MAXP), py = new Float32Array(MAXP), pz = new Float32Array(MAXP);
@@ -27,6 +27,8 @@ function spawn(k, x, y, z, ax, ay, az, sz, gr, lf, a, c0, c1, dr, gv) {
 }
 
 let meshA, meshB, lights = [], waves = [], decals, decalN = 0;
+const MOUNDS = 200;
+let mounds, moundN = 0; const moundData = new Float32Array(MOUNDS * 6);   // x, z, radius, height, yaw, growth 0..1
 const bufs = {};
 function makeMesh(additive) {
   const g = new THREE.InstancedBufferGeometry();
@@ -94,11 +96,26 @@ export function initFX(scene) {
   decals = new THREE.InstancedMesh(dg, new THREE.MeshBasicMaterial({ color: 0x17130f, alphaMap: tex, opacity: 0.8, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 64);
   decals.count = 0; decals.frustumCulled = false; decals.renderOrder = 2;
   scene.add(decals);
+  // rubble heaps: lumpy domes that rise where a building comes down
+  const mg = new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+  { const p = mg.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); const k = 1 + 0.22 * Math.sin(x * 5.1 + z * 3.3) * Math.cos(z * 4.7 - x * 2.1); p.setXYZ(i, x * k, y * (0.75 + 0.5 * Math.abs(Math.sin(x * 3.7 + z * 6.1))), z * k); } mg.computeVertexNormals(); }
+  mounds = new THREE.InstancedMesh(mg, makeMoundMaterial(), MOUNDS);
+  mounds.count = 0; mounds.frustumCulled = false; mounds.receiveShadow = true; mounds.castShadow = false;
+  mounds.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(mounds);
   G.fx = fx;
 }
 
-const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
+const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3(), c4 = new THREE.Color();
 export const fx = {
+  mound(x, z, r, h, tint) {
+    const i = moundN % MOUNDS; moundN++;
+    moundData.set([x, z, r, h, rnd() * 6.283, 0], i * 6);
+    // crushed masonry: the building's colour, greyed and paled by dust
+    c4.setRGB(tint[0] * 0.55 + 0.20, tint[1] * 0.55 + 0.18, tint[2] * 0.55 + 0.15);
+    mounds.setColorAt(i, c4); mounds.instanceColor.needsUpdate = true;
+    mounds.count = Math.min(moundN, MOUNDS);
+  },
   dust(x, y, z, sz, a) {
     spawn(0, x, y, z, (rnd() - 0.5) * 2.2, 0.3 + rnd() * 1.2, (rnd() - 0.5) * 2.2, sz, sz * 0.35, 3 + rnd() * 3.5, 0.15 * a, DUST, DUST, 1.4, 0.25);
   },
@@ -172,6 +189,16 @@ export const fx = {
     }
   },
   update(dt) {
+    // heaps rise over a couple of seconds as the debris settles
+    let grew = false;
+    for (let i = 0; i < mounds.count; i++) {
+      const o = i * 6; if (moundData[o + 5] >= 1) continue;
+      const g = moundData[o + 5] = Math.min(1, moundData[o + 5] + dt / 2.4), e = g * g * (3 - 2 * g);
+      q4.setFromAxisAngle(v3.set(0, 1, 0), moundData[o + 4]);
+      m4.compose(v3.set(moundData[o], -0.02, moundData[o + 1]), q4, s3.set(moundData[o + 2] * (0.55 + 0.45 * e), Math.max(moundData[o + 3] * e, 0.001), moundData[o + 2] * (0.55 + 0.45 * e)));
+      mounds.setMatrixAt(i, m4); grew = true;
+    }
+    if (grew) mounds.instanceMatrix.needsUpdate = true;
     // lights + shockwaves
     for (const l of lights) {
       if (l.userData.t < 1) { l.userData.t += dt / l.userData.dur; const k = Math.max(1 - l.userData.t, 0); l.intensity = l.userData.peak * k * k; } else l.intensity = 0;

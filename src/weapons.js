@@ -138,7 +138,7 @@ function buildViewmodels() {
   M(rl, rbox(0.006, 0.05, 0.01, 0.002), mats.steel, 0, 0.08, -0.5);                                                                   // front post
   hand(rl, 0.004, -0.128, 0.004, -1, [0.07, -0.19, 0.34], 0.2);
   hand(rl, 0, -0.122, -0.262, 1, [-0.24, -0.2, 0.2], -0.1);
-  rl.userData.base = new THREE.Vector3(0.29, -0.235, -0.66);
+  rl.userData.base = new THREE.Vector3(0.31, -0.255, -0.76);
   rl.userData.muzzle = new THREE.Vector3(0, 0, -0.7);
 
   // ---- 2: six-shot revolving grenade launcher ----
@@ -171,7 +171,7 @@ function buildViewmodels() {
   M(gl, rbox(0.034, 0.115, 0.045, 0.012), mats.black, 0, -0.072, -0.28, -0.15);                                                       // fore grip
   hand(gl, 0.004, -0.12, 0.158, -1, [0.07, -0.2, 0.36], 0.26);
   hand(gl, 0, -0.088, -0.272, 1, [-0.24, -0.22, 0.2], -0.15);
-  gl.userData.base = new THREE.Vector3(0.24, -0.2, -0.46);
+  gl.userData.base = new THREE.Vector3(0.26, -0.22, -0.56);
   gl.userData.muzzle = new THREE.Vector3(0, 0.02, -0.55);
 
   // ---- 3: satchel charge + detonator ----

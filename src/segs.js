@@ -810,6 +810,7 @@ function collapseFrom(B, f, tOff, lean) {
     n++;
   }
   B.dustUntil = G.time + 2.5 + B.F * 0.4;
+  B.moundTint = [sTint[segs[0] * 3], sTint[segs[0] * 3 + 1], sTint[segs[0] * 3 + 2]];
   if (G.audio) G.audio.collapse(B.cx, 6, B.cz, Math.min(1, n / 500 + 0.35), 2 + B.F * 0.35);
   if (G.onCollapse) G.onCollapse(B);
   for (const c of B.children) collapseFrom(c, 0, (B.F - f) * 0.05, [lx, lz]);
@@ -933,6 +934,12 @@ export function update(dt) {
     if (B.dustUntil > now && rnd() < dt * 22) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * B.rad;
       G.fx.dust(B.cx + Math.cos(a) * r, B.baseY + rnd() * Math.min(B.height, 14), B.cz + Math.sin(a) * r, 5 + rnd() * 6, 1);
+    }
+    // the fines nobody simulates: heaps of crushed brick and dust build up across the footprint as it comes down
+    if (B.dustUntil > now && (B.mounds | 0) < 9 + Math.min(B.rad, 14) && rnd() < dt * 4.5) {
+      B.mounds = (B.mounds | 0) + 1;
+      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * B.rad * 0.95;
+      G.fx.mound(B.cx + Math.cos(a) * r, B.cz + Math.sin(a) * r, 1.8 + rnd() * Math.min(B.rad * 0.3, 3.2), 0.3 + rnd() * 0.55, B.moundTint || [0.4, 0.3, 0.25]);
     }
   }
   // pooled rigid bodies -> instances

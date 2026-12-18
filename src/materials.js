@@ -672,6 +672,31 @@ export function makeContactShadowMaterial() {
 }
 
 // ---- particles (instanced billboards) ----------------------------------------------------------
+// Rubble heaps: instance colour gives the masonry colour; world-space noise breaks it into dust, crumbs and bits,
+// and the rim is eaten away so the heap has a ragged edge instead of a circle.
+export function makeMoundMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0, metalness: 0 });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp; varying float vHt;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHt=position.y; vWp=(modelMatrix*instanceMatrix*vec4(position,1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp; varying float vHt;\n' + NOISE)
+      .replace('#include <map_fragment>', `{
+        vec2 q=vWp.xz;
+        float rag=vnoise(q*2.3)*0.6+vnoise(q*6.1)*0.4;
+        if(vHt<0.30*rag) discard;
+        float n=fbm(q*1.6), f=vnoise(q*11.), g=vnoise(q*31.+7.);
+        vec3 dust=vec3(0.36,0.31,0.25);
+        vec3 c=mix(dust,diffuseColor.rgb,0.35+0.5*smoothstep(0.35,0.7,n));
+        c*=0.72+0.5*f;                                   // lumps
+        c=mix(c,c*0.45,smoothstep(0.70,0.80,g));          // dark gaps between bits
+        c=mix(c,vec3(0.50,0.46,0.40),smoothstep(0.80,0.88,vnoise(q*19.+3.))*0.7);   // pale mortar crumbs
+        c=mix(dust*1.15,c,smoothstep(0.0,0.45,vHt));      // the skirt is mostly dust
+        diffuseColor.rgb=c;
+      }`);
+  };
+  return mat;
+}
+
 export function makeParticleMaterial(additive) {
   return new THREE.ShaderMaterial({
     uniforms: { uFogColor: shared.uFogColor, uFogDensity: shared.uFogDensity, uSunDir: shared.uSunDir },
