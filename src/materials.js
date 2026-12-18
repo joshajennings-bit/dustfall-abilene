@@ -164,6 +164,7 @@ export function makeGlassMaterial() {
       }
       // the room behind the pane. p: point on the glass (metres), d: view ray in the pane's frame (z into the room),
       // sT: direction to the sun in the same frame (z pointing out of the window)
+      float gTrade=0.;
       vec3 room(vec2 p,vec3 d,vec3 sT,float sunlit,float seed,float type,float lod,float blindY){
         bool shop=type>0.5&&type<1.5;
         float r1=hash11(seed*17.3), r2=hash11(seed*41.7), r3=hash11(seed*73.1);
@@ -177,7 +178,7 @@ export function makeGlassMaterial() {
         float t=min(tx,min(ty,tz));
         vec3 h=vec3(p,0.)+d*t;
         float lamp=shop?step(0.30,r1):step(0.88,hash11(seed*29.1));   // lights on
-        float trade=floor(hash11(seed*57.3)*4.);                       // 0 general store, 1 clothing, 2 cafe, 3 furniture and offices
+        float trade=gTrade;                       // 0 general store, 1 clothing, 2 cafe, 3 furniture and offices
         // palette
         vec3 wallc=r2<0.25?S3(0.72,0.68,0.58):r2<0.5?S3(0.61,0.64,0.59):r2<0.75?S3(0.68,0.62,0.55):S3(0.61,0.64,0.67);
         vec3 alb; vec3 nrm; vec3 emis=vec3(0.);
@@ -308,7 +309,7 @@ export function makeGlassMaterial() {
         vec3 N=normalize(vWN), T=normalize(vWT);
         bool back=dot(N,V)<0.;
         if(back) discard;                                      // from inside, a window is just the opening
-        vec2 p=vUv*vG.xy; float sunlit=floor(vG.w+0.001); float seed=fract(vG.w); float broken=step(7.5,vG.z); float type=mod(vG.z,8.);
+        vec2 p=vUv*vG.xy; float sunlit=floor(vG.w+0.001); float seed=fract(vG.w); float broken=step(7.5,mod(vG.z,16.)); float type=mod(vG.z,8.); gTrade=floor(vG.z/16.+0.01);
         vec3 Nf=back?-N:N;
         vec3 Nw=normalize(Nf+0.02*vec3(vnoise(p*2.3+seed*50.)-.5,vnoise(p*2.9+seed*20.)-.5,vnoise(p*2.1+seed*9.)-.5));
         vec3 R=reflect(-V,Nf);
@@ -686,20 +687,25 @@ export function makeParticleMaterial(additive) {
     vertexShader: /* glsl */ `
       attribute vec3 iPos; attribute vec4 iPar; attribute vec4 iCol;
       uniform vec3 uSunDir;
-      varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying float vDist; varying float vKind; varying vec3 vL;
+      varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying float vDist; varying float vKind; varying vec3 vL; varying float vAge;
       void main(){
         vUv=uv; vCol=iCol; vSeed=fract(iPar.z); vKind=floor(iPar.z);
         vec4 mv=viewMatrix*vec4(iPos,1.0);
         float c=cos(iPar.y), s=sin(iPar.y);
         vec3 lv=(viewMatrix*vec4(uSunDir,0.0)).xyz;
         vL=vec3(lv.xy*mat2(c,-s,s,c),lv.z);          // sun direction in the rotated billboard's frame
-        vec2 o=mat2(c,-s,s,c)*(position.xy*vec2(1.0,iPar.w))*iPar.x;
+        #ifdef ADDITIVE
+        float asp=1.0; vAge=iPar.w;
+        #else
+        float asp=iPar.w; vAge=0.0;
+        #endif
+        vec2 o=mat2(c,-s,s,c)*(position.xy*vec2(1.0,asp))*iPar.x;
         mv.xy+=o; vDist=-mv.z;
         gl_Position=projectionMatrix*mv;
       }`,
     fragmentShader:
       NOISE + FOGFN + /* glsl */ `
-      varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying float vDist; varying float vKind; varying vec3 vL;
+      varying vec2 vUv; varying vec4 vCol; varying float vSeed; varying float vDist; varying float vKind; varying vec3 vL; varying float vAge;
       void main(){
         vec2 q=vUv-0.5; float r=length(q)*2.0;
         float a; float lum=1.0; vec3 lit=vec3(0.0);
@@ -712,8 +718,12 @@ export function makeParticleMaterial(additive) {
         else {
           float n=vnoise(vUv*3.5+vSeed*37.)*0.6+vnoise(vUv*8.+vSeed*11.)*0.4;
           #ifdef ADDITIVE
-          a=smoothstep(1.0,0.15,r+ (n-0.5)*0.7)*smoothstep(1.0,0.72,r);
-          core=smoothstep(0.78,0.05,r+(n-0.5)*0.5);                       // white-hot heart, deep orange rim
+          // a lumpy ball of flame that rolls as it rises and is eaten away from the outside as it burns out
+          float fb=vnoise(vUv*3.2+vSeed*37.+vec2(0.,vAge*1.3))*0.6+vnoise(vUv*7.5+vSeed*11.-vec2(0.,vAge*2.))*0.4;
+          float body=(1.-r)+(fb-0.5)*0.85;
+          float er=mix(0.10,0.60,vAge*vAge);
+          a=smoothstep(er,er+0.20,body)*smoothstep(1.0,0.8,r);
+          core=smoothstep(er+0.20,er+0.70,body);                         // white-hot heart, deep orange rim
           #else
           float n2=vnoise(vUv*1.9+vSeed*71.);
           a=smoothstep(0.98,0.30,r+(n-0.5)*1.0+(n2-0.5)*0.7)*smoothstep(1.0,0.62,r);     // ragged, lobed outline

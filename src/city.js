@@ -427,6 +427,8 @@ function classifyEdges(B) {
 // glass panes
 // ---------------------------------------------------------------------------------------------------
 const glassM = [], glassA = [];
+// what each name on the sign atlas sells: 0 general store, 1 clothing, 2 cafe, 3 offices and showrooms (same order as `shops`)
+const SHOP_TRADE = [0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 3];
 function addGlass(host, x, y, z, yaw, w, h, type, seed) {
   const gi = glassA.length / 4;
   const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -635,14 +637,18 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
         if (ground && s.cls === 0 && st.storefront) flags |= 8;
         ring[j] = add({ type: T.PILLAR, floor: f, x: s.x, y: y0 + h / 2, z: s.z, q: qYaw(s.yaw), sx: ps, sy: h, sz: ps, style: st.type, flags, seed, u0: -s.s, y0, tint: st.tint });
       } else {
-        let win = null, gtype = 0;
+        let win = null, gtype = 0, srow = 0;
         // towers clear their neighbours after a few storeys, so blind party walls only run that high
         if (s.cls === 2 && !(isTall && f >= 3)) flags |= 64;
         else if (ground && s.cls === 0 && st.storefront && s.w >= 2.0) {
           const door = hashInt(src.order * 131 + j) % 9 === 0;
           const sill = door ? 0.1 : isTall ? 0.5 : 0.55;
           win = [s.w / 2, sill, s.w / 2 - (isTall ? 0.5 : 0.24), fh - sill - (isTall ? 1.0 : 1.05)];
-          flags |= 1 | 8; gtype = 1;
+          flags |= 1 | 8;
+          // each bay takes the next name down the list (in steps of 5, so 14 bays pass before one repeats), and the
+          // room behind the glass is fitted out for that trade
+          srow = ((B.shopN = (B.shopN | 0) + 1) * 5 + Math.floor(seed * 97)) % 14;
+          gtype = 1 + 16 * SHOP_TRADE[srow];
         } else if (s.w >= 1.9 && (!ground || s.cls === 0 || (j % 2 === 0 && st.type !== 2) || (st.type === 2 && j % 3 === 0)) && !(st.type === 2 && !ground && j % 2 === 1 && s.cls !== 0)) {
           if (isTall) { const sill = 1.0; win = [s.w / 2, sill, Math.min((s.w - 1.25) / 2, 1.35), fh - sill - 0.55]; gtype = 2; flags |= 1; }
           else if (st.type === 3) { win = [s.w / 2, 1.05, Math.min(0.8, (s.w - 1.2) / 2), Math.min(fh - 2.0, 3.0)]; flags |= 1 | archBits; }
@@ -650,7 +656,7 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
           else { const hw = clamp((s.w - 1.5) / 2, 0.42, s.w > 4.3 ? 0.95 : 0.74); win = [s.w / 2, 0.95, hw, Math.min(fh - 0.95 - 0.8, 2.25)]; flags |= 1 | archBits; }
         }
         if (st.belt && f >= 1) flags |= 32;
-        const id = add({ type: T.WALL, floor: f, x: s.x, y: y0 + h / 2, z: s.z, q: qYaw(s.yaw), sx: s.w, sy: h, sz: TH, style: st.type, flags, seed, u0: -s.s, y0, win, tint: st.tint });
+        const id = add({ type: T.WALL, floor: f, x: s.x, y: y0 + h / 2, z: s.z, q: qYaw(s.yaw), sx: s.w, sy: h, sz: TH, style: st.type, flags, seed, u0: -s.s, y0, w0: srow, win, tint: st.tint });
         ring[j] = id;
         if (id >= 0) addTrims(id, s, f, y0, h, flags, win, top);
         if (win && id >= 0) {

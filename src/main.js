@@ -254,7 +254,7 @@ async function boot() {
   G.camera = camera; G.scene = scene; G.renderer = renderer;
   scene.add(makeSky());
   // golden-hour key light + sky/ground bounce
-  sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1.0, 0.77, 0.52, THREE.SRGBColorSpace), 5.2);
+  sun = new THREE.DirectionalLight(new THREE.Color().setRGB(1.0, 0.80, 0.58, THREE.SRGBColorSpace), 5.2);
   sun.castShadow = true;
   shadowBase = parseInt(params.get('shadow')) || 4096;
   sun.shadow.mapSize.set(shadowBase, shadowBase);
@@ -265,7 +265,7 @@ async function boot() {
   // cool sky fill from the side away from the sun: gives shaded walls some form and lets their relief read
   const fill = new THREE.DirectionalLight(new THREE.Color().setRGB(0.90, 0.89, 0.94, THREE.SRGBColorSpace), 0.5);
   fill.position.set(0.62, 0.50, -0.60); scene.add(fill);
-  scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.88, 0.86, 0.88, THREE.SRGBColorSpace), new THREE.Color().setRGB(0.70, 0.54, 0.38, THREE.SRGBColorSpace), 2.5));
+  scene.add(new THREE.HemisphereLight(new THREE.Color().setRGB(0.85, 0.86, 0.92, THREE.SRGBColorSpace), new THREE.Color().setRGB(0.66, 0.54, 0.42, THREE.SRGBColorSpace), 2.5));
 
   setStatus('Loading physics engine…');
   await RAPIER.init();

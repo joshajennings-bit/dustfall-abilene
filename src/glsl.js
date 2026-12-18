@@ -277,8 +277,7 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
       vec3 ink=mix(S3(0.92,0.80,0.42),S3(0.10,0.09,0.08),step(0.55,fract(seed*9.7)));
       float sw=max(w-0.4,1.0); float sth=min(0.48,sw/7.4);
       float sx=(uv.x-0.5*(w-sw))/sw; float ty=(uv.y-(yb+wh+0.45-0.5*sth))/sth;
-      float pid=floor((g.x-uv.x)/max(w,0.5)+0.5);   // bay index along the wall, so neighbouring shops never share a name
-      float srow=mod(pid*5.+floor(seed*97.),14.);
+      float srow=floor(vUVo.w+0.5);   // the name row is chosen per bay when the building is generated
       vec2 sgr=vec2(sx*0.75,ty*0.0625);
       float txt=textureGrad(uSignTex,vec2(0.25+clamp(sx,0.,1.)*0.75,1.-(srow+1.-clamp(ty,0.02,0.98))*0.0625),dFdx(sgr),dFdy(sgr)).r*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
       float brd=step(uv.y,yb+wh+0.13)+step(yb+wh+0.77,uv.y);
@@ -662,7 +661,7 @@ void groundSurface(){
   // asphalt
   float road=smoothstep(0.40,0.60,m.r);
   float an=vnoise(p*13.)*0.6+vnoise(p*43.)*0.4;
-  vec3 asph=mix(S3(0.33,0.32,0.31),S3(0.46,0.44,0.41),fbm(p*0.12+5.));
+  vec3 asph=mix(S3(0.315,0.32,0.325),S3(0.435,0.435,0.435),fbm(p*0.12+5.));   // a cool grey, so the low sun does not turn it to dirt
   asph*=0.82+0.36*an*near+0.18*(1.-near);
   float seal=0.;
   if(near>0.02){

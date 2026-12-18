@@ -69,9 +69,18 @@ export function initFX(scene) {
   // scorch decals
   const cv = document.createElement('canvas'); cv.width = cv.height = 256;
   const c = cv.getContext('2d');
-  const gr = c.createRadialGradient(128, 128, 8, 128, 128, 128);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.75)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  // a hard-burnt heart, a softer halo, and soot thrown outward in streaks of every length
+  c.fillStyle = '#000'; c.fillRect(0, 0, 256, 256);
+  const gr = c.createRadialGradient(128, 128, 4, 128, 128, 84);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.42, 'rgba(255,255,255,0.92)'); gr.addColorStop(0.7, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   c.fillStyle = gr; c.fillRect(0, 0, 256, 256);
+  c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
+  for (let i = 0; i < 170; i++) {
+    const a = Math.random() * 6.283, r0 = 18 + Math.random() * 30, r1 = r0 + 20 + Math.pow(Math.random(), 2.2) * 78;
+    c.strokeStyle = `rgba(255,255,255,${0.06 + Math.random() * 0.2})`; c.lineWidth = 1.5 + Math.random() * 7;
+    c.beginPath(); c.moveTo(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0); c.lineTo(128 + Math.cos(a) * Math.min(r1, 124), 128 + Math.sin(a) * Math.min(r1, 124)); c.stroke();
+  }
+  c.globalCompositeOperation = 'source-over';
   // ragged, soft-edged burn: darker soft blotches (alphaMap reads the green channel)
   for (let i = 0; i < 260; i++) {
     const a = Math.random() * 6.283, r = 30 + Math.random() * 96, rad = 5 + Math.random() * 17;
@@ -82,7 +91,7 @@ export function initFX(scene) {
   }
   const tex = new THREE.CanvasTexture(cv);
   const dg = new THREE.PlaneGeometry(1, 1); dg.rotateX(-Math.PI / 2);
-  decals = new THREE.InstancedMesh(dg, new THREE.MeshBasicMaterial({ color: 0x17130f, alphaMap: tex, opacity: 0.62, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 64);
+  decals = new THREE.InstancedMesh(dg, new THREE.MeshBasicMaterial({ color: 0x17130f, alphaMap: tex, opacity: 0.8, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), 64);
   decals.count = 0; decals.frustumCulled = false; decals.renderOrder = 2;
   scene.add(decals);
   G.fx = fx;
@@ -206,7 +215,7 @@ export const fx = {
       if (k === 1) {
         const o = nb * 3, o4 = nb * 4;
         bp[o] = px[i]; bp[o + 1] = py[i]; bp[o + 2] = pz[i];
-        bq[o4] = Math.max(size[i], 0.01); bq[o4 + 1] = rot[i]; bq[o4 + 2] = seedA[i]; bq[o4 + 3] = 1;
+        bq[o4] = Math.max(size[i], 0.01); bq[o4 + 1] = rot[i]; bq[o4 + 2] = seedA[i]; bq[o4 + 3] = t;   // w carries the age for the flame shader
         bc[o4] = r; bc[o4 + 1] = g; bc[o4 + 2] = b; bc[o4 + 3] = a; nb++;
       } else {
         const o = na * 3, o4 = na * 4;
