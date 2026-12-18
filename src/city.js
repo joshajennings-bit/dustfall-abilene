@@ -687,6 +687,10 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
       const o = TH / 2 + Math.cos(a) * d / 2 + 0.03;
       const id = add({ type: T.AWNING, floor: 0, x: s.x + s.nx * o, y: yTop - Math.sin(a) * d / 2, z: s.z + s.nz * o, q: qMul(qYaw(s.yaw), qAxis(1, 0, 0, a)), sx: s.w - 0.08, sy: 0.06, sz: d, seed, u0: -s.s, tint: st.tint });
       addDep(gp.id, id);
+      // scalloped valance hanging from the front edge
+      const of = TH / 2 + Math.cos(a) * d + 0.03;
+      const vid = add({ type: T.AWNING, style: 1, floor: 0, x: s.x + s.nx * of, y: yTop - Math.sin(a) * d - 0.10, z: s.z + s.nz * of, q: qYaw(s.yaw), sx: s.w - 0.08, sy: 0.26, sz: 0.03, seed, u0: -s.s, tint: st.tint });
+      addDep(gp.id, vid);
     }
   }
   // ---- floor slabs + interior columns on a grid aligned to the longest edge ----

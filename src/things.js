@@ -324,6 +324,35 @@ function signalGeo() {
 }
 // the lenses: aLamp says which one (0 red, 1 amber, 2 green, 3 pedestrian hand); the instance colour's red channel
 // carries which lamp of the head is lit
+// Street-name blades: one canvas row per street name, two quads (front and back of the blade) per signal, and a
+// per-instance row index that picks the name.
+function signalNames(signals) {
+  const names = [...new Set(signals.map((s) => s.name))].slice(0, 40);
+  const N = Math.max(names.length, 1), RH = 64, CW = 512;
+  const cv = document.createElement('canvas'); cv.width = CW; cv.height = RH * N;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#12553a'; c.fillRect(0, 0, CW, RH * N);
+  c.fillStyle = '#f1efe6'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  names.forEach((nm, r) => {
+    const t = nm.toUpperCase().replace(/ STREET$/, ' ST').replace(/ AVENUE$/, ' AVE').replace(/ BOULEVARD$/, ' BLVD').replace(/ DRIVE$/, ' DR').replace(/ ROAD$/, ' RD');
+    let px = 46; c.font = `700 ${px}px "Arial Narrow", "Helvetica Neue", Arial, sans-serif`;
+    const w = c.measureText(t).width; if (w > CW - 36) { px = Math.floor((px * (CW - 36)) / w); c.font = `700 ${px}px "Arial Narrow", "Helvetica Neue", Arial, sans-serif`; }
+    c.fillText(t, CW / 2, RH * r + RH / 2 + 2);
+  });
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const y = 5.78 + 1.55 * SIG_TILT - 0.27;
+  const f = new THREE.PlaneGeometry(1.17, 0.185).translate(1.55, y, 0.0188);
+  const b = new THREE.PlaneGeometry(1.17, 0.185).rotateY(Math.PI).translate(1.55, y, -0.0188);
+  const geo = mergeGeometries([f, b]);
+  const rows = new Float32Array(Math.max(signals.length, 1));
+  signals.forEach((s, i) => { rows[i] = N - 1 - Math.max(names.indexOf(s.name), 0); });
+  geo.setAttribute('aRow', new THREE.InstancedBufferAttribute(rows, 1));
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.1 });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aRow;').replace('#include <uv_vertex>', `#include <uv_vertex>\nvMapUv=vec2(uv.x,(aRow+uv.y)*${(1 / N).toFixed(6)});`);
+  };
+  return [geo, mat];
+}
 function signalLightGeo() {
   const gs = [];
   const lens = (x, y, z, r, lamp) => {
@@ -376,7 +405,7 @@ function propMatrix(p) {
   ts.set(1, 1, 1);
   const set = (im, zero) => { if (zero) { const e = tm.elements; const sv = [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]]; for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) e[k] = 0; im.setMatrixAt(p.idx, tm); let n = 0; for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) e[k] = sv[n++]; } else im.setMatrixAt(p.idx, tm); im.instanceMatrix.needsUpdate = true; };
   if (p.kind === PK.LAMP) { set(PM.lamp, p.st === 2); set(PM.globe, p.st !== 0); }
-  else if (p.kind === PK.SIGNAL) { set(PM.signal, p.st === 2); set(PM.sigLight, p.st !== 0); }
+  else if (p.kind === PK.SIGNAL) { set(PM.signal, p.st === 2); set(PM.sigLight, p.st !== 0); set(PM.sigName, p.st === 2); }
   else tm.toArray(p.mat);                                  // trees are packed per frame by cullTrees
 }
 
@@ -429,7 +458,7 @@ export function buildProps(scene) {
     for (const sg of [1, -1]) {
       const x = it.x + (it.d1[0] * a + it.d2[0] * b) * sg, z = it.z + (it.d1[1] * a + it.d2[1] * b) * sg;
       if (insideBuilding(x, z, 0.3) || onRail(x, z, 3)) continue;
-      signals.push({ x, z, yaw: Math.atan2(it.d2[1] * sg, -it.d2[0] * sg), green: sg > 0 });
+      signals.push({ x, z, yaw: Math.atan2(it.d2[1] * sg, -it.d2[0] * sg), green: sg > 0, name: it.n2 || it.n1 || '' });   // the arm spans street 1, so the blade names the cross street
     }
   }
   // sparse West Texas trees (mesquite / live oak)
@@ -464,6 +493,8 @@ export function buildProps(scene) {
   PM.signal = mk(signalGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.3 }), signals.length);
   PM.sigLight = mk(signalLightGeo(), signalLightMaterial(), signals.length);
   PM.sigLight.castShadow = false;
+  PM.sigName = mk(...signalNames(signals), signals.length);
+  PM.sigName.castShadow = false;
   // two species; each tree picks one
   for (const t of tfilt) t.tv = R() < 0.58 ? 0 : 1;
   const fol = makeFoliageMaterial();

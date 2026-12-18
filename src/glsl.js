@@ -476,6 +476,12 @@ void segSurface(){
     vec3 c=mix(ac,S3(0.86,0.82,0.70),st);
     c*=0.82+0.2*vnoise(lp.xz*vec2(3.,14.)+seed*9.);
     if(n.y<-0.5) c*=0.55;
+    if(style==1){
+      // valance: half-round scallops cut out of the bottom edge, one per stripe
+      float yy=lp.y+0.5*sz.y; float sx=(fract((vUVo.x+lp.x)/0.31)-0.5)*0.31;
+      if(n.y<-0.5||(yy<0.11&&(sx*sx)/(0.155*0.155)+((0.11-yy)*(0.11-yy))/(0.11*0.11)>1.)) discard;
+      c*=0.9; c=mix(c,c*0.7,smoothstep(0.035,0.0,yy-0.11+0.11*sqrt(max(1.-(sx*sx)/(0.155*0.155),0.)))*0.6);
+    }
     sAlbedo=c; sRough=0.95; sBump=0.004*sin(lp.z*40.)*aaf(lp.z*6.37);
   } else if(kind==8){
     // ---- distant context block (outside the destructible core)
