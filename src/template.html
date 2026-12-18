@@ -27,8 +27,18 @@
   @media (max-width:1100px) { #bl { display:none; } }
   #br { left:50%; bottom:16px; transform:translateX(-50%); text-align:center; min-width:300px; padding:8px 18px; background:linear-gradient(90deg,rgba(22,17,12,0),rgba(22,17,12,.58) 22%,rgba(22,17,12,.58) 78%,rgba(22,17,12,0)); }
   #slots { display:flex; gap:6px; justify-content:center; margin-bottom:6px; }
-  #slots span { font-size:12px; font-weight:700; padding:4px 9px; border:1px solid rgba(242,220,180,.4); background:rgba(22,17,12,.45); }
+  #slots span { font-size:11.5px; font-weight:700; padding:4px 7px; white-space:nowrap; border:1px solid rgba(242,220,180,.4); background:rgba(22,17,12,.45); }
   #slots span.on { background:var(--rust); border-color:var(--rust); color:#fff; }
+  #slots span.sep { border:0; background:none; padding:4px 1px; opacity:.5; }
+  #util { display:flex; gap:6px; justify-content:center; align-items:center; margin-top:7px; font-size:10.5px; letter-spacing:.14em; }
+  #util span { padding:2px 7px; border:1px solid rgba(242,220,180,.3); opacity:.75; }
+  #util span.on { background:#2f6f8a; border-color:#6fc3e6; color:#fff; opacity:1; }
+  #slowm { width:64px; height:4px; background:rgba(242,220,180,.22); }
+  #slowbar { height:100%; background:#8fd3f0; transform-origin:left; }
+  #slowfx { position:fixed; inset:0; pointer-events:none; opacity:0; background:radial-gradient(ellipse at center, rgba(120,170,210,.10) 35%, rgba(20,45,80,.55) 100%); mix-blend-mode:multiply; }
+  #reticle.r6 b { display:block; width:14px; height:14px; left:-7px; top:-7px; } #reticle.r6 i.h1, #reticle.r6 i.h2, #reticle.r6 i.v1, #reticle.r6 i.v2 { display:none; }
+  #reticle.r8 i.v1, #reticle.r8 i.v2 { display:none; } #reticle.r8 i.h1 { left:-20px; width:8px; height:14px; top:-7px; background:none; border:2px solid rgba(255,246,228,.9); border-right:0; } #reticle.r8 i.h2 { left:12px; width:8px; height:14px; top:-7px; background:none; border:2px solid rgba(255,246,228,.9); border-left:0; }
+  #reticle.r9 b { display:block; width:22px; height:34px; left:-11px; top:-17px; border-radius:3px; } #reticle.r9 i.h1, #reticle.r9 i.h2, #reticle.r9 i.v1, #reticle.r9 i.v2 { display:none; }
   #wname { font-size:17px; font-weight:800; }
   #whint { font-size:11px; opacity:.8; letter-spacing:.16em; margin-top:2px; }
   #cd { height:3px; background:rgba(242,220,180,.22); margin-top:8px; }
@@ -79,14 +89,16 @@
     <tr><td class="lbl">BUILDINGS COLLAPSED</td><td class="mono" id="collapsed">0</td></tr>
   </table></div>
   <div id="mode"></div>
-  <div id="bl" class="panel lbl">WASD MOVE &middot; SPACE JUMP &middot; SHIFT SPRINT<br>1 &ndash; 6 OR WHEEL &mdash; WEAPON<br>F FREE-FLY &middot; R RESPAWN &middot; H HIDE HUD</div>
+  <div id="bl" class="panel lbl">WASD MOVE &middot; SPACE JUMP &middot; SHIFT SPRINT<br>1 &ndash; 0 OR WHEEL &mdash; WEAPONS AND TOOLS<br>E GRAPPLE (HOLD TO REEL) &middot; Q SLOW MOTION<br>F FREE-FLY &middot; R RESPAWN &middot; H HIDE HUD</div>
   <div id="br" class="panel">
-    <div id="slots"><span>1 RPG</span><span>2 MGL</span><span>3 C4</span><span>4 HMG</span><span>5 BKR</span><span>6 ARTY</span></div>
+    <div id="slots"><span>1 RPG</span><span>2 MGL</span><span>3 C4</span><span>4 HMG</span><span>5 BKR</span><span>6 ARTY</span><span class="sep">|</span><span>7 CUT</span><span>8 TORCH</span><span>9 GRAV</span><span>0 GATE</span></div>
     <div id="wname">HEAVY ROCKET LAUNCHER</div><div id="whint">LMB FIRE</div>
     <div id="cd"><div id="cdbar"></div></div>
+    <div id="util"><span id="uhook">E GRAPPLE</span><span id="uslow">Q SLOW-MO</span><div id="slowm"><div id="slowbar"></div></div></div>
   </div>
   <div id="reticle" class="r0"><b></b><i class="d"></i><i class="h1"></i><i class="h2"></i><i class="v1"></i><i class="v2"></i></div>
 </div>
+<div id="slowfx"></div>
 <div id="flash"></div>
 <div id="overlay"><div id="card">
   <div id="paused">— PAUSED —</div>
@@ -99,6 +111,9 @@
     <kbd>1</kbd><span>heavy rocket launcher</span><kbd>2</kbd><span>auto grenade launcher</span>
     <kbd>3</kbd><span>satchel charges · RMB detonates</span><kbd>4</kbd><span>.50 heavy machine gun</span>
     <kbd>5</kbd><span>bunker-buster rocket</span><kbd>6</kbd><span>artillery fire mission</span>
+    <kbd>7</kbd><span>structural cutter</span><kbd>8</kbd><span>breaching torch</span>
+    <kbd>9</kbd><span>gravity gun · RMB puts down</span><kbd>0</kbd><span>portal gun · LMB / RMB gates</span>
+    <kbd>E</kbd><span>grapple hook · hold to reel in</span><kbd>Q</kbd><span>slow motion</span>
     <kbd>Wheel</kbd><span>cycle weapons</span><kbd>R</kbd><span>respawn</span>
     <kbd>F</kbd><span>free-fly camera</span><kbd>H</kbd><span>hide HUD (photo)</span><kbd>Esc</kbd><span>pause</span>
   </div>

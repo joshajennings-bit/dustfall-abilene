@@ -165,6 +165,8 @@ if (RUN(1)) {
     __game.G.onKey('Digit3'); __game.step(40); r.key3 = __game.W.cur;
     __game.G.onKey('Digit5'); __game.step(40); r.key5 = __game.W.cur;
     __game.G.onKey('Digit6'); __game.step(40); r.key6 = __game.W.cur;
+    __game.G.onKey('Digit8'); __game.step(40); r.key8 = __game.W.cur;
+    __game.G.onKey('Digit0'); __game.step(40); r.key0 = __game.W.cur;
     __game.G.onWheel(1); __game.step(40); r.wrap = __game.W.cur;
     __game.G.onKey('Digit4'); __game.step(40); r.key4 = __game.W.cur;
     __game.G.onKey('Digit1'); __game.step(40); r.key1 = __game.W.cur;
@@ -174,7 +176,7 @@ if (RUN(1)) {
   ok(moves.sprint > moved * 1.4, `Shift sprints (${moves.sprint.toFixed(1)} m in 1 s vs ${moved.toFixed(1)} m walking)`);
   ok(moves.jump > 0.8 && moves.landed, `Space jumps ${moves.jump.toFixed(2)} m and lands again`);
   ok(moves.strafe > 1.5, `strafing works (${moves.strafe.toFixed(1)} m)`);
-  ok(moves.wheel1 === 1 && moves.wheel0 === 0 && moves.key3 === 2 && moves.key4 === 3 && moves.key5 === 4 && moves.key6 === 5 && moves.wrap === 0 && moves.key1 === 0, `weapon switching via scroll wheel and keys 1-6 (${JSON.stringify(moves)})`);
+  ok(moves.wheel1 === 1 && moves.wheel0 === 0 && moves.key3 === 2 && moves.key4 === 3 && moves.key5 === 4 && moves.key6 === 5 && moves.key8 === 7 && moves.key0 === 9 && moves.wrap === 0 && moves.key1 === 0, `weapon and tool switching via scroll wheel and keys 1-0 (${JSON.stringify(moves)})`);
 
   // (b2) the brick storefront row that is about to be demolished
   await page.evaluate(() => { __game.walkTo(-47.5, -196); __game.step(30); __game.lookAt(-29, 6, -195); __game.step(3); __game.render(); });
@@ -401,6 +403,152 @@ if (RUN(1)) {
   await shot(page, 'i5_after_fire_mission');
   ok(fm.missions === 1 && fm.early === 0 && shells.n === 4 && shells.left === 0, `fire mission: nothing lands for the first 2.5 s, then ${shells.n} shells, and the mission ends`);
   ok(fm1.lost - bb1.lost > 15, `the shelling tore ${fm1.lost - bb1.lost} more segments out of the block (${fm1.breaches - bb1.breaches} wall breaches; peak ${fmDyn} live bodies, tick ${shells.ms.toFixed(2)} ms afterwards)`);
+  // ---- the six tools, on a building nothing has touched ----
+  try { await page.exposeFunction('shot', (name) => shot(page, name)); } catch (e) { /* already there */ }
+  const tl = await page.evaluate(async () => {
+    const g = __game, R = g.G.RAPIER, cam = g.G.camera, P = g.player, r = {}, TS = g.tools.stats;
+    const ray = (n) => { cam.updateMatrixWorld(); const e = cam.matrixWorld.elements; const h = g.G.world.castRay(new R.Ray(cam.position, { x: -e[8], y: -e[9], z: -e[10] }), n, true, undefined, g.GRP_RAY); return h ? { t: h.timeOfImpact, code: g.G.collMap.get(h.collider.handle) } : null; };
+    const isWall = (h) => h && h.code >= 0 && h.code < 2000000 && g.seg(h.code).type === 0 && g.seg(h.code).state === 0;
+    const open = () => !g.G.world.castRay(new R.Ray({ x: P.pos.x, y: P.pos.y + 1, z: P.pos.z }, { x: 0, y: 1, z: 0 }), 60, true, undefined, g.GRP_RAY);
+    g.G.testFire = true; g.input.fire = false;
+    // a low building with a clear run at one of its walls
+    let T = null, D = null, dist = 0;
+    for (const b of g.buildings().filter((b) => !b.lost && !b.collapsing && b.F >= 2 && b.F <= 4 && b.rad > 9 && Math.hypot(b.x, b.z) < 260).sort((a, c) => Math.hypot(a.x - 150, a.z - 120) - Math.hypot(c.x - 150, c.z - 120))) {
+      for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        g.walkTo(b.x + d[0] * (b.rad + 9), b.z + d[1] * (b.rad + 9)); g.step(6);
+        if (Math.abs(P.pos.y - 0.95) > 0.4 || !open()) continue;
+        g.lookAt(b.x, 1.5, b.z); g.step(1);
+        const h = ray(40);
+        if (isWall(h) && h.t > 5 && h.t < 22) { T = b; D = d; dist = h.t; break; }
+      }
+      if (T) break;
+    }
+    if (!T) return { err: 'no building with a clear wall found' };
+    r.target = T.name || ('#' + T.i); r.dist = +dist.toFixed(1);
+    const home = [P.pos.x, P.pos.z], lostOf = () => g.buildings().find((b) => b.i === T.i).lost;
+    const stats = () => ({ ...g.info().stats }), dyn = () => g.info().dyn;
+    // 1. structural cutter, from across the street: a kerf through the wall
+    g.select(6); g.step(30);
+    let s0 = stats(); g.input.fire = true;
+    for (let k = 0; k < 4; k++) { g.lookAt(T.x + D[1] * k * 0.3, 1.2 + k * 0.25, T.z + D[0] * k * 0.3); g.step(20); }
+    g.render(); await shot('j1_cutter');
+    g.input.fire = false; g.step(20);
+    r.cut = { cuts: TS.cuts, breaches: (stats().breaches | 0) - (s0.breaches | 0), lost: lostOf(), dyn: dyn() };
+    // ...and from inside, down through a floor: the bay drops out, nothing else moves
+    let slab = null;
+    for (const o of [[0, 0], [2, 1], [-2, 1], [1, -2], [-1, 2], [3, 3], [-3, -3]]) {
+      g.setView(T.x + o[0], 6.0, T.z + o[1], 0, -1.5); g.lookAt(T.x + o[0] + 0.2, 0, T.z + o[1] + 0.2); g.step(3);
+      const h = ray(8);
+      if (h && h.code >= 0 && h.code < 2000000 && g.seg(h.code).type === 2 && g.seg(h.code).state === 0) { slab = h.code; break; }
+    }
+    if (slab !== null) {
+      const l0 = lostOf(), c0 = stats().collapsed; g.input.fire = true; g.step(150); g.input.fire = false;
+      r.floor = { dropped: TS.dropped, state: g.seg(slab).state, lost: lostOf() - l0, collapsed: stats().collapsed - c0 };
+      g.step(40); g.render(); await shot('j2_cutter_floor');
+    }
+    // 2. torch: close up, on a fresh stretch of the wall
+    g.select(7); g.step(30);
+    let near = null;
+    for (const off of [5, -5, 8, -8, 3, -3]) {
+      g.walkTo(home[0] + D[1] * off, home[1] + D[0] * off); g.step(4);
+      g.lookAt(P.pos.x - D[0] * 30, 1.5, P.pos.z - D[1] * 30); g.step(1);
+      const h = ray(40);
+      if (!isWall(h)) continue;
+      g.walkTo(P.pos.x - D[0] * (h.t - 2.3), P.pos.z - D[1] * (h.t - 2.3)); g.step(6);
+      g.lookAt(P.pos.x - D[0] * 30, 1.5, P.pos.z - D[1] * 30); g.step(1);
+      const h2 = ray(5);
+      if (isWall(h2) && h2.t < 3.4) { near = h2; break; }
+    }
+    if (near) {
+      const b0 = stats().breaches | 0, d0 = dyn(), gh0 = g.rubble().flying | 0;
+      g.input.fire = true; g.step(30); g.render(); await shot('j3_torch'); g.step(120); g.input.fire = false; g.step(10);
+      r.torch = { melts: TS.melts, breaches: (stats().breaches | 0) - b0, dyn: dyn() - d0 };
+      g.render(); await shot('j3b_torch_hole');
+    }
+    // 3. gravity gun: pick up a parked car out in the open and throw it at the nearest wall
+    g.select(8); g.step(30);
+    let car = null, aim = null;
+    const cars = g.G.vehicles.list.filter((v) => !v.gone && !v.exploded && v.dmg < 0.2 && Math.hypot(v.x - home[0], v.z - home[1]) < 110).sort((a, c) => Math.hypot(a.x - home[0], a.z - home[1]) - Math.hypot(c.x - home[0], c.z - home[1]));
+    find: for (const v of cars) {
+      for (let q = 0; q < 8; q++) {
+        const a = q * Math.PI / 4;
+        g.walkTo(v.x + Math.cos(a) * 8, v.z + Math.sin(a) * 8); g.step(4);
+        if (Math.abs(P.pos.y - 0.95) > 0.4 || !open()) continue;
+        g.lookAt(v.x, v.y, v.z); g.step(1);
+        const h = ray(20);
+        if (!h || h.code !== 2000000 + v.i) continue;
+        for (let w = 0; w < 12; w++) {
+          const wa = w * Math.PI / 6, tx = P.pos.x + Math.cos(wa) * 30, tz = P.pos.z + Math.sin(wa) * 30;
+          g.lookAt(tx, 3.2, tz); g.step(1);
+          const hw = ray(46);
+          if (isWall(hw) && hw.t > 14 && hw.t < 40) { car = v; aim = [tx, tz]; break find; }
+        }
+      }
+    }
+    if (car) {
+      g.lookAt(car.x, car.y, car.z); g.step(1); g.fire();
+      r.grab = g.tools.held ? g.tools.held.kind : 'nothing';
+      g.lookAt(P.pos.x + 0.5, 30, P.pos.z + 0.5); g.step(30);
+      r.lift = +car.y.toFixed(1);
+      g.lookAt(aim[0], 3.2, aim[1]); g.step(50);
+      r.carried = +Math.hypot(car.x - P.pos.x, car.z - P.pos.z).toFixed(1); r.held = !!g.tools.held;
+      g.render(); await shot('j4_gravity_car');
+      const s1 = stats(); g.fire(); g.step(120);
+      r.thrown = { hits: TS.hits, B: +(TS.bestB || 0).toFixed(2), damage: (stats().breaches | 0) - (s1.breaches | 0) + stats().segsDestroyed - s1.segsDestroyed, carDmg: +car.dmg.toFixed(2) };
+      g.lookAt(aim[0], 2.5, aim[1]); g.step(1); g.render(); await shot('j4b_car_thrown');
+    }
+    // 4. portal gun: gate A on the wall, gate B on the ground a long way off; walk in, come out there
+    g.select(9); g.step(30);
+    g.walkTo(home[0] + D[1] * 11, home[1] + D[0] * 11); g.step(6);
+    g.lookAt(P.pos.x - D[0] * 30, 1.4, P.pos.z - D[1] * 30); g.step(1);
+    let h = ray(40);
+    if (h) { g.walkTo(P.pos.x - D[0] * (h.t - 4), P.pos.z - D[1] * (h.t - 4)); g.step(6); g.lookAt(P.pos.x - D[0] * 30, 1.4, P.pos.z - D[1] * 30); g.step(1); }
+    g.fire();
+    const far = [home[0] + D[0] * 60, home[1] + D[1] * 60], from = [P.pos.x, P.pos.z];
+    g.setView(far[0], 14, far[1], 0, -1.5); g.lookAt(far[0] + 0.3, 0, far[1] + 0.3); g.step(3); g.alt();
+    const gs = g.tools.gates; r.gates = [!!gs[0], !!gs[1]];
+    if (gs[0] && gs[1]) {
+      g.walkTo(from[0], from[1]); g.step(6); g.lookAt(gs[0].p.x, 1.4, gs[0].p.z); g.step(2); g.render(); await shot('j5_gate');
+      g.input.keys.KeyW = true; let k = 0; for (; k < 240 && !TS.jumps; k++) g.step(1);
+      g.input.keys.KeyW = false;
+      r.jump = { ticks: k, jumps: TS.jumps, toB: +Math.hypot(P.pos.x - gs[1].p.x, P.pos.z - gs[1].p.z).toFixed(1), speed: +Math.hypot(P.vel.x, P.vel.y, P.vel.z).toFixed(1) };
+      g.step(90); r.jump.after = TS.jumps;
+      // a rocket fired into B comes out of A
+      g.select(0); g.step(30);
+      g.setView(gs[1].p.x + 0.2, 10, gs[1].p.z + 0.2, 0, -1.5); g.lookAt(gs[1].p.x, 0, gs[1].p.z); g.step(1); g.fire();
+      let out = null; for (let q = 0; q < 30 && !out; q++) { g.step(1); const rk = g.W.rockets[0]; if (rk && Math.hypot(rk.p.x - gs[0].p.x, rk.p.z - gs[0].p.z) < 6) out = +(rk.d.x * gs[0].n.x + rk.d.z * gs[0].n.z).toFixed(2); }
+      r.rocketOut = out; g.step(90);
+      g.G.tools.closeGate(0); g.G.tools.closeGate(1);
+    }
+    // 5. grapple hook: up the wall on the rope, then let go
+    g.walkTo(home[0], home[1]); g.step(6); g.lookAt(P.pos.x - D[0] * (dist + 0.5), Math.min(T.h - 1.2, 11), P.pos.z - D[1] * (dist + 0.5)); g.step(1);
+    g.tools.hookKey = true; g.step(1); r.hook = !!g.tools.hook;
+    let top = 0; for (let k = 0; k < 120; k++) { g.step(1); top = Math.max(top, P.pos.y); if (k === 25) { g.render(); await shot('j6_grapple'); } }
+    r.reel = { top: +top.toFixed(1), on: !!g.tools.hook, L: g.tools.hook ? +g.tools.hook.L.toFixed(1) : -1 };
+    g.tools.hookKey = false; g.step(4); r.released = !g.tools.hook; g.step(90);
+    // 6. slow motion: game time runs at under a third of real time, the charge runs out, and it recharges
+    const t0 = g.G.time; g.slow(true);
+    for (let k = 0; k < 60; k++) { const ts = g.timeScale(1 / 60); g.step(1, ts / 60); }
+    r.slow = { ratio: +(g.G.time - t0).toFixed(2), energy: +g.tools.energy.toFixed(2) };
+    g.render(); await shot('j7_slow_motion');
+    for (let k = 0; k < 60 * 8; k++) g.timeScale(1 / 60);
+    r.slowOff = { on: g.tools.slow, ts: +g.tools.ts.toFixed(2) };
+    for (let k = 0; k < 60 * 16; k++) g.timeScale(1 / 60);
+    r.recharged = +g.tools.energy.toFixed(2);
+    g.G.testFire = false;
+    return r;
+  });
+  report.passes.fallback.tools = tl;
+  ok(!tl.err, `tools test found a building to work on (${tl.err || tl.target + ', ' + tl.dist + ' m away'})`);
+  ok(tl.cut && tl.cut.cuts >= 2 && tl.cut.breaches >= 2 && tl.cut.lost === 0, `structural cutter kerfs the wall from across the street without bringing anything down (${JSON.stringify(tl.cut)})`);
+  ok(tl.floor && tl.floor.dropped >= 1 && tl.floor.state !== 0 && tl.floor.collapsed === 0 && tl.floor.lost <= 6, `cutter drops one floor bay clean out of the building: no collapse (${JSON.stringify(tl.floor)})`);
+  ok(tl.torch && tl.torch.melts >= 1 && tl.torch.breaches >= 1 && tl.torch.dyn <= 2, `torch melts a doorway through the wall at arm's length and leaves no rubble (${JSON.stringify(tl.torch)})`);
+  ok(tl.grab === 'veh' && tl.held && tl.carried < 12 && tl.lift > 3, `gravity gun lifts a parked car overhead and carries it round (${tl.grab}, ${tl.lift} m up, then ${tl.carried} m ahead)`);
+  ok(tl.thrown && tl.thrown.hits >= 1 && tl.thrown.B >= 0.5 && tl.thrown.damage >= 1 && tl.thrown.carDmg > 0.3, `the thrown car smashes into the wall and breaks it (${JSON.stringify(tl.thrown)})`);
+  ok(tl.gates && tl.gates[0] && tl.gates[1] && tl.jump && tl.jump.jumps === 1 && tl.jump.toB < 6 && tl.jump.after === 1, `walking into gate A comes out of gate B 60 m away, once (${JSON.stringify(tl.jump)})`);
+  ok(tl.rocketOut !== null && tl.rocketOut > 0.8, `a rocket fired into gate B flies out of gate A (heading ${tl.rocketOut} along its normal)`);
+  ok(tl.hook && tl.reel.top > 4 && tl.released, `grapple hook reels the player up the wall and lets go (${JSON.stringify(tl.reel)})`);
+  ok(tl.slow.ratio < 0.45 && tl.slow.ratio > 0.2 && tl.slowOff.on === false && tl.slowOff.ts === 1 && tl.recharged > 0.9, `slow motion: 1 s of play is ${tl.slow.ratio} s of game time; it runs out and recharges (${JSON.stringify(tl.slowOff)}, ${tl.recharged})`);
   ok(maxDyn <= 800, `active dynamic fragments stayed within the 800 cap (peak ${maxDyn})`);
   // simulation cost (CPU side only; SwiftShader render time is not representative of a GPU)
   await page.evaluate(() => { __game.walkTo(190, 150); __game.step(400); });

@@ -8,7 +8,7 @@ import { city, onRoad, onRail, insideBuilding, nearIntersection, inContext, inPa
 import { makeVehicleMaterial, makeContactShadowMaterial, makeFoliageMaterial } from './materials.js';
 import { treeGeo } from './trees.js';
 import { fallingHeavy, scrap } from './segs.js';
-import { sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo } from './cars.js';
+import { sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo, pickupSGeo, pickupTGeo, jeepGeo, coupeGeo, midSuvGeo } from './cars.js';
 
 const rnd = Math.random;
 const srgb = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
@@ -23,6 +23,12 @@ const VT = [
   { hx: 1.03, hy: 0.95, hz: 2.67, cy: 0.97 },
   { hx: 1.01, hy: 1.02, hz: 2.79, cy: 1.04 },
   { hx: 0.89, hy: 0.71, hz: 2.14, cy: 0.73 },
+  // a second and third make of pickup, the upright off-roader, the fastback coupe, the three-row SUV
+  { hx: 1.02, hy: 0.94, hz: 2.94, cy: 0.96 },
+  { hx: 1.02, hy: 0.97, hz: 2.96, cy: 0.99 },
+  { hx: 0.95, hy: 0.92, hz: 2.26, cy: 0.94 },
+  { hx: 0.95, hy: 0.68, hz: 2.40, cy: 0.70 },
+  { hx: 0.99, hy: 0.87, hz: 2.52, cy: 0.89 },
 ];
 const PAINT = [[0.74, 0.74, 0.72], [0.68, 0.69, 0.68], [0.62, 0.64, 0.66], [0.50, 0.52, 0.54], [0.24, 0.25, 0.27], [0.05, 0.05, 0.06], [0.05, 0.05, 0.06], [0.50, 0.06, 0.06], [0.08, 0.17, 0.36], [0.30, 0.38, 0.46], [0.16, 0.22, 0.19], [0.56, 0.50, 0.42]];
 const list = [];
@@ -237,7 +243,9 @@ export function buildVehicles(scene, spawn) {
     if (!free(c[0], c[1])) continue;
     spots.push(c[0], c[1]);
     // a Texas kerb: pickups first, then crossovers and saloons, a few big SUVs, work vans and small hatchbacks
-    const tr = R(), t2 = (tr * 977) % 1, type = tr < 0.30 ? (t2 < 0.12 ? 4 : 1) : tr < 0.66 ? (t2 < 0.30 ? 3 : 2) : (t2 < 0.28 ? 5 : 0);
+    // three makes of pickup, then SUVs of four kinds, then the cars
+    const tr = R(), t2 = (tr * 977) % 1;
+    const type = tr < 0.31 ? (t2 < 0.10 ? 4 : t2 < 0.46 ? 1 : t2 < 0.76 ? 6 : 7) : tr < 0.70 ? (t2 < 0.22 ? 3 : t2 < 0.46 ? 10 : t2 < 0.62 ? 8 : 2) : (t2 < 0.22 ? 5 : t2 < 0.40 ? 9 : 0);
     const v = { i: list.length, type, x: c[0], y: VT[type].cy, z: c[1], q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c[2]), dmg: 0, burn: 0, heat: 0, seed: R(), fuse: -1, exploded: false, after: 0, wreck: 0, wst: 0, pend: 0, gone: false, col: null, body: null, idx: 0, tint: PAINT[Math.floor(R() * (type === 4 ? 3 : PAINT.length))] };
     list.push(v);
   }
@@ -247,7 +255,7 @@ export function buildVehicles(scene, spawn) {
   under = new THREE.InstancedMesh(ug, makeContactShadowMaterial(), Math.max(list.length, 1));
   under.count = 0; under.frustumCulled = false; under.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(under);
-  [sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo].forEach((make, type) => {
+  [sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo, pickupSGeo, pickupTGeo, jeepGeo, coupeGeo, midSuvGeo].forEach((make, type) => {
     const n = Math.max(list.filter((v) => v.type === type).length, 1);
     meshes[type] = [false, true].map((far) => {
       const geo = make(far);
@@ -408,6 +416,13 @@ export const vehicles = {
       }
       if (dirty) vehAttr(v);
     }
+  },
+  // a car picked up or thrown by the gravity gun
+  take(i) { const v = list[i]; if (!v || v.gone) return null; vehDynamic(v); v.body.wakeUp(); return v.body; },
+  bump(i, d) {
+    const v = list[i]; if (!v || v.gone) return;
+    if (v.exploded) wreckMore(v, d * 0.4, v.x, v.y - 1, v.z);
+    else { v.dmg = Math.min(1, v.dmg + d); wreckDrag(v); if (v.dmg > 0.42 && v.fuse < 0) v.fuse = 1.2 + rnd() * 3; }
   },
   pose(i, outPos, outQuat) {
     const v = list[i];
@@ -848,8 +863,37 @@ let dynProps = 0;
 const SHOTS = [5, 6, 7, 3, 1, 1, 2];   // per prop kind: .50 rounds to bring it down
 const PREACH = [2.0, 1.8, 1.3, 1.3, 3.0, 4.0, 3.2];   // per prop kind: how many breach radii away a charge still uproots it
 const geysers = [];
+// off its footing: the fixed collider goes and the thing becomes a loose body (or just dust, past the cap)
+function loosen(p) {
+  G.collMap.delete(p.col.handle); G.world.removeCollider(p.col, false); p.col = null;
+  if (dynProps >= 48) { p.st = 2; propMatrix(p); if (G.fx) G.fx.dust(p.x, p.y, p.z, 2, 1); return false; }
+  const dd = PDIM[p.kind], RA = G.RAPIER;
+  const body = G.world.createRigidBody(RA.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation({ x: p.q.x, y: p.q.y, z: p.q.z, w: p.q.w }).setAngularDamping(0.6).setLinearDamping(0.05));
+  G.world.createCollider(RA.ColliderDesc.cuboid(dd.r * p.s, (dd.h * p.s) / 2, (dd.rz || dd.r) * p.s).setDensity(p.kind >= PK.HYDRANT ? 1.6 : 0.5).setFriction(0.8).setCollisionGroups(GRP_DEBRIS), body);
+  p.body = body; p.st = 1; dynProps++;
+  if (p.kind === PK.LAMP && G.fx) G.fx.pebbles(p.x, 4.2, p.z, 8, 4, [2.5, 2, 1.2]);
+  if (p.kind === PK.HYDRANT) geysers.push({ x: p.x, z: p.z, t: 26 });   // sheared off: the main runs until it loses pressure
+  return true;
+}
 export const propsApi = {
   list: props,
+  // a car or a slab flung down the street does not stop for a lamp post: whatever still stands in its path is
+  // snapped off and carried along
+  knock(x, y, z, r, vx, vy, vz) {
+    let n = 0;
+    for (const p of props) {
+      if (p.st !== 0) continue;
+      const dx = p.x - x, dz = p.z - z;
+      if (Math.abs(dx) > r || Math.abs(dz) > r || dx * dx + dz * dz > r * r || Math.abs(p.y - y) > PDIM[p.kind].h * p.s * 0.5 + r * 0.7) continue;
+      if (p.strands) { for (const s of p.strands) dropStrand(s); p.strands = null; }
+      n++;
+      if (!loosen(p)) continue;
+      p.body.setLinvel({ x: vx * 0.45 + (rnd() - 0.5) * 2, y: Math.abs(vy) * 0.3 + 1.5 + rnd() * 2, z: vz * 0.45 + (rnd() - 0.5) * 2 }, true);
+      p.body.setAngvel({ x: (rnd() - 0.5) * 6, y: (rnd() - 0.5) * 2, z: (rnd() - 0.5) * 6 }, true);
+      if (G.fx) G.fx.sparks && p.kind === PK.LAMP ? G.fx.sparks(p.x, 0.3, p.z, 8, 0, 1, 0) : G.fx.dust(p.x, 0.4, p.z, 1.2, 0.5);
+    }
+    return n;
+  },
   // Street furniture: the bang rattles all of it, but only what stands inside a few breach radii is torn off its
   // footing: light things (bins, meters, benches) from further out than cast-iron posts, trunks and hydrants.
   // machine-gun rounds: a bin or a meter goes over at once, a post or a trunk takes a burst to cut through
@@ -873,16 +917,7 @@ export const propsApi = {
       const f = 1 - d / Rr;
       if (p.strands && d < Rr * 0.6) { for (const s of p.strands) dropStrand(s); p.strands = null; }
       if (p.st === 0 && d > B * PREACH[p.kind] + 0.4) continue;
-      if (p.st === 0) {
-        G.collMap.delete(p.col.handle); G.world.removeCollider(p.col, false); p.col = null;
-        if (dynProps >= 48) { p.st = 2; propMatrix(p); if (G.fx) G.fx.dust(p.x, p.y, p.z, 2, 1); continue; }
-        const dd = PDIM[p.kind], RA = G.RAPIER;
-        const body = G.world.createRigidBody(RA.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation({ x: p.q.x, y: p.q.y, z: p.q.z, w: p.q.w }).setAngularDamping(0.6).setLinearDamping(0.05));
-        G.world.createCollider(RA.ColliderDesc.cuboid(dd.r * p.s, (dd.h * p.s) / 2, (dd.rz || dd.r) * p.s).setDensity(p.kind >= PK.HYDRANT ? 1.6 : 0.5).setFriction(0.8).setCollisionGroups(GRP_DEBRIS), body);
-        p.body = body; p.st = 1; dynProps++;
-        if (p.kind === PK.LAMP && G.fx) G.fx.pebbles(p.x, 4.2, p.z, 8, 4, [2.5, 2, 1.2]);
-        if (p.kind === PK.HYDRANT && p.st === 1) geysers.push({ x: p.x, z: p.z, t: 26 });   // sheared off: the main runs until it loses pressure
-      }
+      if (p.st === 0 && !loosen(p)) continue;
       if (p.body) {
         const l = Math.hypot(dx, dy, dz) || 1, sp = (2 + 8 * f) * pk * p.body.mass();
         p.body.applyImpulse({ x: (dx / l) * sp, y: (0.5 + rnd() * 0.4) * sp, z: (dz / l) * sp }, true);

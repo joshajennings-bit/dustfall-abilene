@@ -11,7 +11,12 @@ Open `index.html` in a desktop browser and click to deploy.
 | Space, Shift | jump, sprint |
 | 1 / 2 / 3 | rocket launcher, grenade launcher, satchel charges |
 | 4 / 5 / 6 | .50 heavy machine gun, bunker-buster rocket, artillery fire mission |
-| Wheel | cycle weapons |
+| 7 / 8 | structural cutter, breaching torch (hold left click) |
+| 9 | gravity gun: left click picks up and throws, right click puts down |
+| 0 | portal gun: left click places gate A, right click gate B, X closes both |
+| E | grapple hook: fires at the crosshair; hold to reel in, let go to drop off |
+| Q | slow motion on / off |
+| Wheel | cycle weapons and tools |
 | Left click | fire / throw a charge / mark the target for the guns |
 | Right click | detonate all charges |
 | F, H, R | free-fly camera, hide HUD, respawn |
@@ -51,6 +56,28 @@ Parked cars and street furniture answer to the size of the charge as well: a roc
 it a metre or so and sets it alight, and leaves the rest of the street dented and unglazed; only a satchel charge
 rolls one over. Lamp posts, meters and hydrants are uprooted only inside the breach radius. Masonry that comes down on a parked car
 stoves in its roof and crazes its glass, without setting it alight.
+
+## Tools
+
+Four of the ten slots do not explode, and two more keys work whatever is in your hands.
+
+- **Structural cutter (7).** A beam that reaches across the street. Held on a wall it cuts a clean kerf through it,
+  one 30 cm cell after another, with no blast and no rubble. Held on a post, a beam or a floor slab it heats that one
+  member until it is cut free and drops, and nothing else is disturbed: cut the bay you stand over and you have a
+  shaft to the floor below with the roof still up. Thick concrete takes longer than timber.
+- **Breaching torch (8).** The same idea at arm's length: hold the flame on one spot for most of a second and a
+  doorway-sized piece of the wall is simply gone, reinforced or not, with nothing thrown into the room behind.
+- **Gravity gun (9).** Picks up loose rubble, a fallen slab or a parked car and holds it in front of you; left click
+  throws it. What it does on arrival goes by its weight and speed: a brick chips a wall, a slab holes it, a car goes
+  through it and takes the lamp posts on the way with it. A glancing blow counts for less than a square one.
+- **Portal gun (0).** Two doorways of light, teal and magenta, on any wall, floor or roof. Whatever enters one leaves
+  the other at the same speed, turned to face out of it: you, grenades, rockets and falling debris. A gate closes
+  when the wall it is on comes down.
+- **Grapple hook (E).** Fires a line at whatever the crosshair is on, up to 80 m away. You swing on it at its
+  length; holding E reels you in, letting go drops you with the speed you had. If the building it is hooked to
+  starts to fall, the hook lets go.
+- **Slow motion (Q).** The world runs at about a quarter speed and you at about half, for eight seconds a charge;
+  it refills in sixteen.
 
 A rocket, charge or shell that goes off at street level digs a crater in proportion to its size: a bowl of torn
 fill with a heaved rim of broken paving, cracks running out from it, and slabs of asphalt thrown across the street.
@@ -92,10 +119,13 @@ in GLSL.
 
 The parked cars (`src/cars.js`) are lofted shells: a rounded cross-section swept from tail to nose along each model's
 side profile, smooth-shaded, with glass, trim and wheel arches cut along the grid. Lamps, grille, door lines and wheel
-spokes are painted on by the paint shader, which also mirrors the sky. There are six of them, drawn to the
-dimensions of the classes that fill a Texas kerb today: a mid-size sedan, a crew-cab pickup with a bed, a compact
-crossover with roof rails, a full-size SUV, a white cargo van and a hatchback, with no maker's badges. Trucks have
-tall stacked lamps, a barred grille and steel bumpers; cars have slim lamps that wrap round the corners. Each has a
+spokes are painted on by the paint shader, which also mirrors the sky. There are eleven of them, drawn to the
+dimensions and the faces of what fills a Texas kerb today, with no maker's badges and no number plates: three
+crew-cab pickups (one with bracket-shaped lamps and a two-bar grille, one with slit lamps over a tall black grille
+crossed by a body-colour bar, one with a huge grille that runs down into the bumper), a full-size SUV, a three-row
+mid-size SUV with a light bar across the tail, an upright off-roader with round lamps, a slotted grille and the spare
+on the back door, a compact crossover, a mid-size sedan, a fastback coupe with three-bar tail lamps, a hatchback and
+a white cargo van. Each has a
 lighter model for distance, and only cars whose body or shadow can be on screen are drawn. Hits push smooth dents into the panels;
 a burnt-out car keeps its shape as a crushed, sooty shell with the glass gone.
 

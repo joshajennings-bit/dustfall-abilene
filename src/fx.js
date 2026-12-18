@@ -151,6 +151,18 @@ export const fx = {
       spawn(2, x - nz * u, y + v, z + nx * u, nx * sgn * sp + (rnd() - 0.5) * 2, rnd() * 2.5, nz * sgn * sp + (rnd() - 0.5) * 2, 0.06 + rnd() * 0.12, 0, 1.6 + rnd() * 1.6, 0.9, [0.62, 0.74, 0.80], [0.30, 0.36, 0.40], 0.2, -12);
     }
   },
+  // hot metal thrown off a cut: bright, quick, falling
+  sparks(x, y, z, n, nx, ny, nz) {
+    for (let i = 0; i < n; i++) {
+      const s = 2 + rnd() * 6;
+      spawn(1, x, y, z, nx * s + (rnd() - 0.5) * 5, ny * s + (rnd() - 0.5) * 5 + 1.5, nz * s + (rnd() - 0.5) * 5, 0.035 + rnd() * 0.05, -0.03, 0.25 + rnd() * 0.5, 1, [9, 5.5, 1.6], [3, 0.6, 0.1], 0.4, -11);
+    }
+  },
+  // the torch flame: a short blue-white jet along a direction
+  jet(x, y, z, dx, dy, dz, len) {
+    const s = Math.min(len, 3.6) / 0.16;
+    spawn(1, x, y, z, dx * s + (rnd() - 0.5) * 1.2, dy * s + (rnd() - 0.5) * 1.2, dz * s + (rnd() - 0.5) * 1.2, 0.07, 0.9, 0.16, 0.8, [2.2, 3.4, 7], [2.4, 0.9, 0.2], 0.5, 1.5);
+  },
   pebbles(x, y, z, n, sp, col) {
     for (let i = 0; i < n; i++) {
       const a = rnd() * 6.283, e = rnd() * 1.4 - 0.2, s = sp * (0.3 + rnd() * 0.9);

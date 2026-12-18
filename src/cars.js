@@ -100,6 +100,19 @@ function addWheel(S, R, W, x, y, z, side, SEG) {
   emitGrid(S, P, true, (i) => prof[i + 1][2], wh, null, side < 0);
 }
 
+// a spare wheel carried on the tailgate: the same tyre, lying against the back of the car
+function addSpare(S, R, W, y, z, SEG) {
+  const rim = R * 0.66;
+  const prof = [[0, 0.02, TYRE], [R - 0.035, 0, TYRE], [R, -W * 0.25, TYRE], [R, -W * 0.75, TYRE], [R - 0.035, -W, TYRE], [rim, -W, TYRE], [rim * 0.95, -W * 0.85, ALLOY], [0, -W * 0.8, ALLOY]];
+  const P = prof.map(([r, az]) => {
+    const row = [];
+    for (let j = 0; j < SEG; j++) { const t = (j / SEG) * Math.PI * 2; row.push(new THREE.Vector3(Math.cos(t) * r, y + Math.sin(t) * r, z + az)); }
+    return row;
+  });
+  const wh = (i, j) => { const t = (j / SEG) * Math.PI * 2, r = prof[i][0] / rim; return [Math.cos(t) * r, Math.sin(t) * r]; };
+  emitGrid(S, P, true, (i) => prof[i + 1][2], wh, null, false);
+}
+
 // ---- the body ----------------------------------------------------------------------------------
 // half-ring segment labels, from the floor centre round to the roof centre
 const SEGS = ['floor', 'wellIn', 'wellTop', 'sill', 'side', 'side', 'beltTrim', 'win', 'rail', 'edge', 'top', 'top'];
@@ -200,6 +213,8 @@ function carGeo(C, far) {
 
   for (const zw of wheelZ) for (const sx of [-1, 1]) addWheel(S, C.wr, C.ww, sx * C.track, C.wr, zw, sx, far ? 10 : 20);
 
+  if (C.spare) addSpare(S, C.wr, C.ww, C.spare, C.zr + 0.015, far ? 10 : 20);
+
   // door mirrors: two small pods at the base of the windscreen pillars
   const mz = C.windshield[1] - 0.10, mb = Math.min(belt(mz), top(mz) - 0.035);
   for (const sx of [-1, 1]) {
@@ -250,7 +265,7 @@ export function pickupGeo(far) {
   return carGeo({
     kind: 1, cladding: true, zr: -2.945, zf: 2.945, w: 0.985, clear: 0.36, roofW: 0.80, cornerX: 0.11, flare: 0.035,
     top: [[-2.945, 1.42], [-1.17, 1.42], [-1.07, 1.90], [-0.60, 1.955], [0.10, 1.96], [0.62, 1.925], [1.25, 1.42], [2.40, 1.39], [2.86, 1.365], [2.945, 1.31]],
-    belt: [[-2.945, 1.40], [-1.12, 1.40], [1.25, 1.385], [2.945, 1.31]],
+    belt: [[-2.945, 1.40], [-1.12, 1.40], [0.50, 1.40], [0.74, 1.345], [1.14, 1.345], [1.30, 1.385], [2.945, 1.31]],   // the glass line drops at the front doors
     wheels: [-1.75, 1.93], wr: 0.415, ww: 0.29, track: 0.865,
     windshield: [0.66, 1.21], rearGlass: [-1.15, -1.08], sideGlass: [-0.98, 1.12], pillars: [0.02],
     doors: [1.20, 0.02, -1.02], grille: 0.50, headDrop: 0.15, tailDrop: 0.20,
@@ -299,5 +314,66 @@ export function hatchGeo(far) {
     wheels: [-1.36, 1.28], wr: 0.32, ww: 0.22, track: 0.775,
     windshield: [0.34, 0.96], rearGlass: [-2.05, -1.76], sideGlass: [-1.66, 0.92], pillars: [-0.12, -1.10],
     doors: [0.96, -0.12, -1.06], grille: 0.14, headDrop: 0.09, tailDrop: 0.02,
+  }, far);
+}
+// A second full-size crew cab, squarer and higher in the bonnet: 5.89 x 2.06 x 1.92 m on a 3.75 m wheelbase. Its face
+// is one wide bar across a tall black grille, with slit lamps above stacked ones.
+export function pickupSGeo(far) {
+  return carGeo({
+    kind: 6, cladding: true, zr: -2.945, zf: 2.945, w: 1.0, clear: 0.36, roofW: 0.82, cornerX: 0.085, flare: 0.03,
+    top: [[-2.945, 1.44], [-1.20, 1.44], [-1.10, 1.865], [-0.60, 1.915], [0.15, 1.92], [0.66, 1.885], [1.28, 1.455], [2.45, 1.44], [2.88, 1.42], [2.945, 1.37]],
+    belt: [[-2.945, 1.42], [-1.15, 1.42], [1.28, 1.42], [2.945, 1.37]],
+    wheels: [-1.78, 1.97], wr: 0.42, ww: 0.29, track: 0.875,
+    windshield: [0.70, 1.24], rearGlass: [-1.18, -1.11], sideGlass: [-1.00, 1.15], pillars: [0.04],
+    doors: [1.23, 0.04, -1.04], grille: 0.58, headDrop: 0.17, tailDrop: 0.20,
+    bed: [-2.86, -1.27, 0.94], seam: -1.17, beltAt: 0.3,
+  }, far);
+}
+// A third: 5.93 x 2.04 x 1.98 m on a 3.70 m wheelbase, with swollen arches and a grille that runs from the bonnet
+// edge down into the bumper.
+export function pickupTGeo(far) {
+  return carGeo({
+    kind: 7, cladding: true, zr: -2.965, zf: 2.965, w: 0.985, clear: 0.37, roofW: 0.79, cornerX: 0.15, flare: 0.06,
+    top: [[-2.965, 1.43], [-1.19, 1.43], [-1.08, 1.92], [-0.60, 1.975], [0.10, 1.98], [0.60, 1.945], [1.22, 1.44], [2.30, 1.43], [2.84, 1.37], [2.965, 1.27]],
+    belt: [[-2.965, 1.41], [-1.13, 1.41], [1.22, 1.40], [2.965, 1.27]],
+    wheels: [-1.75, 1.95], wr: 0.42, ww: 0.30, track: 0.87,
+    windshield: [0.64, 1.18], rearGlass: [-1.16, -1.09], sideGlass: [-0.98, 1.09], pillars: [0.02],
+    doors: [1.17, 0.02, -1.02], grille: 0.74, headDrop: 0.14, tailDrop: 0.20,
+    bed: [-2.88, -1.25, 0.93], seam: -1.15, beltAt: 0.3,
+  }, far);
+}
+// Upright four-door off-roader with a removable top: 4.79 x 1.88 x 1.87 m on a 3.01 m wheelbase. Flat sides, a flat
+// screen, wide flat wings and the spare on the back.
+export function jeepGeo(far) {
+  return carGeo({
+    kind: 8, cladding: true, zr: -2.20, zf: 2.20, w: 0.90, clear: 0.28, roofW: 0.80, cornerX: 0.07, flare: 0.075,
+    top: [[-2.20, 1.15], [-2.18, 1.50], [-2.12, 1.83], [-1.60, 1.865], [0.30, 1.87], [0.62, 1.84], [0.90, 1.245], [2.02, 1.21], [2.14, 1.17], [2.20, 1.05]],
+    belt: [[-2.20, 1.15], [-2.12, 1.23], [0.90, 1.22], [2.20, 1.05]],
+    wheels: [-1.37, 1.64], wr: 0.42, ww: 0.29, track: 0.80,
+    windshield: [0.66, 0.86], rearGlass: [-2.17, -2.13], sideGlass: [-2.02, 0.60], pillars: [-0.28, -1.20],
+    doors: [0.74, -0.28, -1.20], grille: 0.26, headDrop: 0.12, tailDrop: 0.10, spare: 1.02,
+  }, far);
+}
+// Two-door fastback coupe: 4.81 x 1.92 x 1.40 m on a 2.72 m wheelbase. Long bonnet, the cabin set well back, a roof
+// that runs straight down into the tail.
+export function coupeGeo(far) {
+  return carGeo({
+    kind: 9, zr: -2.405, zf: 2.405, w: 0.94, clear: 0.15, roofW: 0.60, cornerX: 0.22, flare: 0.035,
+    top: [[-2.405, 0.92], [-2.31, 1.01], [-1.95, 1.07], [-1.05, 1.32], [-0.50, 1.395], [-0.08, 1.375], [0.60, 0.99], [1.70, 0.94], [2.26, 0.83], [2.405, 0.71]],
+    belt: [[-2.405, 0.92], [-1.85, 1.02], [0.62, 0.955], [2.405, 0.71]],
+    wheels: [-1.42, 1.30], wr: 0.345, ww: 0.26, track: 0.82,
+    windshield: [-0.03, 0.55], rearGlass: [-1.88, -1.10], sideGlass: [-1.22, 0.52], pillars: [-0.56],
+    doors: [0.60, -0.52, -0.52], grille: 0.20, headDrop: 0.09, tailDrop: 0.08,
+  }, far);
+}
+// Three-row mid-size SUV: 5.05 x 2.00 x 1.78 m on a 3.03 m wheelbase, a roof that falls a little towards the tail.
+export function midSuvGeo(far) {
+  return carGeo({
+    kind: 10, cladding: true, zr: -2.525, zf: 2.525, w: 0.975, clear: 0.22, roofW: 0.76, cornerX: 0.18, flare: 0.03,
+    top: [[-2.525, 1.04], [-2.47, 1.27], [-2.18, 1.655], [-1.50, 1.755], [-0.30, 1.78], [0.40, 1.735], [1.12, 1.25], [2.00, 1.16], [2.42, 1.05], [2.525, 0.93]],
+    belt: [[-2.525, 1.04], [-2.20, 1.25], [1.15, 1.16], [2.525, 0.93]],
+    wheels: [-1.50, 1.53], wr: 0.385, ww: 0.26, track: 0.86,
+    windshield: [0.44, 1.08], rearGlass: [-2.44, -2.21], sideGlass: [-2.10, 1.02], pillars: [0.0, -1.05, -1.72],
+    doors: [1.06, 0.0, -1.02], grille: 0.24, headDrop: 0.11, rails: [-1.80, 0.20],
   }, far);
 }

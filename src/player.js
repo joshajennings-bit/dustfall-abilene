@@ -63,6 +63,7 @@ export function updatePlayer(dt) {
   p.vel.z += clamp(wz * target - p.vel.z, -acc, acc);
   p.vel.y -= 20 * dt;
   if (p.grounded && k.Space) { p.vel.y = 7.2; p.grounded = false; }
+  if (G.rope) G.rope(p, dt);
   const d = { x: p.vel.x * dt, y: p.vel.y * dt, z: p.vel.z * dt };
   cc.computeColliderMovement(collider, d, undefined, GRP_PLAYER);
   let m = cc.computedMovement();

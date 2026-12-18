@@ -1148,7 +1148,9 @@ function splitPanel(id, vx, vy, vz, wx, wy, wz, wantDyn) {
   return true;
 }
 // Rubble thrown out of a fresh hole: mostly through the wall, away from the charge, with some spall coming back.
+let quietCarve = false;
 function spall(r, h, nCells, side, pk) {
+  if (quietCarve) return;
   const P = r.id, p = P * 3, q = P * 4, th = sSize[p + 2];
   tq[0] = sQuat[q]; tq[1] = sQuat[q + 1]; tq[2] = sQuat[q + 2]; tq[3] = sQuat[q + 3];
   qRot(tq, 0, 0, 1, nrm);
@@ -1192,7 +1194,7 @@ function carveAt(P, x, y, z, R, B, hseed, pk) {
   const d = Math.hypot(dr, dzs);
   if (sGlass[P] >= 0) {
     // a charge takes the whole sash out; a bullet leaves the frame with jagged glass in it
-    if (d < R * 0.5 && B >= 0.2 && pk >= 0.5) shatterGlass(P, x, y, z);
+    if (d < R * 0.5 && B >= 0.2 && (pk >= 0.5 || quietCarve)) shatterGlass(P, x, y, z);
     else if (d < R * 2.2 && G.glass && G.glass.crack(sGlass[P], x, y, z)) G.stats.glass++;
   }
   if (d >= R) return;
@@ -1262,11 +1264,100 @@ let blastSerial = 0;
 // tears in an ordinary brick wall it goes off against. P: push.
 // A hole worked through one wall panel by something with no blast behind it (a long burst of heavy rounds on one
 // spot). Nothing but that panel is touched. Returns whether the wall was holed.
-export function pierce(id, x, y, z, B) {
+export function pierce(id, x, y, z, B, quiet) {
   if (!(id >= 0 && id < CAP) || sType[id] !== T.WALL || (sState[id] !== ST.STATIC) || !(sPanel[id] >= 0 || carvable(id))) return false;
   const had = G.stats.breaches | 0;
-  carveAt(sPanel[id] >= 0 ? sPanel[id] : id, x, y, z, B * 2, B, rnd(), 0.39);
+  quietCarve = !!quiet;
+  const P = sPanel[id] >= 0 ? sPanel[id] : id;
+  // a cutting tool goes through reinforced panels as easily as through brick
+  carveAt(P, x, y, z, B * 2, quiet && sInfo[P * 4 + 1] === 1 ? B / 0.75 : B, rnd(), 0.39);
+  quietCarve = false;
   return (G.stats.breaches | 0) > had;
+}
+
+// ---- what the tools need -------------------------------------------------------------------------
+// Cut one structural member free without any blast: a floor bay, a column, a length of cornice. It drops as it is.
+export function cutLoose(id) {
+  if (!(id >= 0 && id < nBase) || sState[id] !== ST.STATIC || sPanel[id] >= 0 || sVirt[id] || sType[id] === T.WALL) return false;
+  const p = id * 3;
+  releaseDeps(id, 0, -0.5, 0);
+  onGone(id, sPos[p], sPos[p + 1] - 3, sPos[p + 2]);
+  makeDynamic(id, 0, -0.4, 0, (rnd() - 0.5) * 0.3, 0, (rnd() - 0.5) * 0.3);
+  return true;
+}
+// The loose piece a ray found, as a rigid body that can be carried: one already tumbling, or one at rest that is
+// picked up again. Returns null for anything still part of a building.
+let heldId = -1;
+export function grabSeg(id) {
+  if (!(id >= 0 && id < CAP)) return null;
+  const st = sState[id];
+  if (st === ST.FROZEN) { wakeAbove(id); makeDynamic(id, 0, 0.6, 0, 0, 0, 0); }
+  else if (st === ST.GHOST) { makeDynamic(id, sVel[id * 3], sVel[id * 3 + 1], sVel[id * 3 + 2], 0, 0, 0); }
+  return sState[id] === ST.DYN ? sBody[id] : null;
+}
+export function setHeld(id) { heldId = id; }
+export const segBody = (id) => (id >= 0 && id < CAP && sState[id] === ST.DYN ? sBody[id] : null);
+// nearest loose piece worth picking up within r of a point (rubble at rest has no collider for a ray to find)
+export function nearestLoose(x, y, z, r) {
+  const l = gridQuery(x, z, r);
+  let best = -1, bd = r;
+  for (let i = 0; i < l.length; i++) {
+    const o = l[i], op = o * 3;
+    if (sState[o] !== ST.FROZEN || sPend[o]) continue;
+    const big = Math.max(sSize[op], sSize[op + 1], sSize[op + 2]);
+    if (big < 0.3 || big > 4.5) continue;
+    const d = Math.hypot(sPos[op] - x, sPos[op + 1] - y, sPos[op + 2] - z) - big * 0.3;
+    if (d < bd) { bd = d; best = o; }
+  }
+  if (best >= 0) return best;
+  for (let i = 0; i < dyn.length; i++) {
+    const o = dyn[i], op = o * 3;
+    const d = Math.hypot(sPos[op] - x, sPos[op + 1] - y, sPos[op + 2] - z);
+    if (d < bd) { bd = d; best = o; }
+  }
+  return best;
+}
+// Loose debris passing through a pair of linked gates. Each gate: { p, n, u, v, hw, hh } (centre, outward normal,
+// across, up). A piece moving into one comes out of the other with its speed turned to match.
+export function throughGates(g0, g1) {
+  let moved = 0;
+  for (let k = 0; k < 2; k++) {
+    const a = k ? g1 : g0, b = k ? g0 : g1;
+    for (let i = dyn.length - 1; i >= 0; i--) {
+      const id = dyn[i]; if (id === heldId) continue;
+      const p = id * 3;
+      if (Math.max(sSize[p], sSize[p + 1], sSize[p + 2]) > a.hh * 2.1) continue;
+      const lx = sPos[p] - a.p.x, ly = sPos[p + 1] - a.p.y, lz = sPos[p + 2] - a.p.z;
+      const dn = lx * a.n.x + ly * a.n.y + lz * a.n.z;
+      if (dn < -0.1 || dn > 0.9) continue;
+      const du = lx * a.u.x + ly * a.u.y + lz * a.u.z, dv = lx * a.v.x + ly * a.v.y + lz * a.v.z;
+      if (Math.abs(du) > a.hw || Math.abs(dv) > a.hh) continue;
+      const body = sBody[id], vel = body.linvel();
+      const vn = vel.x * a.n.x + vel.y * a.n.y + vel.z * a.n.z;
+      if (vn > -0.6) continue;
+      const vu = vel.x * a.u.x + vel.y * a.u.y + vel.z * a.u.z, vv = vel.x * a.v.x + vel.y * a.v.y + vel.z * a.v.z;
+      const o = 0.35 + Math.min(sSize[p], sSize[p + 1], sSize[p + 2]) * 0.5;
+      body.setTranslation({ x: b.p.x - b.u.x * du + b.v.x * dv + b.n.x * o, y: b.p.y - b.u.y * du + b.v.y * dv + b.n.y * o, z: b.p.z - b.u.z * du + b.v.z * dv + b.n.z * o }, true);
+      body.setLinvel({ x: -b.u.x * vu + b.v.x * vv - b.n.x * vn, y: -b.u.y * vu + b.v.y * vv - b.n.y * vn, z: -b.u.z * vu + b.v.z * vv - b.n.z * vn }, true);
+      sBorn[id] = G.time; sPrevSp[id] = 0; moved++;
+    }
+    for (let i = ghosts.length - 1; i >= 0; i--) {
+      const id = ghosts[i], p = id * 3;
+      const lx = sPos[p] - a.p.x, ly = sPos[p + 1] - a.p.y, lz = sPos[p + 2] - a.p.z;
+      const dn = lx * a.n.x + ly * a.n.y + lz * a.n.z;
+      if (dn < -0.1 || dn > 0.9) continue;
+      const du = lx * a.u.x + ly * a.u.y + lz * a.u.z, dv = lx * a.v.x + ly * a.v.y + lz * a.v.z;
+      if (Math.abs(du) > a.hw || Math.abs(dv) > a.hh) continue;
+      const vx = sVel[p], vy = sVel[p + 1], vz = sVel[p + 2];
+      const vn = vx * a.n.x + vy * a.n.y + vz * a.n.z;
+      if (vn > -0.6) continue;
+      const vu = vx * a.u.x + vy * a.u.y + vz * a.u.z, vv = vx * a.v.x + vy * a.v.y + vz * a.v.z;
+      sPos[p] = b.p.x - b.u.x * du + b.v.x * dv + b.n.x * 0.4; sPos[p + 1] = b.p.y - b.u.y * du + b.v.y * dv + b.n.y * 0.4; sPos[p + 2] = b.p.z - b.u.z * du + b.v.z * dv + b.n.z * 0.4;
+      sVel[p] = -b.u.x * vu + b.v.x * vv - b.n.x * vn; sVel[p + 1] = -b.u.y * vu + b.v.y * vv - b.n.y * vn; sVel[p + 2] = -b.u.z * vu + b.v.z * vv - b.n.z * vn;
+      moved++;
+    }
+  }
+  return moved;
 }
 // Masonry coming down hard: cb(x, y, z, volume) for every fragment of some size falling faster than 4 m/s,
 // whether it is a rigid body or one of the cheaper ones
@@ -1459,6 +1550,7 @@ export function update(dt) {
     sQuat[q] = r.x; sQuat[q + 1] = r.y; sQuat[q + 2] = r.z; sQuat[q + 3] = r.w;
     if (t.y < -30) { kill(id); continue; }
     activate(t.x, t.z, 5, true);
+    if (id === heldId) { sBorn[id] = now; sPrevSp[id] = 0; writeMatrix(id); continue; }   // carried: never settles or breaks
     const age = now - sBorn[id];
     const v = body.linvel();
     const sp = Math.hypot(v.x, v.y, v.z);

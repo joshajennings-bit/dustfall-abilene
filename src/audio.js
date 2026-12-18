@@ -1,7 +1,7 @@
 // All sound is synthesised live with the Web Audio API: no samples.
 import { G } from './ctx.js';
 
-let ctx = null, master, wet, white, brown, voices = 0;
+let ctx = null, master, wet, white, brown, voices = 0, tone = null;
 const last = {};
 const throttle = (k, ms) => { const t = performance.now(); if (last[k] && t - last[k] < ms) return true; last[k] = t; return false; };
 
@@ -79,7 +79,8 @@ export const audio = {
     master = ctx.createGain(); master.gain.value = 0.85;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.25;
-    master.connect(comp); comp.connect(ctx.destination);
+    tone = filt('lowpass', 20000, 0.5);
+    master.connect(tone); tone.connect(comp); comp.connect(ctx.destination);
     white = noiseBuf(2, false); brown = noiseBuf(4, true);
     const conv = ctx.createConvolver(); conv.buffer = impulse(2.6);
     wet = ctx.createGain(); wet.gain.value = 0.5;
@@ -180,6 +181,47 @@ export const audio = {
     env(og.gain, t, 0.75, 0.002, 0.16); o.connect(og); og.connect(master); o.start(t); o.stop(t + 0.25);
     const s = src(white, t, 0.1, 1), lp = filt('lowpass', 1500, 0.8), g = ctx.createGain();
     env(g.gain, t, 0.35, 0.001, 0.06); s.connect(lp); lp.connect(g); g.connect(master); g.connect(wet);
+  },
+  // ---- tools ----
+  cutter() {
+    if (!ctx || throttle('cut', 90)) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sawtooth'; o.frequency.value = 118 + Math.random() * 6;
+    const bp = filt('bandpass', 1900, 2.5); env(g.gain, t, 0.07, 0.01, 0.12); o.connect(bp); bp.connect(g); g.connect(master); o.start(t); o.stop(t + 0.2);
+    grain(master, t, 5200, 1.5, 0.08, 0.10, false);
+  },
+  torch() {
+    if (!ctx || throttle('torch', 110)) return;
+    const t = ctx.currentTime;
+    const s = src(white, t, 0.2, 1.3), hp = filt('highpass', 2600, 0.6), g = ctx.createGain();
+    env(g.gain, t, 0.09, 0.02, 0.14); s.connect(hp); hp.connect(g); g.connect(master);
+    const s2 = src(brown, t, 0.2, 0.9), g2 = ctx.createGain(); env(g2.gain, t, 0.12, 0.02, 0.14); s2.connect(g2); g2.connect(master);
+  },
+  thump() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.16);
+    env(g.gain, t, 0.5, 0.003, 0.2); o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.3);
+    grain(master, t, 700, 1, 0.07, 0.18, true);
+  },
+  // a gate opening (0, 1) or something going through one (2)
+  gate(k) {
+    if (!ctx) return;
+    const t = ctx.currentTime, f = k === 2 ? 300 : k ? 392 : 523;
+    for (const m of [1, 1.5]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle';
+      o.frequency.setValueAtTime(f * m * (k === 2 ? 2 : 0.5), t); o.frequency.exponentialRampToValueAtTime(f * m, t + 0.18);
+      env(g.gain, t, 0.09, 0.01, 0.45); o.connect(g); g.connect(master); g.connect(wet); o.start(t); o.stop(t + 0.6);
+    }
+  },
+  // slow motion: the whole mix drops under a low-pass, with a falling (or rising) tone as it goes
+  slow(on) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    tone.frequency.cancelScheduledValues(t); tone.frequency.setTargetAtTime(on ? 750 : 20000, t, on ? 0.12 : 0.2);
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine';
+    o.frequency.setValueAtTime(on ? 420 : 90, t); o.frequency.exponentialRampToValueAtTime(on ? 70 : 380, t + 0.5);
+    env(g.gain, t, 0.22, 0.02, 0.55); o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.7);
   },
   beep(f, dur, vol) {
     if (!ctx) return;

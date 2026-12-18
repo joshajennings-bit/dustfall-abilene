@@ -26,8 +26,8 @@
           "render": 0
         },
         "draw": {
-          "calls": 134,
-          "tris": 2013922
+          "calls": 136,
+          "tris": 2015170
         },
         "spawn": [
           -42.5,
@@ -36,21 +36,80 @@
         ]
       },
       "rubble": {
-        "pieces": 8461,
-        "bits": 6545,
-        "under25cm": 4249,
-        "to60cm": 2479,
-        "to120cm": 1133,
-        "over120cm": 600,
+        "pieces": 8513,
+        "bits": 6252,
+        "under25cm": 4212,
+        "to60cm": 2398,
+        "to120cm": 1330,
+        "over120cm": 573,
         "smallest": 0.07,
-        "largest": 4.4
+        "largest": 4.11
+      },
+      "tools": {
+        "target": "#232",
+        "dist": 5.4,
+        "cut": {
+          "cuts": 6,
+          "breaches": 6,
+          "lost": 0,
+          "dyn": 7
+        },
+        "floor": {
+          "dropped": 1,
+          "state": 1,
+          "lost": 3,
+          "collapsed": 0
+        },
+        "torch": {
+          "melts": 1,
+          "breaches": 1,
+          "dyn": -3
+        },
+        "grab": "veh",
+        "lift": 8.4,
+        "carried": 7,
+        "held": true,
+        "thrown": {
+          "hits": 1,
+          "B": 0.7,
+          "damage": 1,
+          "carDmg": 0.37
+        },
+        "gates": [
+          true,
+          true
+        ],
+        "jump": {
+          "ticks": 36,
+          "jumps": 1,
+          "toB": 0.7,
+          "speed": 9.2,
+          "after": 1
+        },
+        "rocketOut": 1,
+        "hook": true,
+        "reel": {
+          "top": 7.5,
+          "on": true,
+          "L": 1.6
+        },
+        "released": true,
+        "slow": {
+          "ratio": 0.35,
+          "energy": 0.88
+        },
+        "slowOff": {
+          "on": false,
+          "ts": 1
+        },
+        "recharged": 1
       },
       "perf": {
-        "simMsMidCollapse": 6.03,
-        "liveBodiesMidCollapse": 500,
-        "simMsIdle": 1.9,
-        "activeColliders": 5835,
-        "peakLiveBodies": 500
+        "simMsMidCollapse": 6.6,
+        "liveBodiesMidCollapse": 517,
+        "simMsIdle": 1.15,
+        "activeColliders": 2176,
+        "peakLiveBodies": 517
       },
       "audio": "running",
       "culling": {
@@ -61,35 +120,35 @@
             "same": true,
             "on": {
               "calls": 155,
-              "tris": 2354028
+              "tris": 2368154
             },
             "off": {
-              "calls": 390,
-              "tris": 5559006
+              "calls": 400,
+              "tris": 5582436
             }
           },
           {
             "name": "up",
             "same": true,
             "on": {
-              "calls": 107,
-              "tris": 1941302
+              "calls": 106,
+              "tris": 1958596
             },
             "off": {
-              "calls": 392,
-              "tris": 5587392
+              "calls": 402,
+              "tris": 5610822
             }
           },
           {
             "name": "skyline",
             "same": true,
             "on": {
-              "calls": 386,
-              "tris": 5484068
+              "calls": 394,
+              "tris": 5507760
             },
             "off": {
-              "calls": 415,
-              "tris": 5666632
+              "calls": 423,
+              "tris": 5690324
             }
           },
           {
@@ -97,71 +156,71 @@
             "same": true,
             "on": {
               "calls": 161,
-              "tris": 2423910
+              "tris": 2437848
             },
             "off": {
-              "calls": 396,
-              "tris": 5594610
+              "calls": 408,
+              "tris": 5617548
             }
           },
           {
             "name": "away0",
             "same": true,
             "on": {
-              "calls": 227,
-              "tris": 3535270
+              "calls": 235,
+              "tris": 3556818
             },
             "off": {
-              "calls": 411,
-              "tris": 5642824
+              "calls": 423,
+              "tris": 5666148
             }
           },
           {
             "name": "wreck1",
             "same": true,
             "on": {
-              "calls": 185,
-              "tris": 2728978
+              "calls": 192,
+              "tris": 2747664
             },
             "off": {
-              "calls": 402,
-              "tris": 5597534
+              "calls": 414,
+              "tris": 5620796
             }
           },
           {
             "name": "away1",
             "same": true,
             "on": {
-              "calls": 201,
-              "tris": 3001328
+              "calls": 209,
+              "tris": 3020636
             },
             "off": {
-              "calls": 402,
-              "tris": 5597452
+              "calls": 412,
+              "tris": 5620968
             }
           },
           {
             "name": "wreck2",
             "same": true,
             "on": {
-              "calls": 182,
-              "tris": 2729446
+              "calls": 189,
+              "tris": 2748138
             },
             "off": {
-              "calls": 401,
-              "tris": 5589952
+              "calls": 409,
+              "tris": 5612692
             }
           },
           {
             "name": "away2",
             "same": true,
             "on": {
-              "calls": 205,
-              "tris": 3071914
+              "calls": 213,
+              "tris": 3091534
             },
             "off": {
-              "calls": 404,
-              "tris": 5601972
+              "calls": 414,
+              "tris": 5624792
             }
           }
         ]
@@ -175,25 +234,25 @@
         "ties": 5043,
         "glass": 14748,
         "segs": 118914,
-        "dyn": 1,
-        "ghosts": 3,
+        "dyn": 0,
+        "ghosts": 0,
         "pending": 0,
-        "fixed": 10067,
-        "cells": 693,
+        "fixed": 6641,
+        "cells": 467,
         "batches": 173,
         "stats": {
-          "segsDestroyed": 442,
+          "segsDestroyed": 453,
           "collapsed": 1,
-          "glass": 485,
-          "breaches": 52
+          "glass": 592,
+          "breaches": 63
         },
         "perf": {
           "sim": 0,
           "render": 0
         },
         "draw": {
-          "calls": 205,
-          "tris": 3071914
+          "calls": 213,
+          "tris": 3091534
         },
         "spawn": [
           -42.5,
@@ -234,8 +293,8 @@
           "render": 0
         },
         "draw": {
-          "calls": 151,
-          "tris": 1984078
+          "calls": 157,
+          "tris": 1984638
         },
         "spawn": [
           -38.41480027311661,
@@ -252,32 +311,32 @@
     "live": {
       "pointerLock": true,
       "pitch": 0.07,
-      "t": 5.616666666666657,
-      "fps": 6,
+      "t": 5.316666666666658,
+      "fps": 7,
       "w": 0,
       "shots": 1,
       "perf": {
-        "sim": 9.78667971003772,
-        "render": 6.416052030168623
+        "sim": 10.422567035565317,
+        "render": 6.7643261648270645
       },
       "hud": "1",
       "scaling": {
         "before": {
           "scale": 0.5,
-          "tier": 3,
+          "tier": 2,
           "pixelRatio": 0.5,
           "shadow": 1024,
           "gpuTimer": false,
-          "ms": 777.7666666666628,
-          "cpu": 3.7555555555607296,
+          "ms": 788.8666666666637,
+          "cpu": 5.800000000020695,
           "gpu": null,
           "target": 16.666666666666668,
-          "firstMs": 1944.366666666666,
+          "firstMs": 1977.7000000000019,
           "refreshMs": 16.666666666666668,
-          "changes": 4,
+          "changes": 3,
           "probing": false,
           "cool": 0,
-          "fps": 6
+          "fps": 7
         },
         "after": {
           "scale": 0.5,
@@ -285,11 +344,11 @@
           "pixelRatio": 0.5,
           "shadow": 1024,
           "gpuTimer": false,
-          "ms": 783.3333333333334,
-          "cpu": 3.8777777777674305,
+          "ms": 866.6333333333363,
+          "cpu": 4.988888888878541,
           "gpu": null,
           "target": 16.666666666666668,
-          "firstMs": 1944.366666666666,
+          "firstMs": 1977.7000000000019,
           "refreshMs": 16.666666666666668,
           "changes": 4,
           "probing": false,
@@ -299,7 +358,7 @@
           "cw": 960,
           "ch": 540
         },
-        "fpsAt100": 6
+        "fpsAt100": 7
       },
       "log": {
         "errors": [],
@@ -310,32 +369,41 @@
   },
   "failures": [],
   "shots": [
-    "/home/user/abilene/shots/a_skyline_rail.png",
-    "/home/user/abilene/shots/a2_depot_tracks.png",
-    "/home/user/abilene/shots/b_street_storefronts.png",
-    "/home/user/abilene/shots/b2_storefront_row.png",
-    "/home/user/abilene/shots/c1_facade_blown_open.png",
-    "/home/user/abilene/shots/c1b_front_blown_out.png",
-    "/home/user/abilene/shots/c_mid_collapse.png",
-    "/home/user/abilene/shots/c2_collapse_later.png",
-    "/home/user/abilene/shots/c3_aftermath.png",
-    "/home/user/abilene/shots/d_grenade_launcher.png",
-    "/home/user/abilene/shots/e_c4_placed.png",
-    "/home/user/abilene/shots/e2_c4_tower_facade_falling.png",
-    "/home/user/abilene/shots/e3_tower_after_c4.png",
-    "/home/user/abilene/shots/h_vehicle_before.png",
-    "/home/user/abilene/shots/h2_vehicle_hit.png",
-    "/home/user/abilene/shots/h3_vehicle_exploded.png",
-    "/home/user/abilene/shots/h4_vehicle_wreck.png",
-    "/home/user/abilene/shots/h5_vehicle_scrap.png",
-    "/home/user/abilene/shots/i1_machine_gun_wall.png",
-    "/home/user/abilene/shots/i2_machine_gun_car.png",
-    "/home/user/abilene/shots/i3_bunker_buster_inside.png",
-    "/home/user/abilene/shots/i4_fire_mission.png",
-    "/home/user/abilene/shots/i5_after_fire_mission.png",
-    "/home/user/abilene/shots/f_osm_skyline.png",
-    "/home/user/abilene/shots/f2_osm_street.png",
-    "/home/user/abilene/shots/g_title_overlay.png",
-    "/home/user/abilene/shots/g2_live_loop.png"
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/a_skyline_rail.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/a2_depot_tracks.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/b_street_storefronts.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/b2_storefront_row.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/c1_facade_blown_open.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/c1b_front_blown_out.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/c_mid_collapse.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/c2_collapse_later.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/c3_aftermath.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/d_grenade_launcher.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/e_c4_placed.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/e2_c4_tower_facade_falling.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/e3_tower_after_c4.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/h_vehicle_before.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/h2_vehicle_hit.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/h3_vehicle_exploded.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/h4_vehicle_wreck.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/h5_vehicle_scrap.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/i1_machine_gun_wall.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/i2_machine_gun_car.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/i3_bunker_buster_inside.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/i4_fire_mission.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/i5_after_fire_mission.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j1_cutter.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j2_cutter_floor.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j3_torch.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j3b_torch_hole.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j4_gravity_car.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j4b_car_thrown.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j5_gate.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j6_grapple.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/j7_slow_motion.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/f_osm_skyline.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/f2_osm_street.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/g_title_overlay.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/g2_live_loop.png"
   ]
 }

@@ -15,6 +15,7 @@ import { initWeapons, updateWeapons, selectWeapon, fireOnce, altOnce, W, WEAPONS
 import { initHUD, setStatus, showReady, setOverlay, updateHUD, hudFlash, setScaleHUD } from './hud.js';
 import { makeDRS } from './drs.js';
 import { makePost } from './post.js';
+import { initTools, updateTools, timeScale, TOOL } from './tools.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -82,11 +83,12 @@ function doExplode(x, y, z, R, P, opts) {
 let photo = false;
 function setPhoto(on) { photo = on; document.getElementById('hud').style.visibility = on ? 'hidden' : 'visible'; }
 
-function tick(dt) {
+function tick(dt, real) {
   G.time += dt;
+  G.realDt = real || dt;
   shared.uTime.value = G.time;
   const py = player.yaw, pp = player.pitch;
-  updatePlayer(dt);
+  updatePlayer(dt * (G.pScale || 1));
   player.yawRate = (player.yaw - py) / dt; player.pitchRate = (player.pitch - pp) / dt;
   applyCamera(camera, G.shake);
   camera.updateMatrixWorld();
@@ -217,7 +219,8 @@ function frame(t) {
   const n = (G.simLoad || 0) > 8 ? 1 : Math.min(3, Math.max(1, Math.ceil(raw * 30 - 0.01)));
   const dt = clamp(Math.min(raw, 0.1) / n, 1 / 240, n > 1 ? 1 / 30 : 1 / 24);
   const t0 = performance.now();
-  for (let i = 0; i < n; i++) tick(dt);
+  const ts = timeScale(raw);      // slow motion
+  for (let i = 0; i < n; i++) tick(dt * ts, dt);
   const t1 = performance.now();
   G.simLoad = (G.simLoad || 0) + ((t1 - t0) / n - (G.simLoad || 0)) * 0.15;
   if (gpuTimer) gpuTimer.begin();
@@ -293,6 +296,9 @@ async function boot() {
   const pinfo = buildProps(scene);
   initFX(scene);
   initWeapons(scene);
+  initTools(scene);
+  G.toolsUpdate = (dt) => updateTools(dt, G.realDt || dt);
+  G.hudFlash = hudFlash;
   initPlayer(sp.x, sp.z, sp.yaw);
   activate(sp.x, sp.z, 40, true);
   world.step();
@@ -318,6 +324,11 @@ async function boot() {
     else if (code === 'Digit4') selectWeapon(3);
     else if (code === 'Digit5') selectWeapon(4);
     else if (code === 'Digit6') selectWeapon(5);
+    else if (code === 'Digit7') selectWeapon(6);
+    else if (code === 'Digit8') selectWeapon(7);
+    else if (code === 'Digit9') selectWeapon(8);
+    else if (code === 'Digit0') selectWeapon(9);
+    else if (code === 'KeyQ' || code === 'KeyX') G.tools.key(code);
     else if (code === 'KeyF') { player.fly = !player.fly; if (player.fly) player.pos.y += 2; }
     else if (code === 'KeyH') setPhoto(!photo);
     else if (code === 'KeyR') { teleport(player.spawn[0], 1.5, player.spawn[1]); player.fly = false; }
@@ -366,7 +377,8 @@ async function boot() {
     render() { updateHUD(0.25, 1 / 60); render(); },
     simMs(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) tick(1 / 60); return (performance.now() - t0) / n; },
     resume() { started = true; setOverlay(false); },
-    player, input, W, G,
+    player, input, W, G, tools: TOOL,
+    slow(on) { G.tools.setSlow(on); }, timeScale,
   };
 }
 

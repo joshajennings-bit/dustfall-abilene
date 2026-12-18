@@ -19,8 +19,13 @@ export const WEAPONS = [
   { name: 'BUNKER-BUSTER ROCKET', short: 'BKR', cd: 1.7, R: 12, P: 380, B: 1.5 },
   // four 155 mm shells on the marked spot, from above
   { name: 'ARTILLERY FIRE MISSION', short: 'ARTY', cd: 11, R: 15, P: 520, B: 2.6 },
+  // tools (src/tools.js): no blast at all
+  { name: 'STRUCTURAL CUTTER', short: 'CUT', cd: 0.1, tool: true },
+  { name: 'BREACHING TORCH', short: 'TORCH', cd: 0.1, tool: true },
+  { name: 'GRAVITY GUN', short: 'GRAV', cd: 0.1, tool: true },
+  { name: 'PORTAL GUN', short: 'GATE', cd: 0.1, tool: true },
 ];
-export const W = { cur: 0, next: -1, sw: 0, cd: 0, recoil: 0, charges: [], rockets: [], grenades: [], bullets: [], shells: [], missions: [], shots: 0, swayX: 0, swayY: 0, flash: 0, drum: 0, press: 0, cds: [0, 0, 0, 0, 0, 0] };
+export const W = { cur: 0, next: -1, sw: 0, cd: 0, recoil: 0, charges: [], rockets: [], grenades: [], bullets: [], shells: [], missions: [], shots: 0, swayX: 0, swayY: 0, flash: 0, drum: 0, press: 0, cds: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
 
 let vmScene, vmCam, vmGroups = [], vmLight, flashMesh, ledMat;
 const mats = {};
@@ -36,6 +41,9 @@ function M(parent, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
 const cyl = (r1, r2, h, n = 18) => new THREE.CylinderGeometry(r1, r2, h, n);
 const box = (x, y, z) => new THREE.BoxGeometry(x, y, z);
 const H = Math.PI / 2;
+// the parts kit, for the tool viewmodels built in src/tools.js
+export const vmKit = { M, cyl, box, rbox: null, turned, between: null, hand: null, mats, H };
+export function addVM(g) { g.visible = false; vmGroups.push(g); vmScene.add(g); }
 
 // lathe profile given as [radius, distance forward]; the result points down -z like the weapons do
 function turned(pts, seg = 28) {
@@ -44,6 +52,7 @@ function turned(pts, seg = 28) {
   return g;
 }
 const rbox = (x, y, z, r) => new RoundedBoxGeometry(x, y, z, 3, r);
+vmKit.rbox = rbox;
 const UPV = new THREE.Vector3(0, 1, 0);
 // tapered limb or rod from a to b
 function between(parent, a, b, r1, r2, mat, seg = 14) {
@@ -65,6 +74,7 @@ function hand(parent, x, y, z, side, wrist, rx = 0) {
   between(h, [0, -0.03, 0.062], [w.x, w.y, w.z], 0.038, 0.052, mats.sleeve, 16);
   return h;
 }
+vmKit.between = between; vmKit.hand = hand;
 // what the metal of the viewmodels mirrors: a small sky with a sun in it
 function vmEnvironment() {
   const es = new THREE.Scene();
@@ -500,11 +510,12 @@ export function selectWeapon(i) {
 export function fireOnce() {
   let ok = true;
   if (W.cur === 0) fireRocket(); else if (W.cur === 1) fireGrenade(); else if (W.cur === 2) throwCharge();
-  else if (W.cur === 3) fireBullet(); else if (W.cur === 4) fireBuster(); else ok = callFire();
+  else if (W.cur === 3) fireBullet(); else if (W.cur === 4) fireBuster(); else if (W.cur === 5) ok = callFire();
+  else ok = G.tools.fire(W.cur);
   W.shots++;
   return ok;
 }
-export function altOnce() { if (W.cur === 2) detonate(); }
+export function altOnce() { if (W.cur === 2) detonate(); else if (W.cur >= 6) G.tools.alt(W.cur); }
 
 const cp = [0, 0, 0], cq = [0, 0, 0, 1], cv3 = [0, 0, 0];
 export function updateWeapons(dt) {
@@ -517,12 +528,14 @@ export function updateWeapons(dt) {
     if (W.sw >= 2) W.sw = 0;
   } else if (input.locked || G.testFire) {
     const w = WEAPONS[W.cur];
-    if (W.cur === 2 || W.cur === 5) {
+    if (w.tool) { /* src/tools.js reads the buttons itself */ }
+    else if (W.cur === 2 || W.cur === 5) {
       if (input.firePressed && W.cds[W.cur] <= 0) { if (fireOnce()) W.cds[W.cur] = w.cd; }
       if (input.altPressed && W.cur === 2) detonate();
     } else if (input.fire && W.cds[W.cur] <= 0) { fireOnce(); W.cds[W.cur] = w.cd; }
   }
   W.cd = W.cds[W.cur];
+  if (G.toolsUpdate) G.toolsUpdate(dt);
   input.firePressed = input.altPressed = false;
 
   // rockets: swept ray per frame
@@ -533,6 +546,8 @@ export function updateWeapons(dt) {
     let hit = world.castRay(new R.Ray(r.p, r.d), step, true, undefined, GRP_RAY);
     // a rocket flies on through a hole already blown in a wall
     if (hit && inBreach(G.collMap.get(hit.collider.handle), r.p.x + r.d.x * hit.timeOfImpact, r.p.y + r.d.y * hit.timeOfImpact, r.p.z + r.d.z * hit.timeOfImpact)) hit = null;
+    // into one gate, out of the other
+    if (hit && G.tools.gateShot(r.p, r.d, hit.timeOfImpact)) { r.mesh.position.copy(r.p); r.mesh.lookAt(tmp.copy(r.p).add(r.d)); continue; }
     r.life -= dt;
     if (r.buster && hit) {
       const code = G.collMap.get(hit.collider.handle);
