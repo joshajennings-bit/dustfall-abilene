@@ -5,6 +5,7 @@ import { rng, hashInt, clamp, polyArea, polyCentroid, pointInPoly, distSeg, simp
 import { RADIUS } from './map.js';
 import { T, addSeg, addDep, setGlass, buildings } from './segs.js';
 import { makeGroundMaterial, makeGlassMaterial, SUN_DIR } from './materials.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const lin = (r, g, b) => { const c = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); return [c.r, c.g, c.b]; };
 const ROADW = { motorway: 16, trunk: 16, primary: 15, secondary: 14, tertiary: 13, residential: 11, unclassified: 11, living_street: 9, service: 5.5, pedestrian: 6, track: 4 };
@@ -209,15 +210,21 @@ function buildGround(scene, map, renderer) {
   mesh.frustumCulled = false;
   mesh.renderOrder = 3;   // after buildings and props: most of the ground is hidden behind them
   scene.add(mesh);
-  const col = G.world.createCollider(G.RAPIER.ColliderDesc.cuboid(4500, 2, 4500).setTranslation(0, -2, 0).setCollisionGroups(GRP_WORLD).setFriction(0.9));
-  G.collMap.set(col.handle, CODE_GROUND);
+  const GS = 100, GT = 15;
+  // The ground is a grid of 100 m slabs rather than one 9 km box: collision tests lose precision against a shape that
+  // large, enough for the walking code to see a wall where there is none and stop the player dead.
+  for (let ix = -GT; ix <= GT; ix++) for (let iz = -GT; iz <= GT; iz++) {
+    const col = G.world.createCollider(G.RAPIER.ColliderDesc.cuboid(GS / 2, 10, GS / 2).setTranslation(ix * GS, -10, iz * GS).setCollisionGroups(GRP_WORLD).setFriction(0.9));
+    G.collMap.set(col.handle, CODE_GROUND);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------
 // rails: steel rails, wooden ties (ballast is painted into the ground mask)
 // ---------------------------------------------------------------------------------------------------
 function buildRails(scene) {
-  const pos = [], colr = [], idx = [];
+  let pos = [], colr = [], idx = [];
+  const railBuf = [pos, colr, idx], deckBuf = [[], [], []];
   const steelTop = lin(0.78, 0.76, 0.74), rust = lin(0.33, 0.20, 0.14);
   const ties = [];
   const pushQuad = (a, b, c2, d, col) => {
@@ -225,6 +232,23 @@ function buildRails(scene) {
     pos.push(...a, ...b, ...c2, ...d);
     for (let i = 0; i < 4; i++) colr.push(...col);
     idx.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  };
+  // Grade crossing: where a street (and its sidewalks) crosses the track, an asphalt hump ramps up to rail height
+  // and timber planks fill the space between and beside the rails, which stay just proud of the deck.
+  const DR = rng(4242);
+  const deck = (ax, az, ex, ez, nx, nz, t0, t1) => {
+    [pos, colr, idx] = deckBuf;
+    const p = (t, o, y) => [ax + ex * t + nx * o, y, az + ez * t + nz * o];
+    const H = 0.277, asph = lin(0.25, 0.25, 0.25), edge = lin(0.17, 0.16, 0.15);
+    pushQuad(p(t0, -3.1, 0.01), p(t0, -1.3, H), p(t1, -1.3, H), p(t1, -3.1, 0.01), asph);
+    pushQuad(p(t0, 1.3, H), p(t0, 3.1, 0.01), p(t1, 3.1, 0.01), p(t1, 1.3, H), asph);
+    for (let k = 0; k < 10; k++) {
+      const o0 = -1.3 + k * 0.26, o1 = o0 + 0.245, j = 0.8 + DR() * 0.4;
+      pushQuad(p(t0, o0, H), p(t0, o1, H), p(t1, o1, H), p(t1, o0, H), lin(0.30 * j, 0.22 * j, 0.16 * j));
+    }
+    pushQuad(p(t0, -1.3, H - 0.012), p(t0, 1.3, H - 0.012), p(t1, 1.3, H - 0.012), p(t1, -1.3, H - 0.012), edge);   // dark gaps between the planks
+    for (const t of [t0, t1]) pushQuad(p(t, -3.1, 0.0), p(t, -1.3, H), p(t, 1.3, H), p(t, 3.1, 0.0), edge);
+    [pos, colr, idx] = railBuf;
   };
   for (const r of city.rails) {
     let acc = 0;
@@ -239,6 +263,13 @@ function buildRails(scene) {
         pushQuad(p(0, -hw, y1), p(0, hw, y1), p(L, hw, y1), p(L, -hw, y1), steelTop);
         pushQuad(p(0, hw, y0), p(L, hw, y0), p(L, hw, y1), p(0, hw, y1), rust);
         pushQuad(p(L, -hw, y0), p(0, -hw, y0), p(0, -hw, y1), p(L, -hw, y1), rust);
+      }
+      // crossings
+      let c0 = -1;
+      for (let t = 0; t <= L + 0.25; t += 0.25) {
+        const on = t <= L && Math.hypot(ax + ex * t, az + ez * t) < 560 && onRoad(ax + ex * t, az + ez * t, 3.2);
+        if (on && c0 < 0) c0 = t;
+        else if (!on && c0 >= 0) { if (t - c0 > 2) deck(ax, az, ex, ez, nx, nz, c0, t - 0.25); c0 = -1; }
       }
       // ties
       const step = 0.62;
@@ -260,6 +291,16 @@ function buildRails(scene) {
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.75, side: THREE.DoubleSide }));
     m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+    scene.add(m);
+  }
+  if (deckBuf[0].length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(deckBuf[0], 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(deckBuf[1], 3));
+    g.setIndex(deckBuf[2]);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }));
+    m.receiveShadow = true; m.frustumCulled = false;
     scene.add(m);
   }
   const n = ties.length / 3;
@@ -1034,6 +1075,82 @@ function buildContext() {
   city.contextCount = n;
 }
 
+// Things a West Texas rail town has on its skyline, beyond the destructible core: a water tower with the town's name
+// on the tank and a concrete grain elevator beside the tracks. Static scenery with one box collider each.
+function buildSkylineMarks(scene) {
+  const paint = (g, r, gg, b) => { const c = new THREE.Color().setRGB(r, gg, b, THREE.SRGBColorSpace); const n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+  const clear = (x, z, m) => { for (const [ox, oz] of [[0, 0], [-m, -m], [m, -m], [-m, m], [m, m]]) if (onRoad(x + ox, z + oz, 3) || onRail(x + ox, z + oz, 5) || insideBuilding(x + ox, z + oz, 3) || inContext(x + ox, z + oz, 3)) return false; return true; };
+  const find = (cands, m) => cands.find(([x, z]) => clear(x, z, m));
+  const solid = (x, z, hx, hy, hz) => G.world.createCollider(G.RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, hy, z).setCollisionGroups(GRP_WORLD));
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.05 });
+  const put = (geo, m, x, z, yaw) => { const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, 0, z); mesh.rotation.y = yaw; mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh); return mesh; };
+  // ---- water tower: spheroid tank on a ring of braced legs ----
+  const ring = [];
+  for (let a = 0; a < 16; a++) for (const r of [455, 490, 530, 570]) ring.push([Math.cos(a * 0.3927 + 0.9) * r, Math.sin(a * 0.3927 + 0.9) * r]);
+  const wt = find(ring, 8);
+  if (wt) {
+    const gs = [], H = 31, RT = 7.2;
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * 6.283, bx = Math.cos(a) * 7.4, bz = Math.sin(a) * 7.4, tx = Math.cos(a) * 5.6, tz = Math.sin(a) * 5.6;
+      const leg = new THREE.CylinderGeometry(0.28, 0.36, Math.hypot(H, 1.8), 8);
+      leg.rotateZ(-Math.atan2(1.8, H)); leg.rotateY(-a); leg.translate((bx + tx) / 2, H / 2, (bz + tz) / 2);
+      gs.push(paint(leg, 0.80, 0.80, 0.78));
+      // cross bracing to the next leg, at two levels
+      const a2 = ((k + 1) / 6) * 6.283;
+      for (const [y0, y1] of [[2, 13], [13, 2], [14, 25], [25, 14]]) {
+        const f0 = 1 - (y0 / H) * 0.243, f1 = 1 - (y1 / H) * 0.243;
+        const p0 = new THREE.Vector3(Math.cos(a) * 7.4 * f0, y0, Math.sin(a) * 7.4 * f0), p1 = new THREE.Vector3(Math.cos(a2) * 7.4 * f1, y1, Math.sin(a2) * 7.4 * f1);
+        const rod = new THREE.CylinderGeometry(0.06, 0.06, p0.distanceTo(p1), 5);
+        rod.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), p1.clone().sub(p0).normalize()));
+        rod.translate((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, (p0.z + p1.z) / 2);
+        gs.push(paint(rod, 0.62, 0.62, 0.60));
+      }
+    }
+    gs.push(paint(new THREE.CylinderGeometry(0.9, 0.9, H, 12).translate(0, H / 2, 0), 0.78, 0.78, 0.76));           // riser
+    gs.push(paint(new THREE.SphereGeometry(RT, 28, 10, 0, 6.283, Math.PI / 2, Math.PI / 2).scale(1, 0.62, 1).translate(0, H + 1.2, 0), 0.86, 0.86, 0.84));   // bowl
+    gs.push(paint(new THREE.SphereGeometry(RT, 28, 8, 0, 6.283, 0, Math.PI / 2).scale(1, 0.36, 1).translate(0, H + 6.8, 0), 0.88, 0.88, 0.86));              // roof
+    gs.push(paint(new THREE.TorusGeometry(RT + 0.5, 0.12, 5, 32).rotateX(Math.PI / 2).translate(0, H + 1.5, 0), 0.5, 0.5, 0.5));                               // walkway rail
+    gs.push(paint(new THREE.CylinderGeometry(RT + 0.6, RT + 0.6, 0.12, 32).translate(0, H + 0.9, 0), 0.6, 0.6, 0.58));
+    put(mergeGeometries(gs.map((g) => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv'); return q; })), mat, wt[0], wt[1], 0);
+    // the lettered band of the tank
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 128;
+    const c = cv.getContext('2d'); c.fillStyle = '#dcdcd6'; c.fillRect(0, 0, 1024, 128);
+    c.fillStyle = '#1d2b45'; c.font = '700 84px "Arial Narrow", "Helvetica Neue", Arial, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (const x of [256, 768]) c.fillText('ABILENE', x, 68);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    put(new THREE.CylinderGeometry(RT, RT, 5.6, 40, 1, true).translate(0, H + 4.0, 0), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, metalness: 0.05 }), wt[0], wt[1], 0.6);
+    solid(wt[0], wt[1], 7.5, 20, 7.5);
+    city.context.push([wt[0], wt[1], 9, 9]);
+    city.landmarks.waterTower = { x: wt[0], z: wt[1] };
+  }
+  // ---- grain elevator: a row of concrete silos with a headhouse, set beside the tracks ----
+  const along = [];
+  for (const r of city.rails) for (let i = 0; i < r.length - 1; i++) {
+    const L = Math.hypot(r[i + 1][0] - r[i][0], r[i + 1][1] - r[i][1]); if (L < 1) continue;
+    const ex = (r[i + 1][0] - r[i][0]) / L, ez = (r[i + 1][1] - r[i][1]) / L;
+    for (const off of [24, 32, 42, 56, 74]) for (let t = 0; t < L; t += 20) for (const sd of [-1, 1]) {
+      const x = r[i][0] + ex * t - ez * sd * off, z = r[i][1] + ez * t + ex * sd * off, d = Math.hypot(x, z);
+      if (d < 455 || d > 640) continue;
+      // the footprint is long and narrow, lying along the track
+      let ok = true;
+      for (const u of [-32, -16, 0, 16, 32]) for (const v of [-7, 0, 7]) { const px = x + ex * u - ez * v, pz = z + ez * u + ex * v; if (onRoad(px, pz, 2) || onRail(px, pz, 3) || insideBuilding(px, pz, 3) || inContext(px, pz, 3)) ok = false; }
+      if (ok) along.push([x, z, Math.atan2(ex, ez)]);
+    }
+  }
+  const ge = along.find(([x, z]) => !wt || Math.hypot(x - wt[0], z - wt[1]) > 150);
+  if (ge) {
+    const gs = [], SH = 30, SR = 3.6;
+    for (let k = 0; k < 6; k++) for (const row of [-1, 1]) gs.push(paint(new THREE.CylinderGeometry(SR, SR, SH, 20).translate(row * SR * 0.98, SH / 2, (k - 2.5) * SR * 1.98), 0.82, 0.79, 0.72));
+    gs.push(paint(new THREE.BoxGeometry(SR * 2.6, 3.4, SR * 12.2).translate(0, SH + 1.7, 0), 0.76, 0.73, 0.67));               // gallery over the silos
+    gs.push(paint(new THREE.BoxGeometry(7.5, SH + 13, 8).translate(0, (SH + 13) / 2, -SR * 6.6 - 4), 0.80, 0.77, 0.70));       // headhouse
+    gs.push(paint(new THREE.BoxGeometry(5, 5, 6).translate(0, 2.5, SR * 6.4 + 3), 0.70, 0.67, 0.62));
+    put(mergeGeometries(gs.map((g) => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv'); return q; })), mat, ge[0], ge[1], ge[2]);
+    solid(ge[0], ge[1], Math.abs(Math.sin(ge[2])) > 0.7 ? 30 : 8, 17, Math.abs(Math.sin(ge[2])) > 0.7 ? 8 : 30);
+    city.context.push([ge[0], ge[1], 34, 34]);
+    city.landmarks.elevator = { x: ge[0], z: ge[1] };
+  }
+}
+
 export function buildCity(scene, map, renderer, onStatus) {
   prepare(map);
   findIntersections();
@@ -1044,8 +1161,10 @@ export function buildCity(scene, map, renderer, onStatus) {
   onStatus('Raising ' + city.blds.length + ' buildings…');
   buildBuildings(scene);
   buildContext();
+  buildSkylineMarks(scene);
   finishGlass(scene);
   city.parking = map.parking;
   city.treesHint = map.trees;
   city.source = map.source;
+  G.city = city;
 }

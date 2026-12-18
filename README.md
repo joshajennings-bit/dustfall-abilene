@@ -72,6 +72,16 @@ glass in its frame and still opens onto its room until the wall itself goes.
 Every storey also has real partitions and a few desks, cabinets and counters riding on its slab, so a floor that is
 blown open shows rooms, and the furniture goes down with the floor.
 
+Around the edges of the picture: the ground darkens softly at the foot of every building, awnings carry scalloped
+valances, each storefront bay has its own name with a room fitted out for that trade, the blades on the signal arms
+name the cross street, kerb bays downtown are filled with parked cars, and the streets cross the railway on timber
+grade crossings. Beyond the destructible core stand a water tower with the town's name on the tank and a concrete
+grain elevator beside the tracks, with flat-topped mesas along the horizon.
+
+The ground collider is a grid of 100 m slabs, not one huge box: against a shape kilometres across, the collision
+maths loses enough precision that the walking controller sees a wall where there is none. The controller also
+retakes a step whenever the only thing it reports in the way is the floor underfoot.
+
 ## Building
 
 ```bash

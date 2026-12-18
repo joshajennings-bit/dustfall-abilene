@@ -32,6 +32,11 @@ vec3 skyCol(vec3 d){
   c+=S3(1.0,0.74,0.44)*(pow(sd,6.)*0.46+pow(sd,2.)*0.10)*(1.-0.8*t);
   c+=S3(1.0,0.82,0.55)*pow(sd,48.)*0.9;
   c=mix(c,uHaze,smoothstep(0.16,0.0,d.y));
+  // far mesas along the horizon: flat tops, a shade bluer and darker than the haze
+  float az=atan(d.x,d.z);
+  float mm=sin(az*2.3+0.7)*0.5+sin(az*5.1+2.0)*0.3+sin(az*11.7)*0.2;
+  float ridge=0.004+0.013*smoothstep(-0.1,0.35,mm)+0.0025*sin(az*37.)+0.001*sin(az*113.);
+  c=mix(c,uHaze*vec3(0.70,0.74,0.82),smoothstep(ridge+0.0012,ridge-0.0012,d.y)*0.8*step(-0.02,d.y));
   return c;
 }
 `;

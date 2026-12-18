@@ -65,10 +65,24 @@ export function updatePlayer(dt) {
   if (p.grounded && k.Space) { p.vel.y = 7.2; p.grounded = false; }
   const d = { x: p.vel.x * dt, y: p.vel.y * dt, z: p.vel.z * dt };
   cc.computeColliderMovement(collider, d, undefined, GRP_PLAYER);
-  const m = cc.computedMovement();
+  let m = cc.computedMovement();
+  let onGround = cc.computedGrounded();
+  // The controller now and then reports the flat ground underfoot as an obstacle and returns no movement at all,
+  // which stops a walking player dead. When the only contacts are floor-like, take the step again without the
+  // downward push: nothing is actually in the way.
+  if ((d.x !== 0 || d.z !== 0) && Math.hypot(m.x - d.x, m.z - d.z) > 0.5 * Math.hypot(d.x, d.z) && d.y <= 0) {
+    let floorOnly = cc.numComputedCollisions() > 0;
+    for (let i = 0; i < cc.numComputedCollisions(); i++) if (cc.computedCollision(i).normal1.y < 0.7) { floorOnly = false; break; }
+    if (floorOnly) {
+      const d2 = { x: d.x, y: 0.004, z: d.z };
+      cc.computeColliderMovement(collider, d2, undefined, GRP_PLAYER);
+      const m2 = cc.computedMovement();
+      if (Math.hypot(m2.x, m2.z) > Math.hypot(m.x, m.z)) { m = { x: m2.x, y: 0, z: m2.z }; d.x = d2.x; d.z = d2.z; d.y = 0; onGround = true; }
+    }
+  }
   p.pos.x += m.x; p.pos.y += m.y; p.pos.z += m.z;
   const was = p.grounded;
-  p.grounded = cc.computedGrounded();
+  p.grounded = onGround;
   if (p.grounded && p.vel.y < 0) { if (!was && p.vel.y < -9) G.shake += 0.25; p.vel.y = -1; }
   if (p.vel.y > 0 && m.y < d.y * 0.5) p.vel.y = 0;
   if (Math.abs(m.x - d.x) > 1e-4) p.vel.x = m.x / dt;
