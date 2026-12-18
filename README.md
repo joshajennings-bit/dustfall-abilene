@@ -78,6 +78,12 @@ name the cross street, kerb bays downtown are filled with parked cars, and the s
 grade crossings. Beyond the destructible core stand a water tower with the town's name on the tank and a concrete
 grain elevator beside the tracks, with flat-topped mesas along the horizon.
 
+The streets carry manhole lids, kerb drains and worn lanes, and along the kerbs stand parking meters, litter bins,
+benches and fire hydrants, all of which a blast throws loose (a sheared hydrant runs for a while). Blind brick side
+walls carry faded painted wall signs. Past the mapped streets the town carries on to the haze as a grid of
+residential blocks with houses and yard trees: scenery only, with no physics. Collapsed buildings leave heaps of
+broken masonry in their footprint.
+
 The ground collider is a grid of 100 m slabs, not one huge box: against a shape kilometres across, the collision
 maths loses enough precision that the walking controller sees a wall where there is none. The controller also
 retakes a step whenever the only thing it reports in the way is the floor underfoot.

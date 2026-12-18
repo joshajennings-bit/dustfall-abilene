@@ -96,8 +96,8 @@ export function makeSky() {
           float cov=base+0.20*(det-0.5);
           float cl=smoothstep(0.56,0.72,cov)*smoothstep(0.02,0.18,d.y);
           float thick=smoothstep(0.62,0.86,cov);
-          vec3 lit=mix(S3(1.0,0.91,0.78),S3(1.0,0.68,0.42),pow(sd,2.0));
-          vec3 under=mix(S3(0.70,0.66,0.70),S3(0.86,0.58,0.44),pow(sd,2.0));
+          vec3 lit=mix(S3(1.0,0.87,0.70),S3(1.0,0.68,0.42),pow(sd,2.0));
+          vec3 under=mix(S3(0.72,0.62,0.66),S3(0.86,0.58,0.44),pow(sd,2.0));
           c=mix(c,mix(lit,under,thick*0.65),cl*0.72);
         }
         c+=vec3(1.0,0.90,0.72)*smoothstep(0.99935,0.9998,sd)*26.0;
@@ -337,7 +337,7 @@ export function makeGlassMaterial() {
         }
         vec3 refl=envRefl(R);
         refl=min(refl,vec3(0.62,0.58,0.52));                   // the sun's halo must not blank a whole pane
-        float fres=mix(type>0.5&&type<1.5?0.17:0.12,1.0,pow(1.-max(dot(Nw,V),0.),4.));
+        float fres=mix(type>0.5&&type<1.5?0.18:0.27,1.0,pow(1.-max(dot(Nw,V),0.),4.));   // upper sashes mirror the sky; shop windows stay clear enough to see in
         float shard=1.;
         if(broken>0.5){
           // blown out: teeth of glass left round the frame, the room behind dark and dusty
@@ -414,6 +414,7 @@ export function makeVehicleMaterial() {
         '#include <common>',
         '#include <common>\n' + NOISE + VARY + /* glsl */ `
         vec3 sEmis; float sRough; float sGloss;
+        const float PLATE_GLYPH[26]=float[26](31599.,11415.,29671.,29647.,23497.,31183.,31215.,29330.,31727.,31695.,11245.,27566.,14627.,27502.,31143.,31140.,23533.,4714.,23861.,18727.,31597.,27556.,27573.,14478.,29842.,23213.);   // 0-9 then sixteen letters, fifteen bits each, top row first
         float vbox(vec2 p,vec2 c,vec2 h,float e){ vec2 d=abs(p-c)-h; return 1.-smoothstep(-e,e,max(d.x,d.y)); }
         // what the paint and glass mirror: sky overhead, a soft band of facades above the horizon, the street below
         vec3 vehEnv(vec3 R){
@@ -481,10 +482,14 @@ export function makeVehicleMaterial() {
             // number plates front and back: a pale plate with a row of dark characters
             float py=yT-(kind==1?0.34:0.21);
             if(y1>y0+0.03){ float fp=vbox(vec2(ax,vOp.y),vec2(0.,(y0+y1)*0.5),vec2(0.26,0.075),e)*nose; if(fp>plate){ plate=fp; py=(y0+y1)*0.5; } }
-            // seven characters, each a 3x5 block glyph picked by a hash; they blur to grey with distance
-            float pu=(vOp.x+0.21)/0.42*7., pw=fwidth(pu), pv=(vOp.y-py+0.042)/0.084*5.;
-            vec2 gc=vec2(floor((fract(pu)-0.2)/0.2),floor(pv));
-            float on=step(0.38,fract(sin(dot(vec3(floor(pu),gc)+vDmg.z*7.,vec3(12.9898,78.233,37.719)))*43758.5453));
+            // three letters and four digits in a 3x5 dot font, read left to right from outside at either end; they blur
+            // to a grey bar with distance
+            float pxs=fz<rz?vOp.x:-vOp.x;
+            float pu=(pxs+0.21)/0.42*7., pw=fwidth(pu), pv=(vOp.y-py+0.042)/0.084*5.;
+            float slot=floor(pu), gcol=floor((fract(pu)-0.2)/0.2), grow=4.-floor(pv);
+            float pick=fract(sin(dot(vec2(slot,vDmg.z*91.7),vec2(12.9898,78.233)))*43758.5453);
+            int gi=slot<2.5?10+int(pick*15.99):int(pick*9.99);
+            float on=mod(floor(PLATE_GLYPH[gi]/exp2(14.-(grow*3.+clamp(gcol,0.,2.)))),2.);
             float ch=on*step(0.2,fract(pu))*step(fract(pu),0.8)*step(0.,pu)*step(pu,7.)*step(0.,pv)*step(pv,5.);
             ch=mix(ch,0.3*step(0.,pu)*step(pu,7.)*step(0.,pv)*step(pv,5.),smoothstep(0.08,0.25,pw));
             vec3 plc=mix(S3(0.84,0.84,0.80),S3(0.10,0.11,0.16),ch);

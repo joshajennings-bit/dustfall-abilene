@@ -239,12 +239,12 @@ function buildRails(scene) {
   const deck = (ax, az, ex, ez, nx, nz, t0, t1) => {
     [pos, colr, idx] = deckBuf;
     const p = (t, o, y) => [ax + ex * t + nx * o, y, az + ez * t + nz * o];
-    const H = 0.277, asph = lin(0.25, 0.25, 0.25), edge = lin(0.17, 0.16, 0.15);
+    const H = 0.277, asph = lin(0.37, 0.37, 0.375), edge = lin(0.21, 0.20, 0.19);   // the ramps match the street's asphalt
     pushQuad(p(t0, -3.1, 0.01), p(t0, -1.3, H), p(t1, -1.3, H), p(t1, -3.1, 0.01), asph);
     pushQuad(p(t0, 1.3, H), p(t0, 3.1, 0.01), p(t1, 3.1, 0.01), p(t1, 1.3, H), asph);
     for (let k = 0; k < 10; k++) {
       const o0 = -1.3 + k * 0.26, o1 = o0 + 0.245, j = 0.8 + DR() * 0.4;
-      pushQuad(p(t0, o0, H), p(t0, o1, H), p(t1, o1, H), p(t1, o0, H), lin(0.30 * j, 0.22 * j, 0.16 * j));
+      pushQuad(p(t0, o0, H), p(t0, o1, H), p(t1, o1, H), p(t1, o0, H), lin(0.37 * j, 0.29 * j, 0.22 * j));
     }
     pushQuad(p(t0, -1.3, H - 0.012), p(t0, 1.3, H - 0.012), p(t1, 1.3, H - 0.012), p(t1, -1.3, H - 0.012), edge);   // dark gaps between the planks
     for (const t of [t0, t1]) pushQuad(p(t, -3.1, 0.0), p(t, -1.3, H), p(t, 1.3, H), p(t, 3.1, 0.0), edge);
@@ -1058,7 +1058,7 @@ function makeSignTexture() {
   const top = 70, cell = (1024 - 2 * top) / word.length;
   for (let i = 0; i < word.length; i++) c.fillText(word[i], 128, top + cell * (i + 0.5));
   c.font = '900 66px "Arial Black", Impact, Arial, sans-serif';
-  c.fillText('NOW SHOWING \u2605 GIANT \u2605', 256 + 384, 1024 - 64);
+  { const t = 'NOW SHOWING \u2605 GIANT \u2605', k = Math.min(1, 720 / c.measureText(t).width); c.save(); c.translate(256 + 384, 1024 - 64); c.scale(k, 1); c.fillText(t, 0, 0); c.restore(); }   // squeezed to its own strip: it used to spill a letter into the blade sign's column
   // fourteen storefront signboard rows (768 x 64 px each) to the right of the blade sign
   const shops = ['ABILENE DRUG CO.', 'WESTERN WEAR', 'CYPRESS ST. CAFE', 'HARDWARE & FEED', 'BOOTS & SADDLES', 'FRONTIER BANK', 'DRY GOODS', 'LONE STAR BAKERY', 'BARBER SHOP', 'T&P LUNCH ROOM', 'MERCANTILE CO.', 'FURNITURE', 'PINE ST. RECORDS', 'JEWELERS'];
   for (let r = 0; r < shops.length; r++) {
@@ -1223,6 +1223,80 @@ function buildContext() {
   city.contextCount = n;
 }
 
+// ---------------------------------------------------------------------------------------------------
+// The rest of town: blocks of small houses and yard trees out into the haze, so downtown does not stand on empty
+// prairie. Scenery only, with no physics and no shadows, split into sectors so whatever is behind the camera is
+// skipped. The ground shader draws the matching grid of residential streets (96 m by 64 m blocks).
+// ---------------------------------------------------------------------------------------------------
+function buildSprawl(scene) {
+  const R = rng(7331);
+  const BX = 96, BZ = 64, R0 = 480, R1 = 1500, SECT = 8;
+  const houses = Array.from({ length: SECT }, () => []), trees = Array.from({ length: SECT }, () => []);
+  const WALLS = [[0.86, 0.84, 0.78], [0.80, 0.74, 0.62], [0.70, 0.76, 0.74], [0.78, 0.70, 0.60], [0.62, 0.40, 0.30], [0.84, 0.80, 0.66], [0.66, 0.70, 0.62], [0.74, 0.76, 0.80]];
+  const ROOFS = [[0.30, 0.29, 0.28], [0.36, 0.28, 0.22], [0.24, 0.26, 0.28], [0.42, 0.24, 0.18], [0.34, 0.33, 0.30]];
+  const free = (x, z, m) => !onRoad(x, z, m) && !onRail(x, z, m + 4) && !inContext(x, z, m);
+  const sect = (x, z) => Math.min(SECT - 1, Math.floor(((Math.atan2(z, x) + Math.PI) / (2 * Math.PI)) * SECT));
+  for (let bx = -16; bx <= 16; bx++) for (let bz = -24; bz <= 24; bz++) {
+    const cx = bx * BX, cz = bz * BZ, dc = Math.hypot(cx, cz);
+    if (dc < R0 - 50 || dc > R1 || R() < 0.06) continue;   // now and then a block is left open
+    for (const row of [-1, 1]) for (let k = 0; k < 6; k++) {
+      const x = cx + (k - 2.5) * 14.2 + (R() - 0.5) * 2, z = cz + row * (15.5 + (R() - 0.5) * 3);
+      const w = 8 + R() * 4, dp = 8.5 + R() * 4.5, h = 2.9 + R() * 0.8 + (R() < 0.1 ? 2.8 : 0);
+      const turn = R() < 0.35, wc = WALLS[Math.floor(R() * WALLS.length)], rc = ROOFS[Math.floor(R() * ROOFS.length)], j = 0.85 + R() * 0.3;
+      const nt = Math.floor(R() * 2.6), tr = [R(), R(), R(), R(), R(), R()];
+      const d = Math.hypot(x, z);
+      if (R() < 0.14 || d < R0 || d > R1 || !free(x, z, 7)) continue;
+      houses[sect(x, z)].push(x, z, turn ? 1 : 0, w, h, dp, wc[0] * j, wc[1] * j, wc[2] * j, rc[0], rc[1], rc[2]);
+      if (d < 1150) for (let t = 0; t < nt; t++) {
+        const tx = x + (tr[t * 3] - 0.5) * 13, tz = z - row * (6.5 + tr[t * 3 + 1] * 6);
+        if (free(tx, tz, 3)) trees[sect(tx, tz)].push(tx, tz, 2.3 + tr[t * 3 + 2] * 2.6, 0.75 + tr[t * 3] * 0.5);
+      }
+    }
+  }
+  const wallGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  // gable roof over the unit box, ridge along x, with a little overhang
+  const A = 0.56, B = 0.57, Y0 = 0.98, Y1 = 1.46;
+  const rv = [-A, Y0, B, A, Y0, B, A, Y1, 0, -A, Y0, B, A, Y1, 0, -A, Y1, 0, A, Y0, -B, -A, Y0, -B, -A, Y1, 0, A, Y0, -B, -A, Y1, 0, A, Y1, 0, A, Y0, B, A, Y0, -B, A, Y1, 0, -A, Y0, -B, -A, Y0, B, -A, Y1, 0];
+  const roofGeo = new THREE.BufferGeometry();
+  roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(rv, 3));
+  roofGeo.computeVertexNormals();
+  const treeGeo = new THREE.IcosahedronGeometry(1, 0).scale(1, 0.8, 1);
+  const hm = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), rm = new THREE.MeshStandardMaterial({ roughness: 0.85, flatShading: true }), tmat = new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true });
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c3 = new THREE.Color(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+  const mk = (geo, mat, n) => { const im = new THREE.InstancedMesh(geo, mat, n); im.castShadow = false; im.receiveShadow = false; im.matrixAutoUpdate = false; return im; };
+  let nh = 0, ntr = 0;
+  for (let s = 0; s < SECT; s++) {
+    const H = houses[s], n = H.length / 12;
+    if (n) {
+      const wi = mk(wallGeo, hm, n), ri = mk(roofGeo, rm, n);
+      for (let i = 0; i < n; i++) {
+        const o = i * 12;
+        q.setFromAxisAngle(up, H[o + 2] ? Math.PI / 2 : 0);
+        m4.compose(pos.set(H[o], 0, H[o + 1]), q, scl.set(H[o + 3], H[o + 4], H[o + 5]));
+        wi.setMatrixAt(i, m4); ri.setMatrixAt(i, m4);
+        wi.setColorAt(i, c3.setRGB(H[o + 6], H[o + 7], H[o + 8], THREE.SRGBColorSpace));
+        ri.setColorAt(i, c3.setRGB(H[o + 9], H[o + 10], H[o + 11], THREE.SRGBColorSpace));
+      }
+      wi.computeBoundingSphere(); ri.computeBoundingSphere();
+      scene.add(wi, ri); nh += n;
+    }
+    const Tn = trees[s], tn = Tn.length / 4;
+    if (tn) {
+      const ti = mk(treeGeo, tmat, tn);
+      q.identity();
+      for (let i = 0; i < tn; i++) {
+        const o = i * 4, r = Tn[o + 2], k = Tn[o + 3];
+        m4.compose(pos.set(Tn[o], r * 0.8 + 1.0, Tn[o + 1]), q.setFromAxisAngle(up, i * 1.7), scl.set(r, r, r));
+        ti.setMatrixAt(i, m4);
+        ti.setColorAt(i, c3.setRGB(0.26 * k, 0.33 * k, 0.16 * k, THREE.SRGBColorSpace));
+      }
+      ti.computeBoundingSphere();
+      scene.add(ti); ntr += tn;
+    }
+  }
+  city.sprawl = { houses: nh, trees: ntr };
+}
+
 // Things a West Texas rail town has on its skyline, beyond the destructible core: a water tower with the town's name
 // on the tank and a concrete grain elevator beside the tracks. Static scenery with one box collider each.
 function buildSkylineMarks(scene) {
@@ -1311,6 +1385,7 @@ export function buildCity(scene, map, renderer, onStatus) {
   buildBuildings(scene);
   buildContext();
   buildSkylineMarks(scene);
+  buildSprawl(scene);
   finishGlass(scene);
   city.parking = map.parking;
   city.treesHint = map.trees;

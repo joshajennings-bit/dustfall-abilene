@@ -25,9 +25,9 @@ uniform vec3 uSunDir;
 uniform vec3 uHaze;
 vec3 skyCol(vec3 d){
   float t=clamp(d.y,0.,1.);
-  vec3 zen=S3(0.30,0.40,0.57), mid=S3(0.60,0.65,0.70), hor=S3(1.0,0.80,0.56);
-  vec3 c=mix(hor,mid,smoothstep(0.0,0.24,t));
-  c=mix(c,zen,smoothstep(0.14,0.8,t));
+  vec3 zen=S3(0.34,0.42,0.56), mid=S3(0.70,0.68,0.66), hor=S3(1.0,0.79,0.55);
+  vec3 c=mix(hor,mid,smoothstep(0.0,0.30,t));
+  c=mix(c,zen,smoothstep(0.16,0.85,t));
   float sd=max(dot(d,uSunDir),0.);
   c+=S3(1.0,0.74,0.44)*(pow(sd,6.)*0.46+pow(sd,2.)*0.10)*(1.-0.8*t);
   c+=S3(1.0,0.82,0.55)*pow(sd,48.)*0.9;
@@ -70,7 +70,7 @@ attribute vec4 aInfo;   // kind, style, flags, seed
 attribute vec4 aUV;     // u offset along wall, base height, damage, spare
 attribute vec4 aWin;    // window: centre u, sill v, half width, height (panel-local metres)
 attribute vec3 aTint;
-varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
+varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; flat varying vec4 vInfo; flat varying vec4 vUVo; flat varying vec4 vWin; flat varying vec3 vTint; varying vec3 vCamL;
 float segHash(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 `;
 export const SEG_VERT = /* glsl */ `
@@ -90,7 +90,7 @@ export const SEG_VERT = /* glsl */ `
 `;
 
 export const SEG_FRAG_PARS = /* glsl */ `
-varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
+varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; flat varying vec4 vInfo; flat varying vec4 vUVo; flat varying vec4 vWin; flat varying vec3 vTint; varying vec3 vCamL;
 uniform float uTime;
 uniform sampler2D uSignTex;
 uniform sampler2D uGhostTex;
@@ -126,12 +126,16 @@ vec3 brickTex(vec2 p,vec3 base,float seed,float dt,out float h){
 vec3 limestone(vec2 p,float seed){
   float n=fbm(p*1.7+seed*9.);
   vec3 c=mix(S3(0.69,0.64,0.54),S3(0.86,0.81,0.70),n);
+  // up close the stone shows its grain and a scatter of small pits; both fade out before they can shimmer
+  float fine=detN(p,110.);
+  c*=1.+0.10*(vnoise(p*110.)-0.5)*fine-0.16*smoothstep(0.80,0.92,vnoise(p*61.+seed*3.))*detN(p,61.);
   return c*(0.92+0.12*vnoise(p*26.));
 }
 vec3 concreteTex(vec2 p){
   float n=fbm(p*1.3);
   vec3 c=mix(S3(0.50,0.49,0.46),S3(0.68,0.66,0.61),n);
   c*=0.9+0.16*vnoise(p*40.);
+  c*=1.+0.12*(vnoise(p*130.)-0.5)*detN(p,130.)-0.14*smoothstep(0.82,0.93,vnoise(p*71.))*detN(p,71.);   // fine grit and air holes, close up only
   return c;
 }
 vec3 accentCol(float s){
@@ -207,7 +211,7 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
       if(sv<0.24){ tA=S3(0.19,0.30,0.27); tB=S3(0.35,0.48,0.42); mC=S3(0.62,0.66,0.52); }
       else if(sv<0.44){ tA=S3(0.52,0.47,0.39); tB=S3(0.72,0.67,0.56); mC=S3(0.58,0.52,0.42); }
       else if(sv<0.58){ tA=S3(0.15,0.14,0.14); tB=S3(0.30,0.27,0.24); mC=S3(0.62,0.50,0.30); }
-      vec3 tc=mix(tA,tB,smoothstep(0.25,0.75,ch));
+      vec3 tc=mix(mix(tA,tB,0.45),tB,smoothstep(0.15,0.85,ch));   // a shallow moulded chevron, not a painted zigzag
       tc*=0.88+0.2*vnoise(uv*30.);
       float med=smoothstep(0.24,0.20,length(vec2(ax,uv.y-yb*0.5)))*step(0.35,fract(seed*7.9));
       tc=mix(tc,mC,med*0.8);
@@ -284,7 +288,7 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
       col=mix(col,trim*1.06,key); bump+=0.03*key;
       if(style==3){ float wt=step(uv.y,yb-0.15)*step(yb-0.32,uv.y); col=mix(col,trim,wt); bump+=0.02*wt; }
     }
-    if(belt){ float bl=step(uv.y,0.2); col=mix(col,trim,bl); bump+=0.022*bl; }
+    if(belt&&!party){ float bl=step(uv.y,0.2); col=mix(col,trim,bl); bump+=0.022*bl; }   // blind walls are plain brick: the stone belt stops at the corner
     if(style==3&&groundF){ float wt=step(uv.y,0.75); col=mix(col,trim*0.92,wt); bump+=0.02*wt; }
     if(store){
       // cast-iron storefront: piers, bulkhead, signboard fascia with lettering
@@ -427,6 +431,12 @@ void segSurface(){
         float seam=smoothstep(0.03,0.0,abs(fract(wp.x/3.1)-0.5)*3.1-0.02);
         c=mix(c,c*0.55,seam*0.7);
         float ptch=smoothstep(0.62,0.66,fbm(wp*0.16+seed*31.)); c=mix(c,S3(0.22,0.21,0.21),ptch*0.6);
+        // end laps of the roll roofing, staggered from strip to strip, and tar daubed along the worst seams
+        float lap=smoothstep(0.03,0.0,abs(fract(wp.y/9.3+hash11(floor(wp.x/3.1))*0.7)-0.5)*9.3-0.02); c=mix(c,c*0.55,lap*0.6);
+        float tar=smoothstep(0.55,0.75,vnoise(wp*vec2(0.6,0.25)+seed*5.))*smoothstep(0.20,0.0,abs(fract(wp.x/3.1)-0.5)*3.1); c=mix(c,S3(0.10,0.10,0.11),tar*0.6);
+        // where the deck sags rain stands and dries: a paler silted floor inside a dark tide line
+        float pd=fbm(wp*0.11+seed*13.);
+        c=mix(c,c*1.16+0.012,smoothstep(0.60,0.66,pd)*0.55); c*=1.-0.32*smoothstep(0.030,0.0,abs(pd-0.615));
         sAlbedo=c; sRough=0.95; sBump=0.003*vnoise(wp*7.);
       } else {
         float pk=fract(wp.x/0.14); vec3 c=mix(S3(0.40,0.28,0.17),S3(0.52,0.38,0.24),hash11(floor(wp.x/0.14)+seed*50.));
@@ -709,12 +719,22 @@ void groundSurface(){
   asph=mix(asph,asph*0.80,ptch);
   asph=mix(asph,S3(0.13,0.13,0.13),pch*(1.-smoothstep(0.02,0.045+pw,abs(pd)))*0.22*near);
   float oil=smoothstep(0.72,0.9,fbm(p*0.6+41.)); asph*=1.-0.22*oil;
-  col=mix(col,asph,road); bump=mix(bump,0.004*an*near,road); rough=mix(rough,0.86-0.25*oil-0.35*seal*near,road);
+  col=mix(col,asph,road); bump=mix(bump,0.004*an*near,road); rough=mix(rough,0.74-0.22*oil-0.30*seal*near,road);   // worn smooth enough to take a sheen towards the low sun
   // kerb stone along the sidewalk edge + shadowed gutter
   float kerb=smoothstep(0.30,0.42,m.g)*(1.-smoothstep(0.58,0.72,m.g))*smoothstep(0.15,0.4,m.r+m.g);
   col=mix(col,S3(0.80,0.77,0.70)*(0.9+0.1*vnoise(p*9.)),kerb*0.85);
   float gut=smoothstep(0.10,0.24,m.g)*(1.-smoothstep(0.28,0.38,m.g))*step(0.3,m.r);
   col*=1.-0.45*gut;
+  // beyond the mapped streets the town carries on as a plain grid of residential blocks (src/city.js stands the
+  // houses on it); the lines are box-filtered so they settle to an even tone in the distance instead of shimmering
+  float rd=length(p);
+  if(rd>440.){
+    vec2 gd=vec2(abs(mod(p.x,96.)-48.),abs(mod(p.y,64.)-32.)), gw=fwidth(p);
+    float sx=clamp((3.4-gd.x)/max(gw.x,0.01)+0.5,0.,1.); sx=mix(sx,0.071,smoothstep(0.25,0.9,gw.x/96.));
+    float sz=clamp((3.4-gd.y)/max(gw.y,0.01)+0.5,0.,1.); sz=mix(sz,0.106,smoothstep(0.25,0.9,gw.y/64.));
+    float rs=max(sx,sz)*smoothstep(440.,540.,rd)*(1.-smoothstep(0.05,0.3,m.r+m.g+m.b));
+    col=mix(col,S3(0.42,0.42,0.42)*(0.85+0.3*fbm(p*0.05)),rs); rough=mix(rough,0.9,rs);
+  }
   // contact shade at the foot of the buildings
   vec2 ouv=p/(2.*uOccExt)+0.5;
   if(ouv.x>0.&&ouv.x<1.&&ouv.y>0.&&ouv.y<1.){ float oc=smoothstep(0.1,0.94,texture2D(uOcc,ouv).r); col*=1.-0.5*oc*sqrt(oc); }

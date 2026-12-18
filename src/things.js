@@ -408,8 +408,61 @@ function signalLightMaterial() {
   mat.customProgramCacheKey = () => 'siglight';
   return mat;
 }
-const PK = { LAMP: 0, SIGNAL: 1, TREE: 2 };
-const PDIM = [{ h: 4.8, r: 0.16 }, { h: 6.2, r: 0.14 }, { h: 4.6, r: 0.22 }];
+const PK = { LAMP: 0, SIGNAL: 1, TREE: 2, HYDRANT: 3, METER: 4, BIN: 5, BENCH: 6 };
+// h: height, r: half width (and half depth unless rz says otherwise) of the box that stands in for it in the physics
+const PDIM = [{ h: 4.8, r: 0.16 }, { h: 6.2, r: 0.14 }, { h: 4.6, r: 0.22 }, { h: 0.74, r: 0.17 }, { h: 1.42, r: 0.1 }, { h: 0.98, r: 0.27 }, { h: 0.86, r: 0.86, rz: 0.3 }];
+
+// ---- small street furniture: each stands on y = 0 and is coloured per vertex ----
+function hydrantGeo() {
+  const red = [0.66, 0.11, 0.08], cap = [0.72, 0.72, 0.68];
+  const body = new THREE.LatheGeometry([[0.15, 0], [0.15, 0.04], [0.105, 0.06], [0.105, 0.42], [0.13, 0.44], [0.13, 0.48], [0.105, 0.5], [0.09, 0.6], [0.05, 0.67], [0, 0.69]].map((q) => new THREE.Vector2(q[0], q[1])), 12);
+  const nut = new THREE.CylinderGeometry(0.03, 0.03, 0.07, 5).translate(0, 0.71, 0);
+  const side = (sx) => new THREE.CylinderGeometry(0.048, 0.048, 0.09, 8).rotateZ(Math.PI / 2).translate(sx * 0.14, 0.33, 0);
+  const front = new THREE.CylinderGeometry(0.066, 0.066, 0.09, 10).rotateX(Math.PI / 2).translate(0, 0.3, 0.14);
+  return mergeGeometries([colorize(body, ...red, 0.1), colorize(nut, ...cap), colorize(side(1), ...cap, 0.1), colorize(side(-1), ...cap, 0.1), colorize(front, ...cap, 0.1)]);
+}
+function meterGeo() {
+  const steel = [0.42, 0.43, 0.44], dark = [0.13, 0.14, 0.15];
+  const post = new THREE.CylinderGeometry(0.028, 0.032, 1.06, 6, 1, true).translate(0, 0.53, 0);
+  const foot = new THREE.CylinderGeometry(0.06, 0.075, 0.05, 6).translate(0, 0.025, 0);
+  const yoke = new THREE.BoxGeometry(0.3, 0.05, 0.06).translate(0, 1.07, 0);
+  const gs = [colorize(post, ...steel, 0.08), colorize(foot, ...steel), colorize(yoke, ...steel)];
+  for (const sx of [-1, 1]) {
+    const head = new THREE.CapsuleGeometry(0.068, 0.15, 2, 7).scale(1, 1, 0.72).translate(sx * 0.105, 1.24, 0);
+    const win = new THREE.BoxGeometry(0.085, 0.06, 0.012).translate(sx * 0.105, 1.3, 0.05);
+    const slot = new THREE.BoxGeometry(0.05, 0.035, 0.012).translate(sx * 0.105, 1.2, 0.05);
+    gs.push(colorize(head, ...steel, 0.06), colorize(win, 0.72, 0.74, 0.66), colorize(slot, ...dark));
+  }
+  return mergeGeometries(gs);
+}
+function binGeo() {
+  const green = [0.12, 0.22, 0.17], rim = [0.2, 0.2, 0.2];
+  const gs = [];
+  // a ring of flat iron slats round a liner, a rolled rim and a domed hood with an opening
+  const N = 12;
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * 6.283;
+    gs.push(colorize(new THREE.BoxGeometry(0.094, 0.74, 0.012).translate(0, 0.43, 0.255).rotateY(a), ...green, 0.12));
+  }
+  gs.push(colorize(new THREE.CylinderGeometry(0.235, 0.215, 0.72, 10, 1, true).translate(0, 0.43, 0), 0.07, 0.075, 0.075));
+  gs.push(colorize(new THREE.TorusGeometry(0.257, 0.022, 4, 12).rotateX(Math.PI / 2).translate(0, 0.8, 0), ...rim));
+  gs.push(colorize(new THREE.TorusGeometry(0.25, 0.02, 4, 12).rotateX(Math.PI / 2).translate(0, 0.07, 0), ...rim));
+  gs.push(colorize(new THREE.SphereGeometry(0.255, 10, 4, 0, 6.283, 0, 1.1).scale(1, 0.62, 1).translate(0, 0.82, 0), ...green, 0.06));
+  return mergeGeometries(gs.map((g) => (g.index ? g.toNonIndexed() : g)));
+}
+function benchGeo() {
+  const iron = [0.10, 0.11, 0.11], wood = [0.42, 0.27, 0.15];
+  const gs = [];
+  for (const sx of [-0.78, 0.78]) {
+    gs.push(colorize(new THREE.BoxGeometry(0.05, 0.44, 0.05).translate(sx, 0.22, 0.2), ...iron));
+    gs.push(colorize(new THREE.BoxGeometry(0.05, 0.84, 0.05).rotateX(-0.2).translate(sx, 0.42, -0.19), ...iron));
+    gs.push(colorize(new THREE.BoxGeometry(0.05, 0.04, 0.5).translate(sx, 0.42, 0), ...iron));
+    gs.push(colorize(new THREE.BoxGeometry(0.05, 0.035, 0.46).translate(sx, 0.63, 0.02), ...iron));   // arm rest
+  }
+  for (let k = 0; k < 5; k++) gs.push(colorize(new THREE.BoxGeometry(1.66, 0.028, 0.078).translate(0, 0.455, -0.17 + k * 0.092), ...wood, 0.25));
+  for (let k = 0; k < 3; k++) gs.push(colorize(new THREE.BoxGeometry(1.66, 0.085, 0.026).rotateX(-0.2).translate(0, 0.57 + k * 0.105, -0.235 - k * 0.021), ...wood, 0.25));
+  return mergeGeometries(gs);
+}
 
 function propMatrix(p) {
   const d = PDIM[p.kind];
@@ -421,6 +474,7 @@ function propMatrix(p) {
   const set = (im, zero) => { if (zero) { const e = tm.elements; const sv = [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]]; for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) e[k] = 0; im.setMatrixAt(p.idx, tm); let n = 0; for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) e[k] = sv[n++]; } else im.setMatrixAt(p.idx, tm); im.instanceMatrix.needsUpdate = true; };
   if (p.kind === PK.LAMP) { set(PM.lamp, p.st === 2); set(PM.globe, p.st !== 0); }
   else if (p.kind === PK.SIGNAL) { set(PM.signal, p.st === 2); set(PM.sigLight, p.st !== 0); set(PM.sigName, p.st === 2); }
+  else if (p.kind >= PK.HYDRANT) set(PM.small[p.kind - PK.HYDRANT], p.st === 2);
   else tm.toArray(p.mat);                                  // trees are packed per frame by cullTrees
 }
 
@@ -501,6 +555,47 @@ export function buildProps(scene) {
   const tfilt = [];
   for (const t of trees) { if (tfilt.some((o) => Math.hypot(o.x - t.x, o.z - t.z) < 5) || lamps.some((o) => Math.hypot(o.x - t.x, o.z - t.z) < 2.5)) continue; tfilt.push(t); }
 
+  // small furniture along the downtown kerbs. Its own random stream, so adding to it never reshuffles the trees.
+  const R2 = rng(4242), small = [[], [], [], []];   // hydrants, meters, bins, benches
+  const clearOf = (x, z, d) => !tfilt.some((o) => Math.hypot(o.x - x, o.z - z) < d + 0.8) && !lamps.some((o) => Math.hypot(o.x - x, o.z - z) < d) && !signals.some((o) => Math.hypot(o.x - x, o.z - z) < d + 0.6) && !small.some((l) => l.some((o) => Math.hypot(o.x - x, o.z - z) < d));
+  for (const it of city.intersections) {
+    if (Math.hypot(it.x, it.z) > 400 || it.w1 < 9 || it.w2 < 9) continue;
+    const s1 = R2() < 0.5 ? -1 : 1, s2 = R2() < 0.5 ? -1 : 1;
+    const x = it.x + it.d1[0] * (it.w2 / 2 + 6.5) * s1 + it.d2[0] * (it.w1 / 2 + 0.6) * s2, z = it.z + it.d1[1] * (it.w2 / 2 + 6.5) * s1 + it.d2[1] * (it.w1 / 2 + 0.6) * s2;
+    if (okSpot(x, z, 0.3) && clearOf(x, z, 1.2)) small[0].push({ x, z, yaw: Math.atan2(-it.d2[0] * s2, -it.d2[1] * s2) });
+  }
+  for (const r of city.streets) {
+    if (r.w < 9) continue;
+    const fest = festive(r);
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i], b = r.pts[i + 1];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 12) continue;
+      const ex = (b[0] - a[0]) / L, ez = (b[1] - a[1]) / L;
+      for (const sd of [-1, 1]) {
+        const at = (t, o) => [a[0] + ex * t - ez * sd * o, a[1] + ez * t + ex * sd * o];
+        const faceStreet = Math.atan2(ez * sd, -ex * sd);   // local +z towards the carriageway
+        // a twin-headed meter on every other bay line where there is kerb parking
+        if (r.w >= 12) for (let t = 4 + 6.4; t < L - 4; t += 12.8) {
+          const [x, z] = at(t, r.w / 2 + 0.5);
+          if (Math.hypot(x, z) > 250 || nearIntersection(x, z, 15) || !okSpot(x, z, 0.2) || !clearOf(x, z, 0.9)) continue;
+          small[1].push({ x, z, yaw: Math.atan2(ex, ez) });
+        }
+        for (let t = 9 + R2() * 12; t < L - 9; t += 21 + R2() * 16) {
+          const q = R2();
+          if (q < 0.42) {
+            const [x, z] = at(t, r.w / 2 + 1.0);
+            if (Math.hypot(x, z) < 330 && !nearIntersection(x, z, 10) && okSpot(x, z, 0.4) && clearOf(x, z, 1.1)) small[2].push({ x, z, yaw: R2() * 6.283 });
+          } else if (q < (fest ? 0.9 : 0.62)) {
+            const [x, z] = at(t, r.w / 2 + 2.15);
+            const [bx, bz] = at(t, r.w / 2 + 2.9);
+            if (Math.hypot(x, z) < 330 && !nearIntersection(x, z, 12) && okSpot(x, z, 0.9) && okSpot(bx, bz, 0.1) && clearOf(x, z, 1.5)) small[3].push({ x, z, yaw: faceStreet });
+          }
+        }
+      }
+    }
+  }
+
   const mk = (geo, mat, n) => { const im = new THREE.InstancedMesh(geo, mat, Math.max(n, 1)); im.count = n; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; scene.add(im); return im; };
   PM.lamp = mk(lampGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }), lamps.length);
   PM.globe = mk(globeGeo(), new THREE.MeshBasicMaterial({ vertexColors: true }), lamps.length);
@@ -510,6 +605,9 @@ export function buildProps(scene) {
   PM.sigLight.castShadow = false;
   PM.sigName = mk(...signalNames(signals), signals.length);
   PM.sigName.castShadow = false;
+  const iron = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25 });
+  PM.small = [hydrantGeo(), meterGeo(), binGeo(), benchGeo()].map((geo, k) => mk(geo, k === 3 ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }) : iron, small[k].length));
+  PM.small[1].castShadow = false;   // a meter's shadow is a hairline: not worth a second pass over several hundred of them
   // two species; each tree picks one
   for (const t of tfilt) t.tv = R() < 0.58 ? 0 : 1;
   const fol = makeFoliageMaterial();
@@ -520,11 +618,12 @@ export function buildProps(scene) {
     const p = { i: props.length, kind, idx, tv: o.tv || 0, tint: o.tint, mat: kind === PK.TREE ? new Float32Array(16) : null, x: o.x, y: (d.h * s) / 2, z: o.z, s, q: new THREE.Quaternion().setFromAxisAngle(up, o.yaw || 0), st: 0, col: null, body: null, strands: null };
     props.push(p);
     propMatrix(p);
-    const col = G.world.createCollider(G.RAPIER.ColliderDesc.cuboid(d.r * s, (d.h * s) / 2, d.r * s).setTranslation(p.x, p.y, p.z).setCollisionGroups(GRP_WORLD));
+    const col = G.world.createCollider(G.RAPIER.ColliderDesc.cuboid(d.r * s, (d.h * s) / 2, (d.rz || d.r) * s).setTranslation(p.x, p.y, p.z).setRotation(p.q).setCollisionGroups(GRP_WORLD));
     p.col = col; G.collMap.set(col.handle, CODE_PROP + p.i);
     return p;
   };
   const lampProps = lamps.map((l, i) => addProp(PK.LAMP, l, i, 1));
+  small.forEach((l, k) => l.forEach((o, i) => { const p = addProp(PK.HYDRANT + k, o, i, 1); if (k === 2) { const j = 0.75 + R2() * 0.5; c3.setRGB(j, j, j); PM.small[2].setColorAt(i, c3); } return p; }));
   signals.forEach((s, i) => { addProp(PK.SIGNAL, s, i, 1); c3.setRGB(s.green ? 1 : 0, 0, 0); PM.sigLight.setColorAt(i, c3); });
   const tn = [0, 0];
   tfilt.forEach((t) => {
@@ -558,7 +657,14 @@ export function buildProps(scene) {
   });
   wireGeo = new THREE.BufferGeometry();
   wireGeo.setAttribute('position', new THREE.BufferAttribute(wp, 3));
-  const wires = new THREE.LineSegments(wireGeo, new THREE.LineBasicMaterial({ color: 0x15120f }));
+  // a wire is a few millimetres thick but a line is always a whole pixel wide, so it is thinned out with distance
+  // instead: close by it is solid, down the street it is a faint thread rather than a row of black dashes
+  const wmat = new THREE.LineBasicMaterial({ color: 0x15120f, transparent: true, depthWrite: false });
+  wmat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vWd;').replace('#include <project_vertex>', '#include <project_vertex>\nvWd=-mvPosition.z;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vWd;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a*=clamp(11./max(vWd,0.1),0.16,0.92);');
+  };
+  const wires = new THREE.LineSegments(wireGeo, wmat);
   wires.frustumCulled = false;
   scene.add(wires);
   strandsOf = BPS;
@@ -581,6 +687,7 @@ function dropStrand(si) {
 }
 
 let dynProps = 0;
+const geysers = [];
 export const propsApi = {
   list: props,
   blast(x, y, z, R, P) {
@@ -599,9 +706,10 @@ export const propsApi = {
         if (dynProps >= 48) { p.st = 2; propMatrix(p); if (G.fx) G.fx.dust(p.x, p.y, p.z, 2, 1); continue; }
         const dd = PDIM[p.kind], RA = G.RAPIER;
         const body = G.world.createRigidBody(RA.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation({ x: p.q.x, y: p.q.y, z: p.q.z, w: p.q.w }).setAngularDamping(0.6).setLinearDamping(0.05));
-        G.world.createCollider(RA.ColliderDesc.cuboid(dd.r * p.s, (dd.h * p.s) / 2, dd.r * p.s).setDensity(0.5).setFriction(0.8).setCollisionGroups(GRP_DEBRIS), body);
+        G.world.createCollider(RA.ColliderDesc.cuboid(dd.r * p.s, (dd.h * p.s) / 2, (dd.rz || dd.r) * p.s).setDensity(p.kind >= PK.HYDRANT ? 1.6 : 0.5).setFriction(0.8).setCollisionGroups(GRP_DEBRIS), body);
         p.body = body; p.st = 1; dynProps++;
         if (p.kind === PK.LAMP && G.fx) G.fx.pebbles(p.x, 4.2, p.z, 8, 4, [2.5, 2, 1.2]);
+        if (p.kind === PK.HYDRANT && p.st === 1) geysers.push({ x: p.x, z: p.z, t: 26 });   // sheared off: the main runs until it loses pressure
       }
       if (p.body) {
         const l = Math.hypot(dx, dy, dz) || 1, sp = (4 + 16 * f) * pk * p.body.mass();
@@ -610,7 +718,12 @@ export const propsApi = {
       }
     }
   },
-  update() {
+  update(dt = 1 / 60) {
+    for (let i = geysers.length - 1; i >= 0; i--) {
+      const gy = geysers[i]; gy.t -= dt;
+      if (gy.t <= 0) { geysers.splice(i, 1); continue; }
+      if (G.fx) { const k = Math.min(1, gy.t / 6); for (let n = 0; n < 2; n++) if (rnd() < 0.45 + 0.55 * k) G.fx.water(gy.x, 0.15, gy.z); }
+    }
     for (const p of props) {
       if (p.st !== 1 || !p.body || p.body.isSleeping()) continue;
       const t = p.body.translation(), r = p.body.rotation();

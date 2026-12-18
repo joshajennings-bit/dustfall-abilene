@@ -94,7 +94,7 @@ function tick(dt) {
   world.step();
   segUpdate(dt);
   vehicles.update(dt);
-  propsApi.update();
+  propsApi.update(dt);
   G.glass.flush();
   fx.update(dt);
   G.shake = Math.max(0, G.shake - dt * 2.4);
@@ -250,7 +250,7 @@ async function boot() {
   if (params.get('post') !== '0') post = makePost(renderer);
   scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(HAZE, FOG_DENSITY);
-  camera = new THREE.PerspectiveCamera(74, innerWidth / innerHeight, 0.12, 5000);
+  camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.12, 5000);
   G.camera = camera; G.scene = scene; G.renderer = renderer;
   scene.add(makeSky());
   // golden-hour key light + sky/ground bounce

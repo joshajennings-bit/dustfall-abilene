@@ -13,7 +13,7 @@ const errs = [];
 page.on('console', (m) => { const t = m.text(); if ((m.type() === 'error' || m.type() === 'warning') && !/GPU stall/.test(t)) errs.push(`[${m.type()}] ${t.slice(0, 1800)}`); else if (m.type() === 'log') console.log('LOG', t.slice(0, 2000)); });
 page.on('pageerror', (e) => errs.push('[pageerror] ' + (e.stack || e.message).slice(0, 1500)));
 await page.route('**/api/interpreter**', (r) => r.abort());
-await page.exposeFunction('shot', async (name) => { await page.screenshot({ path: `${root}/shots/${name}.png` }); });
+await page.exposeFunction('shot', async (name) => { await page.screenshot({ path: `${process.env.SHOT_DIR || root + "/shots"}/${name}.png` }); });
 await page.goto('file://' + root + '/index.html?' + query);
 await page.waitForFunction(() => (window.__game && window.__game.ready) || document.getElementById('err').textContent, null, { timeout: 180000 });
 try {

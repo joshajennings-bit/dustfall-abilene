@@ -14,7 +14,7 @@ const kind = new Uint8Array(MAXP); // 0 soft alpha, 1 soft additive, 2 hard chip
 let count = 0;
 const rnd = Math.random;
 const lin = (r, g, b) => { const c = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); return [c.r, c.g, c.b]; };
-const DUST = lin(0.47, 0.40, 0.31), SMOKE = lin(0.16, 0.15, 0.14), SMOKE_L = lin(0.45, 0.43, 0.40), TRAIL = lin(0.60, 0.58, 0.55);
+const DUST = lin(0.47, 0.40, 0.31), SMOKE = lin(0.16, 0.15, 0.14), SMOKE_L = lin(0.45, 0.43, 0.40), TRAIL = lin(0.60, 0.58, 0.55), WATER = lin(0.84, 0.89, 0.93);
 
 function spawn(k, x, y, z, ax, ay, az, sz, gr, lf, a, c0, c1, dr, gv) {
   let i;
@@ -125,6 +125,10 @@ export const fx = {
   },
   fire(x, y, z, sz) {
     spawn(1, x, y, z, (rnd() - 0.5) * 1.2, 1.8 + rnd() * 2.2, (rnd() - 0.5) * 1.2, sz * 0.8, sz * 0.5, 0.35 + rnd() * 0.45, 0.7, [2.4, 0.95, 0.18], [0.6, 0.07, 0.01], 1.2, 2.5);
+  },
+  // a burst main: pale spray thrown straight up that arcs over and falls back
+  water(x, y, z) {
+    spawn(0, x, y, z, (rnd() - 0.5) * 1.7, 9 + rnd() * 3.2, (rnd() - 0.5) * 1.7, 0.2, 0.85, 1.8 + rnd() * 0.5, 0.34, WATER, WATER, 0.25, -9.8);
   },
   trail(x, y, z) {
     spawn(0, x, y, z, (rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.6 + 0.3, (rnd() - 0.5) * 0.6, 0.35, 0.9, 1.4 + rnd() * 1.2, 0.34, TRAIL, TRAIL, 0.8, 0.2);
