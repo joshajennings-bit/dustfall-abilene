@@ -520,6 +520,25 @@ void segSurface(){
     c*=mix(0.80,1.10,fbm(g*0.28+seed*20.));
     float streak=fbm(vec2(g.x*2.6,g.y*0.22)+seed*7.); c*=mix(1.0,0.84,smoothstep(0.52,0.82,streak));
     sAlbedo=c; sRough=0.88;
+  } else if(style==5){
+    // ---- interior partition: painted plaster with a baseboard and a dado line; lath shows on the cut ends
+    float a=abs(n.x)>0.5?lp.z:lp.x; float yb=lp.y+sz.y*0.5;
+    vec3 c=mix(S3(0.76,0.73,0.65),vTint,0.6)*(0.88+0.16*fbm(vec2(a,lp.y)*1.3+seed*9.));
+    c=mix(c,c*0.86,step(yb,1.0)); c*=1.-0.18*smoothstep(0.02,0.0,abs(yb-1.0));
+    c=mix(c,S3(0.30,0.21,0.14),step(yb,0.15));
+    bool end=abs(n.y)>0.5||(abs(n.x)>0.5&&sz.x>sz.z)||(abs(n.z)>0.5&&sz.z>sz.x);
+    if(end) c=S3(0.52,0.42,0.31)*(0.75+0.35*step(0.5,fract(lp.y/0.07)));
+    sAlbedo=c; sRough=0.93; sAO=0.78;
+  } else if(style==6){
+    // ---- furniture: desks, cabinets and counters, with drawer and shelf lines
+    float a=abs(n.x)>0.5?lp.z:lp.x; float yb=lp.y+sz.y*0.5;
+    vec3 c=vTint*(0.86+0.24*vnoise(vec2(a*3.,lp.y*38.)+seed*7.));
+    float side=step(abs(n.y),0.5);
+    float dr=smoothstep(0.014,0.004,abs(fract(yb/0.37)-0.5)*0.37)*side*step(0.9,sz.y);
+    float dv=smoothstep(0.012,0.004,abs(fract(a/0.52+0.5)-0.5)*0.52)*side;
+    c*=1.-0.45*max(dr,dv*0.7);
+    c*=mix(1.0,1.12,step(0.5,n.y));
+    sAlbedo=c; sRough=0.58; sAO=0.82;
   } else {
     // ---- rooftop mechanical unit / painted metal
     float a=abs(n.x)>0.5?lp.z:lp.x;

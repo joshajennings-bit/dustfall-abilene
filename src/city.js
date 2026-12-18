@@ -485,6 +485,8 @@ function finishGlass(scene) {
 // building generator
 // ---------------------------------------------------------------------------------------------------
 const TH = 0.38, PROT = 0.14;
+const ROOM_PAINT = [[0.80, 0.76, 0.66], [0.70, 0.76, 0.68], [0.72, 0.75, 0.80], [0.82, 0.74, 0.62], [0.78, 0.78, 0.74]].map((c) => lin(c[0], c[1], c[2]));
+const ROOM_WOOD = [[0.36, 0.23, 0.13], [0.50, 0.34, 0.19], [0.25, 0.17, 0.11], [0.42, 0.44, 0.45], [0.30, 0.36, 0.33], [0.55, 0.50, 0.42]].map((c) => lin(c[0], c[1], c[2]));
 
 function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
   const n = poly.length;
@@ -761,6 +763,34 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
       const uc = (c.u0 + c.u1) / 2, vc = (c.v0 + c.v1) / 2;
       const id = add({ type: T.METAL, floor: F - 1, x: uc * ux + vc * vx, y: roofY + h / 2 - 0.015, z: uc * uz + vc * vz, q: qYaw(gyaw), sx: w, sy: h, sz: d, seed: R(), tint: lin(0.6, 0.6, 0.58) });
       addDep(B.slab[F - 1][ci], id);
+    }
+  }
+  // ---- interiors: partitions between rooms and a few pieces of furniture on every storey, so a floor that is
+  // blown open shows rooms instead of an empty deck. Each piece rides on the slab below it and falls with it.
+  {
+    const Ri = rng(7000 + B.idx * 13);
+    const dens = F >= 7 ? 0.3 : F >= 4 ? 0.55 : 0.8;
+    for (let f = 0; f < F; f++) {
+      const y0 = baseY + floorY[f], H = floorH[f] - 0.34;
+      const paint = ROOM_PAINT[(Ri() * ROOM_PAINT.length) | 0];
+      cells.forEach((c, k) => {
+        const host = f > 0 ? B.slab[f - 1][k] : -1;
+        const put = (o) => { o.type = T.METAL; o.floor = f; o.q = qYaw(gyaw); o.seed = Ri(); const id = add(o); if (host >= 0) addDep(host, id); };
+        const du = c.u1 - c.u0, dv = c.v1 - c.v0, cu = (c.u0 + c.u1) / 2, cv = (c.v0 + c.v1) / 2;
+        if (cget(c.i + 1, c.j) >= 0 && dv > 2.2 && Ri() < 0.36 * dens) { const u = us[c.i + 1]; put({ style: 5, x: u * ux + cv * vx, y: y0 + H / 2, z: u * uz + cv * vz, sx: 0.12, sy: H, sz: dv - 0.9, tint: paint }); }
+        if (cget(c.i, c.j + 1) >= 0 && du > 2.2 && Ri() < 0.24 * dens) { const v = vs[c.j + 1]; put({ style: 5, x: cu * ux + v * vx, y: y0 + H / 2, z: cu * uz + v * vz, sx: du - 0.9, sy: H, sz: 0.12, tint: paint }); }
+        const nf = Ri() < 0.45 * dens ? (Ri() < 0.4 ? 2 : 1) : 0;
+        for (let i = 0; i < nf; i++) {
+          const kd = Ri(); let w, h, d;
+          if (kd < 0.4) { w = 1.3 + Ri() * 0.5; h = 0.76; d = 0.7; }                    // desk / table
+          else if (kd < 0.7) { w = 0.9 + Ri() * 0.5; h = 1.5 + Ri() * 0.5; d = 0.42; }  // cabinet / shelves
+          else { w = 1.6 + Ri() * 1.2; h = 0.95; d = 0.6; }                             // counter
+          if (Ri() < 0.5) { const t = w; w = d; d = t; }
+          if (w > du - 0.9 || d > dv - 0.9) continue;
+          const u = c.u0 + 0.45 + w / 2 + Ri() * (du - 0.9 - w), v = c.v0 + 0.45 + d / 2 + Ri() * (dv - 0.9 - d);
+          put({ style: 6, x: u * ux + v * vx, y: y0 + h / 2, z: u * uz + v * vz, sx: w, sy: h, sz: d, tint: ROOM_WOOD[(Ri() * ROOM_WOOD.length) | 0] });
+        }
+      });
     }
   }
   B.frame = { ux, uz, vx, vz, us, vs, gyaw };

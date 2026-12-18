@@ -185,11 +185,11 @@ function buildViewmodels() {
   M(sat, rbox(0.072, 0.046, 0.03, 0.006), mats.black, 0.04, 0.0, 0.045);
   M(sat, cyl(0.0035, 0.0035, 0.05, 8), mats.steel, 0.07, 0.035, 0.045);
   M(sat, new THREE.SphereGeometry(0.005, 8, 6), mats.black, 0.07, 0.06, 0.045);
-  M(sat, new THREE.SphereGeometry(0.011, 10, 8), ledMat, 0.022, 0.006, 0.062);
+  M(sat, new THREE.SphereGeometry(0.006, 10, 8), ledMat, 0.022, 0.006, 0.062);
   between(sat, [0.005, 0.002, 0.058], [-0.05, -0.03, 0.04], 0.0028, 0.0028, mats.red, 6);
   between(sat, [0.005, -0.008, 0.058], [-0.045, -0.045, 0.04], 0.0028, 0.0028, mats.black, 6);
   hand(sat, 0.02, -0.098, -0.014, -1, [0.05, -0.3, 0.2]);
-  const det = new THREE.Group(); c4.add(det); det.position.set(-0.40, 0.035, 0.0); det.rotation.set(-0.35, -0.35, 0.12);
+  const det = new THREE.Group(); c4.add(det); det.position.set(-0.45, 0.01, 0.0); det.rotation.set(-0.35, -0.35, 0.12);
   M(det, rbox(0.05, 0.12, 0.036, 0.01), mats.oliveD, 0, 0, 0);
   M(det, cyl(0.014, 0.014, 0.012, 14), mats.red, 0, 0.03, 0.022, H);
   M(det, cyl(0.017, 0.017, 0.006, 14), mats.black, 0, 0.03, 0.018, H);
@@ -439,7 +439,7 @@ export function updateWeapons(dt) {
   g.rotation.set(rc * 0.16 - sw * 0.7 + W.swayY * 0.8, 0.045 + W.swayX * 1.2, sw * 0.25 - W.swayX * 0.6);
   if (W.cur === 0) g.userData.head.visible = W.cd < 0.3;
   if (W.cur === 1) { const d = g.userData.drum; d.rotation.z += (W.drum - d.rotation.z) * Math.min(dt * 18, 1); }
-  if (W.cur === 2) { g.userData.det.position.y = 0.035 - W.press * 0.02; g.userData.det.rotation.x = -0.35 + W.press * 0.25; ledMat.color.setRGB(blink || W.press > 0 ? 4 : 0.25, 0.1, 0.06); }
+  if (W.cur === 2) { g.userData.det.position.y = 0.01 - W.press * 0.02; g.userData.det.rotation.x = -0.35 + W.press * 0.25; ledMat.color.setRGB(blink || W.press > 0 ? 2.4 : 0.25, 0.08, 0.04); }
   if (W.flash > 0 && W.cur < 2) {
     flashMesh.visible = true;
     tmp.copy(g.userData.muzzle).applyEuler(g.rotation).add(g.position);
