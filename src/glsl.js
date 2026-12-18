@@ -446,7 +446,10 @@ void segSurface(){
     vec3 c=concreteTex(q*1.4);
     float agg=step(0.88,hash21(floor(q*28.)))*detN(q,28.); c=mix(c,c*0.8,agg);
     float bar=smoothstep(0.012,0.0,abs(fract(q.x/0.33)-0.5)*0.33)*step(0.6,fract(seed*7.))*(style==1?0.:1.); c=mix(c,S3(0.30,0.15,0.09),bar*0.7);
-    c*=mix(vec3(1.0),vTint*1.6,style==1?0.9:0.25);   // style 1: stone / stucco in the facade colour
+    // style 1: stone / stucco in the facade colour on the two wall faces; the cut faces show the grey block core
+    bool cutf=style==1&&abs(n.z)<0.5;
+    if(cutf){ float cl=step(0.5,fract(q.y/0.2)); c*=0.62+0.10*cl; c=mix(c,c*0.55,smoothstep(0.55,0.75,fbm(q*3.+seed*5.))); }
+    else c*=mix(vec3(1.0),vTint*1.6,style==1?0.9:0.25);
     float ed=rubbleEdge(lp,sz,n); float chip=1.-smoothstep(0.0,0.02+0.07*vnoise(q*7.+seed*9.),ed);
     float rg=fbm(q*4.+seed*3.);
     c*=0.86+0.26*rg; c=mix(c,S3(0.74,0.72,0.68),chip*0.5);
@@ -678,10 +681,10 @@ void groundSurface(){
   vec2 pcl=p/vec2(11.,7.), pci=floor(pcl), pcf=fract(pcl);
   float pch=step(0.86,hash21(pci+71.));
   vec2 pdq=abs(pcf-vec2(0.3+0.4*hash21(pci+3.),0.3+0.4*hash21(pci+9.)))-vec2(0.10+0.14*hash21(pci+5.),0.12+0.14*hash21(pci+13.));
-  float pd=max(pdq.x*11.,pdq.y*7.), pw=max(fwidth(pd),0.004);
+  float pd=max(pdq.x*11.,pdq.y*7.)+(vnoise(p*2.3)-0.5)*0.22, pw=max(fwidth(pd),0.004)+0.05;
   float ptch=pch*(1.-smoothstep(-pw,pw,pd));
-  asph=mix(asph,asph*0.66,ptch);
-  asph=mix(asph,S3(0.13,0.13,0.13),pch*(1.-smoothstep(0.02,0.045+pw,abs(pd)))*0.75*near);
+  asph=mix(asph,asph*0.80,ptch);
+  asph=mix(asph,S3(0.13,0.13,0.13),pch*(1.-smoothstep(0.02,0.045+pw,abs(pd)))*0.22*near);
   float oil=smoothstep(0.72,0.9,fbm(p*0.6+41.)); asph*=1.-0.22*oil;
   col=mix(col,asph,road); bump=mix(bump,0.004*an*near,road); rough=mix(rough,0.86-0.25*oil-0.35*seal*near,road);
   // kerb stone along the sidewalk edge + shadowed gutter

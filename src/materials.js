@@ -725,7 +725,7 @@ export function makeParticleMaterial(additive) {
           #endif
         }
         a*=vCol.a;
-        if(vKind<0.5) a*=smoothstep(0.5,4.5,vDist);        // soft puffs thin out near the lens instead of filling the frame
+        if(vKind<0.5) a*=smoothstep(1.0,9.0,vDist);        // soft puffs thin out near the lens instead of filling the frame
         if(a<0.003) discard;
         vec3 c=vCol.rgb*lum+lit;
         #ifdef ADDITIVE

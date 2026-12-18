@@ -280,18 +280,18 @@ async function boot() {
   setStatus('Assembling structural segments…');
   await new Promise((r) => setTimeout(r, 0));
   finalize(scene, makeSegMaterial(makeSignTexture()));
-  buildVehicles(scene);
+  const sp = findSpawn();
+  buildVehicles(scene, sp);
   const pinfo = buildProps(scene);
   initFX(scene);
   initWeapons(scene);
-  const sp = findSpawn();
   initPlayer(sp.x, sp.z, sp.yaw);
   activate(sp.x, sp.z, 40, true);
   world.step();
 
-  document.getElementById('source').textContent = map.source === 'osm' ? 'LIVE OPENSTREETMAP' : 'FALLBACK STREET GRID';
+  document.getElementById('source').textContent = map.source === 'osm' ? 'LIVE OPENSTREETMAP' : 'BUILT-IN STREET MAP';
   const c = counts();
-  const info = `${map.source === 'osm' ? 'OpenStreetMap live data' : 'Embedded fallback grid'} · ${city.blds.length} buildings · ${c.segs.toLocaleString('en-US')} structural segments · ${vehicles.list.length} vehicles`;
+  const info = `${map.source === 'osm' ? 'OpenStreetMap live data' : 'Built-in street map'} · ${city.blds.length} buildings · ${c.segs.toLocaleString('en-US')} structural segments · ${vehicles.list.length} vehicles`;
   showReady(info);
 
   bindInput(canvas, (locked) => {

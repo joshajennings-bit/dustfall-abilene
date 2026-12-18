@@ -105,6 +105,9 @@ export function bindInput(canvas, onLockChange) {
     input.locked = document.pointerLockElement === canvas;
     if (!input.locked) { input.fire = input.alt = false; for (const c in k) k[c] = false; }
     onLockChange(input.locked);
+    // the key reminder steps aside once play is under way; it is back whenever the game is paused
+    const bl = document.getElementById('bl');
+    if (bl) { clearTimeout(bl._t); bl.classList.remove('gone'); if (input.locked) bl._t = setTimeout(() => bl.classList.add('gone'), 25000); }
   });
   document.addEventListener('mousemove', (e) => {
     if (!input.locked) return;

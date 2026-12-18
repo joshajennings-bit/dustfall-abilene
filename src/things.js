@@ -101,7 +101,8 @@ function vehDynamic(v) {
   v.prevSp = 0;
 }
 
-export function buildVehicles(scene) {
+const tipV = new THREE.Vector3();
+export function buildVehicles(scene, spawn) {
   const R = rng(1957);
   const spots = [];
   const free = (x, z) => {
@@ -123,6 +124,7 @@ export function buildVehicles(scene) {
         if (R() > (Math.hypot(x, z) < 230 ? 0.52 : 0.3)) continue;
         if (Math.hypot(x, z) > 400) continue;
         if (nearIntersection(x, z, 17) || onRail(x, z, 6) || insideBuilding(x, z, 1.5)) continue;
+        if (spawn && Math.hypot(x - spawn.x, z - spawn.z) < 16) continue;   // keep the first view of the street clear
         cand.push([x, z, Math.atan2(ex, ez) + (side > 0 ? Math.PI : 0) + (R() - 0.5) * 0.06]);
       }
     }
@@ -219,6 +221,11 @@ export const vehicles = {
             if (v.dmg > 0.42 && v.fuse < 0 && !v.exploded) v.fuse = 1.2 + rnd() * 3;
           }
           v.prevSp = sp;
+          // a box can balance on its end; a car cannot, so one left standing on its nose or tail is nudged over
+          if (sp < 1.2 && Math.abs(tipV.set(0, 0, 1).applyQuaternion(v.q).y) > 0.7) {
+            v.tip = (v.tip || 0) + dt;
+            if (v.tip > 0.25) { v.tip = 0; const m = v.body.mass(), a = rnd() * 6.283; v.body.applyTorqueImpulse({ x: Math.cos(a) * m * 3, y: 0, z: Math.sin(a) * m * 3 }, true); }
+          }
           if (t.y < -40) { v.body.setTranslation({ x: v.x, y: 1, z: v.z }, true); v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); }
         }
       }

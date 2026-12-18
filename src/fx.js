@@ -91,7 +91,7 @@ export function initFX(scene) {
 const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
 export const fx = {
   dust(x, y, z, sz, a) {
-    spawn(0, x, y, z, (rnd() - 0.5) * 2.2, 0.3 + rnd() * 1.2, (rnd() - 0.5) * 2.2, sz, sz * 0.35, 3 + rnd() * 3.5, 0.2 * a, DUST, DUST, 1.4, 0.25);
+    spawn(0, x, y, z, (rnd() - 0.5) * 2.2, 0.3 + rnd() * 1.2, (rnd() - 0.5) * 2.2, sz, sz * 0.35, 3 + rnd() * 3.5, 0.15 * a, DUST, DUST, 1.4, 0.25);
   },
   smoke(x, y, z, sz, dark) {
     const c = dark ? SMOKE : SMOKE_L;
@@ -117,7 +117,7 @@ export const fx = {
   pebbles(x, y, z, n, sp, col) {
     for (let i = 0; i < n; i++) {
       const a = rnd() * 6.283, e = rnd() * 1.4 - 0.2, s = sp * (0.3 + rnd() * 0.9);
-      spawn(2, x, y, z, Math.cos(a) * Math.cos(e) * s, Math.sin(e) * s + 2, Math.sin(a) * Math.cos(e) * s, 0.08 + rnd() * 0.22, 0, 1.8 + rnd() * 2, 1, col, col, 0.15, -12);
+      spawn(2, x, y, z, Math.cos(a) * Math.cos(e) * s, Math.sin(e) * s + 2, Math.sin(a) * Math.cos(e) * s, 0.04 + rnd() * 0.11, 0, 1.8 + rnd() * 2, 1, col, col, 0.15, -12);
     }
   },
   muzzle(x, y, z, dx, dy, dz, big) {
