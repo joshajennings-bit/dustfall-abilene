@@ -126,7 +126,25 @@ if (RUN(1)) {
   const lm = await page.evaluate(() => ({ t: !!__game.landmarks.theater, d: !!__game.landmarks.depot, tall: __game.landmarks.tallest && __game.landmarks.tallest.h }));
   ok(lm.t && lm.d, 'theatre marquee and T&P depot landmarks placed');
   ok(lm.tall > 28, `mid-century high-rise present (tallest ${lm.tall && lm.tall.toFixed(0)} m)`);
+  // nothing is broken before the player has done anything
+  const fresh = await page.evaluate(() => { __game.step(120); const i = __game.info(); return { destroyed: i.stats.segsDestroyed, glass: i.stats.glass | 0, dyn: i.dyn, lost: __game.buildings().filter((b) => b.lost > 0 || b.collapsing).length }; });
+  ok(fresh.destroyed === 0 && fresh.glass === 0 && fresh.dyn === 0 && fresh.lost === 0, `the town is whole at the start: nothing destroyed, no pane broken, nothing loose (${JSON.stringify(fresh)})`);
+  // downtown Abilene's own places and signs
+  const ab = await page.evaluate(() => { const L = __game.landmarks; return { places: (L.places || []).map((p) => p.id), roof: (L.roofSigns || []).map((r) => r.name), lettered: (L.lettered || []).map((r) => r.name), dino: L.dino ? __game.buildings().find((b) => b.i === L.dino.bld).name : '', signs: L.signs, th: L.theater && { x: L.theater.x, z: L.theater.z, nx: L.theater.nx } }; });
+  report.passes.fallback.abilene = ab;
+  ok(['paramount', 'wooten', 'grace', 'depot', 'nccil', 'mims', 'alexander', 'federal', 'cypress', 'elks', 'vletas'].every((id) => ab.places.includes(id)) && ab.places.length >= 20, `Abilene's own buildings stand at their addresses (${ab.places.length}: ${ab.places.join(', ')})`);
+  ok(ab.th && ab.th.x < -40 && ab.th.nx > 0.9 && ab.th.z < -320 && ab.th.z > -360, `the Paramount is on the west side of Cypress in the 300 block, facing east (${JSON.stringify(ab.th)})`);
+  ok(ab.roof.some((n) => /Wooten/.test(n)) && ab.roof.some((n) => /Grace/.test(n)), `rooftop neon signs on the Hotel Wooten and the Grace (${ab.roof.join(', ')})`);
+  ok(ab.lettered.length >= 7 && /Garage/.test(ab.dino), `names lettered on ${ab.lettered.length} buildings; the dinosaur stands on the ${ab.dino}`);
+  ok(ab.signs.board >= 10 && ab.signs.letters >= 5 && ab.signs.hang >= 5 && ab.signs.blade >= 2 && ab.signs.awning >= 10 && ab.signs.real >= 10, `shop signs come in every manner (${JSON.stringify(ab.signs)})`);
   await page.evaluate(() => __game.G.audio.start());
+  for (const [name, fn] of [
+    ['k1_paramount', () => { const t = __game.landmarks.theater; __game.setView(t.x + t.nx * 13, 5, t.z + 20, 0, 0); __game.lookAt(t.x, 9, t.z); }],
+    ['k2_wooten_sign', () => { const r = __game.landmarks.roofSigns.find((q) => /Wooten/.test(q.name)); __game.setView(r.x + r.nx * 30 + 14, r.y + 4, r.z + r.nz * 30 + 16, 0, 0); __game.lookAt(r.x, r.y + 1, r.z); }],
+    ['k3_cypress_shops', () => { __game.setView(-44, 1.7, -165, 0, 0); __game.lookAt(-26, 4, -195); }],
+    ['k4_dino_bob', () => { const d = __game.landmarks.dino; __game.setView(d.x + d.nx * 15 + 5, d.y + 6, d.z + d.nz * 15 + 2, 0, 0); __game.lookAt(d.x, d.y, d.z); }],
+  ]) { await page.evaluate((f) => { __game.photo(true); (0, eval)('(' + f + ')')(); __game.step(2); __game.render(); }, fn.toString()); await shot(page, name); }
+  await page.evaluate(() => { __game.photo(false); });
 
   // (a) elevated skyline + railroad corridor
   await page.evaluate(() => { __game.photo(true); __game.setView(-150, 55, 95, 0, 0); __game.lookAt(-20, 18, -120); __game.step(3); __game.render(); });
@@ -324,7 +342,7 @@ if (RUN(1)) {
     const ray = (n) => { cam.updateMatrixWorld(); const e = cam.matrixWorld.elements; const h = g.G.world.castRay(new R.Ray(cam.position, { x: -e[8], y: -e[9], z: -e[10] }), n, true, undefined, g.GRP_RAY); return h ? { t: h.timeOfImpact, code: g.G.collMap.get(h.collider.handle) } : null; };
     g.walkTo(-47.5, -90); g.step(20);
     const T = g.buildings().filter((b) => b.x > g.player.pos.x && Math.abs(b.z + 90) < 6).sort((a, c) => a.x - c.x)[0];
-    r.i = T.i;
+    r.i = T.i; r.h = T.h;
     // a place to stand with nothing between the gun and the facade, and a few aim points on its wall panels
     let sz = T.z; const spots = [];
     scan: for (const dz of [0, 2, -2, 4, -4, 6, -6]) {
@@ -386,7 +404,7 @@ if (RUN(1)) {
   // fire mission: mark the top of the facade, four shells arrive after a delay
   const fm = await page.evaluate((n) => {
     const g = __game; g.__bangs.length = 0;
-    g.walkTo(-47, n.sz + 3); g.step(20); g.select(5); g.step(40); g.lookAt(-21, 11, n.sz - 4); g.step(2); g.fire();
+    g.walkTo(-41, n.sz + 3); g.step(20); g.select(5); g.step(40); g.lookAt(-21, Math.min(11, n.h - 1.5), n.sz - 4); g.step(2); g.fire();
     const r = { missions: g.W.missions.length, early: 0 };
     g.step(150); r.early = g.__bangs.filter((b) => b[3] === 15).length;
     return r;
@@ -604,6 +622,8 @@ if (RUN(2)) {
   ok(info.buildings > 60, `OSM footprints extruded: ${info.buildings} buildings, ${info.segs} segments`);
   const lm = await page.evaluate(() => ({ t: __game.landmarks.theater && __game.landmarks.theater.name, d: __game.landmarks.depot && __game.landmarks.depot.name, tall: __game.landmarks.tallest && __game.landmarks.tallest.h }));
   ok(/Paramount/.test(lm.t || '') && /Depot/.test(lm.d || ''), `landmarks recognised from OSM tags (${lm.t} / ${lm.d})`);
+  const abO = await page.evaluate(() => { const i = __game.info(); return { places: (__game.landmarks.places || []).map((p) => p.id), signs: __game.landmarks.signs, destroyed: i.stats.segsDestroyed, dyn: i.dyn }; });
+  ok(abO.places.includes('paramount') && abO.signs.board + abO.signs.letters + abO.signs.hang + abO.signs.blade > 10 && abO.destroyed === 0 && abO.dyn === 0, `OSM footprints get their places and shop signs too, and start whole (${JSON.stringify(abO)})`);
   await page.evaluate(() => { __game.photo(true); __game.setView(-150, 55, 95, 0, 0); __game.lookAt(-20, 18, -120); __game.step(3); __game.render(); });
   await shot(page, 'f_osm_skyline');
   const sp = await page.evaluate(() => { __game.photo(false); const s = __game.info().spawn; __game.walkTo(s[0], s[1]); __game.step(30); __game.player.yaw = s[2]; __game.step(2); __game.render(); return s; });

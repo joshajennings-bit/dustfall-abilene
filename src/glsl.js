@@ -103,6 +103,23 @@ float gPk,gPd;   // wall: a bullet strike near this fragment, and how far away i
 vec2 gPS; float gHK;   // wall: size of the whole panel this fragment belongs to; how scorched it is by the nearest blast hole, 0..1
 
 bool fb(float f,float bit){return mod(floor(f/bit+0.001),2.0)>0.5;}
+// lettering from the sign sheet: row 0..63, u across the row, v up it
+float signTxt(float row,float u,float v){
+  float c=step(31.5,row); float r=row-32.*c;
+  return texture2D(uSignTex,vec2(0.125+c*0.375+clamp(u,0.,1.)*0.375,1.-(r+1.-clamp(v,0.03,0.97))*0.03125)).r*step(0.,u)*step(u,1.)*step(0.,v)*step(v,1.);
+}
+// the colours a shop paints its board in, by the row its name is on
+void signPal(float row,out vec3 board,out vec3 ink){
+  float k=mod(row*5.+3.,8.);
+  if(k<1.){board=S3(0.10,0.22,0.15);ink=S3(0.92,0.80,0.42);}
+  else if(k<2.){board=S3(0.85,0.80,0.66);ink=S3(0.10,0.09,0.08);}
+  else if(k<3.){board=S3(0.42,0.08,0.07);ink=S3(0.94,0.90,0.80);}
+  else if(k<4.){board=S3(0.07,0.07,0.08);ink=S3(0.90,0.78,0.40);}
+  else if(k<5.){board=S3(0.09,0.15,0.30);ink=S3(0.92,0.92,0.88);}
+  else if(k<6.){board=S3(0.90,0.88,0.82);ink=S3(0.50,0.08,0.06);}
+  else if(k<7.){board=S3(0.30,0.20,0.12);ink=S3(0.93,0.86,0.66);}
+  else {board=S3(0.16,0.28,0.30);ink=S3(0.94,0.92,0.84);}
+}
 float det2(vec2 p){vec2 q=p/vec2(0.22,0.078);vec2 fw=fwidth(q);return 1.0-smoothstep(0.10,0.42,max(fw.x,fw.y));}
 // 1 while a periodic pattern (phase in cycles) is resolvable, fading to 0 before it can alias into moire
 float aaf(float ph){return 1.0-smoothstep(0.14,0.38,fwidth(ph));}
@@ -321,17 +338,26 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
       col=mix(col,paint*(0.7+0.3*pan),below); bump=mix(bump,0.012*pan,below);
       float fl2=cos(uv.x*70.)*aaf(uv.x*11.14);
       col=mix(col,paint*(0.9+0.1*fl2),side); bump=mix(bump,0.02+0.006*fl2,side);
-      vec3 board=mix(accent*0.55,S3(0.85,0.80,0.66),step(0.55,fract(seed*9.7)));
-      vec3 ink=mix(S3(0.92,0.80,0.42),S3(0.10,0.09,0.08),step(0.55,fract(seed*9.7)));
-      float sw=max(w-0.4,1.0); float sth=min(0.48,sw/7.4);
+      // the frieze over the window: a painted signboard, letters fixed to the wall, a plain board (the name is on a
+      // hanging sign) or nothing at all; the name row and the manner are chosen per shop when the building is made
+      float w0=floor(vUVo.w+0.5); float sv=floor(w0/64.+0.001); float srow=w0-sv*64.;
+      vec3 board,ink; signPal(srow,board,ink);
+      float sw=max(w-0.3,1.0); float sth=min(sv>0.5?0.58:0.5,sw/6.4);
       float sx=(uv.x-0.5*(w-sw))/sw; float ty=(uv.y-(yb+wh+0.45-0.5*sth))/sth;
-      float srow=floor(vUVo.w+0.5);   // the name row is chosen per bay when the building is generated
-      vec2 sgr=vec2(sx*0.75,ty*0.0625);
-      float scol=step(13.5,srow); srow-=14.*scol;   // second column of the name sheet
-      float txt=textureGrad(uSignTex,vec2(0.125+scol*0.375+clamp(sx,0.,1.)*0.375,1.-(srow+1.-clamp(ty,0.02,0.98))*0.0625),dFdx(sgr)*0.5,dFdy(sgr)).r*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
-      float brd=step(uv.y,yb+wh+0.13)+step(yb+wh+0.77,uv.y);
-      vec3 fc=mix(board,ink,max(txt,brd*0.6));
-      col=mix(col,fc,fas); bump=mix(bump,0.02,fas);
+      vec2 sgr=vec2(sx*0.75,ty*0.03125);
+      float scol=step(31.5,srow); float sr=srow-32.*scol;
+      float txt=textureGrad(uSignTex,vec2(0.125+scol*0.375+clamp(sx,0.,1.)*0.375,1.-(sr+1.-clamp(ty,0.03,0.97))*0.03125),dFdx(sgr)*0.5,dFdy(sgr)).r*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
+      if(sv<0.5||abs(sv-2.)<0.5){
+        float brd=step(uv.y,yb+wh+0.13)+step(yb+wh+0.77,uv.y);
+        vec3 fc=mix(board*(0.9+0.2*vnoise(uv*vec2(3.,40.)+seed)),ink,max(txt*step(sv,0.5),brd*0.6));
+        col=mix(col,fc,fas); bump=mix(bump,0.02,fas);
+      } else if(sv<1.5){
+        // separate letters standing off the wall, with the shadow they throw on it
+        float sh2=textureGrad(uSignTex,vec2(0.125+scol*0.375+clamp(sx-0.004,0.,1.)*0.375,1.-(sr+1.-clamp(ty+0.09,0.03,0.97))*0.03125),dFdx(sgr)*0.5,dFdy(sgr)).r*step(0.,sx)*step(sx,1.);
+        vec3 lc=dot(col,vec3(0.333))>0.16?S3(0.10,0.09,0.08):S3(0.90,0.86,0.76);
+        col=mix(col,col*0.6,sh2*fas*0.7);
+        col=mix(col,lc,txt*fas); bump=mix(bump,0.03,txt*fas);
+      }
       float lin=above*(1.-fas)*step(uv.y,yb+wh+0.08);
       col=mix(col,trim*0.8,lin);
     }
@@ -588,8 +614,9 @@ void segSurface(){
     } else { sAlbedo=S3(0.42,0.22,0.14)*(0.8+0.3*vnoise(lp.xz*8.)); sAO=0.7; }
   } else if(kind==7){
     // ---- striped canvas awning
-    vec3 ac=accentCol(seed);
+    vec3 ac=fl>0.5?vTint:accentCol(seed);
     float st=mix(0.5,step(0.5,fract((vUVo.x+lp.x)/0.62)),aaf((vUVo.x+lp.x)/0.62));
+    if(fl>0.5&&!fb(fl,2.)) st=0.;   // a plain canvas in the shop's colour
     vec3 c=mix(ac,S3(0.86,0.82,0.70),st);
     c*=0.82+0.2*vnoise(lp.xz*vec2(3.,14.)+seed*9.);
     if(n.y<-0.5) c*=0.55;
@@ -614,25 +641,133 @@ void segSurface(){
       sAlbedo=c; sRough=mix(0.9,0.3,win);
     }
   } else if(kind==9){
-    // ---- vertical neon blade sign
-    if(abs(n.x)>0.5){
+    float row=floor(vUVo.w+0.5);
+    if(style==0){
+      // ---- the theatre's vertical sign: stacked letters in a bulb-lit frame under a sunburst crown
       vec2 uv=vec2(lp.z/sz.z+0.5,lp.y/sz.y+0.5);
       if(n.x>0.) uv.x=1.-uv.x;
       vec2 pm=vec2(uv.x*sz.z,uv.y*sz.y);
-      float tx=texture2D(uSignTex,vec2(uv.x*0.125,uv.y)).r;
-      vec3 body=S3(0.36,0.05,0.05)*(0.8+0.3*vnoise(pm*6.));
-      float edge=min(min(pm.x,sz.z-pm.x),min(pm.y,sz.y-pm.y));
-      float band=step(edge,0.22);
-      float per=(pm.x<0.22||sz.z-pm.x<0.22)?pm.y:pm.x;
-      float bulbD=length(vec2(fract(per/0.24)-0.5,(edge-0.11)/0.24));
-      float bulb=smoothstep(0.30,0.12,bulbD)*band;
-      float chase=step(0.34,fract(per/0.96-uTime*1.6));
-      float flick=0.92+0.08*sin(uTime*31.+seed*40.);
-      sAlbedo=mix(body,S3(0.85,0.75,0.45),band*0.5);
-      sEmis=S3(1.0,0.16,0.10)*tx*2.6*flick + S3(1.0,0.86,0.72)*pow(tx,3.)*0.9 + S3(1.0,0.78,0.40)*bulb*chase*2.4;   // lit, but still legible in daylight
-      sRough=0.45;
-    } else { sAlbedo=S3(0.80,0.70,0.40)*(0.7+0.3*vnoise(lp.yz*5.)); sRough=0.5; }
+      float capH=1.5, footH=0.9;
+      // the crown is a half-round, the foot tapers to a point
+      float cy=pm.y-(sz.y-capH);
+      if(cy>0.){ float rx=(pm.x-0.5*sz.z)/(0.5*sz.z), ry=cy/capH; if(rx*rx+ry*ry>1.) discard; }
+      if(pm.y<footH&&abs(pm.x-0.5*sz.z)>0.5*sz.z*(0.35+0.65*pm.y/footH)) discard;
+      if(abs(n.x)>0.5){
+        float ty=(pm.y-footH)/(sz.y-capH-footH);
+        float tx=texture2D(uSignTex,vec2(uv.x*0.125,ty)).r*step(0.,ty)*step(ty,1.);
+        vec3 body=S3(0.40,0.06,0.05)*(0.8+0.3*vnoise(pm*6.));
+        float edge=min(pm.x,sz.z-pm.x);
+        float band=step(edge,0.22)*step(footH,pm.y)*step(pm.y,sz.y-capH);
+        float bulbD=length(vec2(fract(pm.y/0.24)-0.5,(edge-0.11)/0.24));
+        float bulb=smoothstep(0.30,0.12,bulbD)*band;
+        float chase=step(0.34,fract(pm.y/0.96-uTime*1.6));
+        float flick=0.92+0.08*sin(uTime*31.+seed*40.);
+        // sunburst: rays fanning up from the base of the crown
+        float ang=atan(pm.x-0.5*sz.z,max(cy,0.001)); float rr=length(vec2(pm.x-0.5*sz.z,cy));
+        float rays=step(0.,cy)*step(0.5,fract(ang*2.6+0.25))*step(0.28,rr);
+        float sun=step(0.,cy)*step(rr,0.28);
+        float pulse=0.75+0.25*sin(uTime*2.2-rr*5.);
+        sAlbedo=mix(body,S3(0.85,0.72,0.40),max(band*0.5,rays));
+        sEmis=S3(1.0,0.86,0.42)*tx*2.4*flick + S3(1.0,0.95,0.82)*pow(tx,3.)*0.8 + S3(1.0,0.78,0.40)*bulb*chase*2.4 + S3(1.0,0.62,0.18)*(rays*1.4*pulse+sun*2.6);   // lit, but still legible in daylight
+        sRough=0.45;
+      } else { sAlbedo=S3(0.80,0.70,0.40)*(0.7+0.3*vnoise(lp.yz*5.)); sRough=0.5; }
+    } else if(style<3){
+      // ---- a shop's hanging sign: 1 a board lettered across, 2 a blade lettered down
+      if(abs(n.x)>0.5){
+        vec2 uv=vec2(lp.z/sz.z+0.5,lp.y/sz.y+0.5);
+        if(n.x>0.) uv.x=1.-uv.x;
+        float tu=style==1?uv.x:1.-uv.y, tv=style==1?uv.y:uv.x;
+        vec2 pm=vec2(uv.x*sz.z,uv.y*sz.y); float edge=min(min(pm.x,sz.z-pm.x),min(pm.y,sz.y-pm.y));
+        tu=(tu-0.05)/0.90; tv=(tv-0.16)/0.68;
+        float tx=signTxt(row,mix(vWin.x,vWin.y,tu),tv);
+        vec3 board,ink; signPal(row,board,ink);
+        float rim=step(edge,0.045);
+        if(fb(fl,1.)){
+          // neon: dark sheet metal, the letters and a border tube alight
+          vec3 neon=mod(row,3.)<1.?S3(1.0,0.20,0.12):mod(row,3.)<2.?S3(0.25,0.85,1.0):S3(1.0,0.62,0.15);
+          float tube=step(abs(edge-0.09),0.018);
+          sAlbedo=mix(S3(0.07,0.07,0.08),neon*0.5,max(tx,tube));
+          sEmis=neon*(tx*2.4+tube*1.6)*(0.93+0.07*sin(uTime*29.+seed*50.));
+          sRough=0.4;
+        } else {
+          sAlbedo=mix(mix(board,ink,tx),ink*0.8,rim)*(0.9+0.15*vnoise(pm*7.+seed*9.));
+          sRough=0.6;
+        }
+      } else { sAlbedo=S3(0.08,0.08,0.09); sRough=0.5; }
+    } else if(style==3){
+      // ---- a name in separate letters fixed to the wall: only the letters are there
+      if(abs(n.z)<0.5) discard;
+      vec2 uv=vec2(lp.x/sz.x+0.5,lp.y/sz.y+0.5);
+      if(n.z<0.) discard;
+      float tx=signTxt(row,mix(vWin.x,vWin.y,uv.x),uv.y);
+      if(tx<0.45) discard;
+      sAlbedo=vTint*(0.9+0.2*vnoise(lp.xy*9.)); sRough=0.35;
+    } else if(style==5){
+      // ---- a painted signboard over a shop: a ruled border and the name, in the shop's own colours
+      vec2 uv=vec2(lp.x/sz.x+0.5,lp.y/sz.y+0.5);
+      if(n.z<-0.5) uv.x=1.-uv.x;
+      vec3 board,ink; signPal(row,board,ink);
+      vec2 pm=vec2(uv.x*sz.x,uv.y*sz.y); float edge=min(min(pm.x,sz.x-pm.x),min(pm.y,sz.y-pm.y));
+      float th=clamp(vWin.z,0.2,0.75);
+      float tx=signTxt(row,mix(vWin.x,vWin.y,(uv.x-0.5)/max(vWin.w,0.05)+0.5),(uv.y-0.5)/th+0.5)*step(0.5,abs(n.z));
+      float rule=step(abs(edge-0.07),0.012)*step(0.5,abs(n.z));
+      vec3 c=mix(board,ink,max(tx,rule*0.8));
+      c*=0.88+0.2*vnoise(pm*vec2(2.,26.)+seed*7.);   // brush marks along the boards
+      sAlbedo=c; sRough=0.62; sBump=0.004*tx;
+    } else {
+      // ---- rooftop sign: neon letters on an open steel lattice, read from both sides
+      if(abs(n.z)<0.5) discard;
+      if(n.z<0.&&vInfo.z>0.5) discard;   // a three-faced sign reads from outside only, or the far faces show through the near one
+      vec2 uv=vec2(lp.x/sz.x+0.5,lp.y/sz.y+0.5);
+      if(n.z<0.) uv.x=1.-uv.x;
+      float lg=vWin.z, used=max(vWin.w,0.05);
+      float ty=(uv.y-lg)/(1.-lg), tu=(uv.x-0.5)/used+0.5;
+      float tx=signTxt(row,mix(vWin.x,vWin.y,tu),ty);
+      vec2 pm=vec2(uv.x*sz.x,uv.y*sz.y);
+      float post=step(abs(fract(pm.x/1.6+0.5)-0.5)*1.6,0.045);
+      float rail=step(abs(pm.y-lg*sz.y-0.05),0.04)+step(abs(pm.y-sz.y+0.06),0.04)+step(abs(pm.y-0.06),0.04);
+      float brace=step(abs(fract((pm.x+pm.y)/1.6)-0.5)*1.6,0.03)*step(pm.y,lg*sz.y);
+      float frame=clamp(post+rail+brace,0.,1.)*step(abs(tu-0.5),0.5+0.4/sz.x);
+      if(tx<0.4&&frame<0.5) discard;
+      float on=step(0.4,tx);
+      float flick=0.94+0.06*sin(uTime*23.+seed*60.);
+      sAlbedo=mix(S3(0.10,0.10,0.11),vTint,on);
+      sEmis=vTint*on*1.15*flick;
+      sRough=0.5;
+    }
   } else if(kind==10){
+    if(style==1){
+      // ---- one face of the theatre's marquee: the name in neon over a lit programme board with changeable letters
+      if(abs(n.z)<0.5){ sAlbedo=S3(0.55,0.10,0.08); sRough=0.5; }
+      else {
+        float a=lp.x/sz.x+0.5; if(n.z<0.) a=1.-a;
+        float yy=lp.y/sz.y+0.5;
+        vec2 pm=vec2(a*sz.x,yy*sz.y);
+        float split=0.60;
+        if(yy<split){
+          float ty=(yy-0.17)/(split-0.27);
+          float lw=min(0.92,(vWin.y-vWin.x)*12.*(split-0.27)*sz.y/sz.x*1.05);   // letters keep their shape; a long title is squeezed to fit
+          float tu=(a-0.5)/lw+0.5;
+          float tx=signTxt(floor(vUVo.w+0.5),mix(vWin.x,vWin.y,tu),ty);
+          float track=step(abs(fract((yy-0.10)/(split-0.16)*3.+0.5)-0.5),0.03);
+          vec3 panel=S3(0.93,0.91,0.84);
+          sAlbedo=mix(mix(panel,panel*0.8,track),S3(0.62,0.05,0.04),tx);
+          sEmis=panel*(1.-tx)*0.42;
+          float bulb=smoothstep(0.30,0.10,length(vec2(fract(pm.x/0.22)-0.5,(pm.y-0.07)/0.22)))*step(pm.y,0.16);
+          sAlbedo=mix(sAlbedo,S3(0.50,0.09,0.07),step(pm.y,0.15));
+          sEmis=mix(sEmis,vec3(0.),step(pm.y,0.15))+S3(1.0,0.80,0.46)*bulb*2.4*(0.7+0.3*sin(uTime*6.+floor(pm.x/0.22)*2.1));
+        } else {
+          float ty=(yy-split-0.05)/(1.-split-0.12);
+          float lw=min(0.86,(vWin.w-vWin.z)*12.*(1.-split-0.12)*sz.y/sz.x*1.05);
+          float tu=(a-0.5)/lw+0.5;
+          float tx=signTxt(13.,mix(vWin.z,vWin.w,tu),ty);
+          float tube=step(abs(yy-split-0.025),0.012)+step(abs(yy-0.975),0.012);
+          sAlbedo=mix(S3(0.20,0.04,0.04),S3(0.9,0.5,0.3),max(tx,tube));
+          sEmis=S3(1.0,0.86,0.42)*tx*2.5*(0.92+0.08*sin(uTime*27.))+S3(1.0,0.22,0.10)*tube*2.2;
+        }
+        sRough=0.4;
+      }
+    } else
     // ---- theatre marquee canopy
     if(n.y<-0.5){
       vec2 q=lp.xz/0.34; vec2 f=fract(q)-0.5;
@@ -640,18 +775,7 @@ void segSurface(){
       float tw=0.75+0.25*sin(uTime*5.+hash21(floor(q))*40.);
       sAlbedo=S3(0.62,0.56,0.42); sEmis=S3(1.0,0.80,0.46)*bulb*2.4*tw;
     } else if(n.y>0.5){ sAlbedo=S3(0.25,0.24,0.23); }
-    else {
-      float a=abs(n.x)>0.5?lp.z/sz.z+0.5:lp.x/sz.x+0.5;
-      if(n.x>0.5||n.z<-0.5) a=1.-a;
-      float yy=lp.y/sz.y+0.5;
-      float rep=abs(n.x)>0.5?0.42:1.0;
-      float tx=texture2D(uSignTex,vec2(0.125+clamp(a,0.,1.)*0.375,yy*0.125)).r*step(abs(n.x),0.5);
-      float border=step(yy,0.12)+step(0.88,yy);
-      vec3 panel=S3(0.66,0.64,0.56);
-      sAlbedo=mix(panel,S3(0.05,0.05,0.05),tx);
-      sEmis=panel*(1.-tx)*(1.-border)*0.45 + S3(1.0,0.2,0.1)*border*2.4*(0.85+0.15*sin(uTime*9.+a*40.));
-      sRough=0.4;
-    }
+    else { sAlbedo=S3(0.45,0.09,0.07); sRough=0.5; }
   } else if(kind==13){
     // ---- park masonry and woodwork: dressed limestone in courses, or painted boards
     float a=abs(n.x)>0.5?lp.z:lp.x;

@@ -3,19 +3,19 @@
     "fallback": {
       "info": {
         "source": "fallback",
-        "buildings": 297,
-        "structures": 308,
+        "buildings": 293,
+        "structures": 296,
         "vehicles": 240,
-        "context": 74,
+        "context": 77,
         "ties": 5043,
-        "glass": 14748,
-        "segs": 118914,
+        "glass": 12714,
+        "segs": 107125,
         "dyn": 0,
         "ghosts": 0,
         "pending": 0,
-        "fixed": 1562,
+        "fixed": 2146,
         "cells": 121,
-        "batches": 173,
+        "batches": 172,
         "stats": {
           "segsDestroyed": 0,
           "collapsed": 0,
@@ -26,8 +26,8 @@
           "render": 0
         },
         "draw": {
-          "calls": 136,
-          "tris": 2015170
+          "calls": 135,
+          "tris": 1903306
         },
         "spawn": [
           -42.5,
@@ -35,45 +35,103 @@
           0
         ]
       },
+      "abilene": {
+        "places": [
+          "garage",
+          "nccil",
+          "elks",
+          "cypress",
+          "compton",
+          "grace",
+          "okelley",
+          "local",
+          "paramount",
+          "wooten",
+          "alexander",
+          "mims",
+          "bogies",
+          "monks",
+          "vagabond",
+          "underone",
+          "fatboss",
+          "grain",
+          "grant",
+          "bettyjune",
+          "federal",
+          "depot",
+          "vletas"
+        ],
+        "roof": [
+          "The Grace Museum",
+          "Hotel Wooten"
+        ],
+        "lettered": [
+          "NCCIL Parking Garage",
+          "NCCIL",
+          "Elks Building",
+          "Cypress Building",
+          "The Grace Museum",
+          "Alexander Building",
+          "Mims Building",
+          "Grant Building",
+          "Federal Building",
+          "Texas & Pacific Railway Depot"
+        ],
+        "dino": "NCCIL Parking Garage",
+        "signs": {
+          "board": 409,
+          "letters": 173,
+          "hang": 189,
+          "blade": 80,
+          "neon": 29,
+          "awning": 197,
+          "real": 17
+        },
+        "th": {
+          "x": -50.6,
+          "z": -339.5,
+          "nx": 1
+        }
+      },
       "rubble": {
-        "pieces": 8513,
-        "bits": 6252,
-        "under25cm": 4212,
-        "to60cm": 2398,
-        "to120cm": 1330,
-        "over120cm": 573,
-        "smallest": 0.07,
-        "largest": 4.11
+        "pieces": 4259,
+        "bits": 3589,
+        "under25cm": 2336,
+        "to60cm": 1342,
+        "to120cm": 390,
+        "over120cm": 191,
+        "smallest": 0.08,
+        "largest": 4.2
       },
       "tools": {
-        "target": "#232",
-        "dist": 5.4,
+        "target": "#224",
+        "dist": 9.4,
         "cut": {
           "cuts": 6,
           "breaches": 6,
           "lost": 0,
-          "dyn": 7
+          "dyn": 26
         },
         "floor": {
           "dropped": 1,
-          "state": 1,
-          "lost": 3,
+          "state": 3,
+          "lost": 1,
           "collapsed": 0
         },
         "torch": {
           "melts": 1,
           "breaches": 1,
-          "dyn": -3
+          "dyn": -6
         },
         "grab": "veh",
         "lift": 8.4,
         "carried": 7,
         "held": true,
         "thrown": {
-          "hits": 1,
-          "B": 0.7,
-          "damage": 1,
-          "carDmg": 0.37
+          "hits": 2,
+          "B": 0.95,
+          "damage": 4,
+          "carDmg": 0.93
         },
         "gates": [
           true,
@@ -83,13 +141,13 @@
           "ticks": 36,
           "jumps": 1,
           "toB": 0.7,
-          "speed": 9.2,
+          "speed": 10.4,
           "after": 1
         },
         "rocketOut": 1,
         "hook": true,
         "reel": {
-          "top": 7.5,
+          "top": 10.6,
           "on": true,
           "L": 1.6
         },
@@ -105,154 +163,154 @@
         "recharged": 1
       },
       "perf": {
-        "simMsMidCollapse": 6.6,
-        "liveBodiesMidCollapse": 517,
-        "simMsIdle": 1.15,
-        "activeColliders": 2176,
-        "peakLiveBodies": 517
+        "simMsMidCollapse": 6.27,
+        "liveBodiesMidCollapse": 407,
+        "simMsIdle": 0.56,
+        "activeColliders": 1451,
+        "peakLiveBodies": 407
       },
       "audio": "running",
       "culling": {
-        "batches": 173,
+        "batches": 172,
         "views": [
           {
             "name": "street",
             "same": true,
             "on": {
-              "calls": 155,
-              "tris": 2368154
+              "calls": 152,
+              "tris": 2139958
             },
             "off": {
-              "calls": 400,
-              "tris": 5582436
+              "calls": 396,
+              "tris": 5213916
             }
           },
           {
             "name": "up",
             "same": true,
             "on": {
-              "calls": 106,
-              "tris": 1958596
+              "calls": 103,
+              "tris": 1770060
             },
             "off": {
-              "calls": 402,
-              "tris": 5610822
+              "calls": 398,
+              "tris": 5242302
             }
           },
           {
             "name": "skyline",
             "same": true,
             "on": {
-              "calls": 394,
-              "tris": 5507760
+              "calls": 391,
+              "tris": 5153734
             },
             "off": {
-              "calls": 423,
-              "tris": 5690324
+              "calls": 420,
+              "tris": 5334278
             }
           },
           {
             "name": "wreck0",
             "same": true,
             "on": {
-              "calls": 161,
-              "tris": 2437848
+              "calls": 155,
+              "tris": 2228846
             },
             "off": {
-              "calls": 408,
-              "tris": 5617548
+              "calls": 400,
+              "tris": 5245516
             }
           },
           {
             "name": "away0",
             "same": true,
             "on": {
-              "calls": 235,
-              "tris": 3556818
+              "calls": 228,
+              "tris": 3357654
             },
             "off": {
-              "calls": 423,
-              "tris": 5666148
+              "calls": 418,
+              "tris": 5295512
             }
           },
           {
             "name": "wreck1",
             "same": true,
             "on": {
-              "calls": 192,
-              "tris": 2747664
+              "calls": 189,
+              "tris": 2510580
             },
             "off": {
-              "calls": 414,
-              "tris": 5620796
+              "calls": 416,
+              "tris": 5289860
             }
           },
           {
             "name": "away1",
             "same": true,
             "on": {
-              "calls": 209,
-              "tris": 3020636
+              "calls": 213,
+              "tris": 3075654
             },
             "off": {
-              "calls": 412,
-              "tris": 5620968
+              "calls": 415,
+              "tris": 5261194
             }
           },
           {
             "name": "wreck2",
             "same": true,
             "on": {
-              "calls": 189,
-              "tris": 2748138
+              "calls": 121,
+              "tris": 1935364
             },
             "off": {
-              "calls": 409,
-              "tris": 5612692
+              "calls": 389,
+              "tris": 5205888
             }
           },
           {
             "name": "away2",
             "same": true,
             "on": {
-              "calls": 213,
-              "tris": 3091534
+              "calls": 232,
+              "tris": 3437966
             },
             "off": {
-              "calls": 414,
-              "tris": 5624792
+              "calls": 406,
+              "tris": 5258446
             }
           }
         ]
       },
       "final": {
         "source": "fallback",
-        "buildings": 297,
-        "structures": 308,
+        "buildings": 293,
+        "structures": 296,
         "vehicles": 240,
-        "context": 74,
+        "context": 77,
         "ties": 5043,
-        "glass": 14748,
-        "segs": 118914,
+        "glass": 12714,
+        "segs": 107125,
         "dyn": 0,
         "ghosts": 0,
         "pending": 0,
-        "fixed": 6641,
-        "cells": 467,
-        "batches": 173,
+        "fixed": 6960,
+        "cells": 549,
+        "batches": 172,
         "stats": {
-          "segsDestroyed": 453,
+          "segsDestroyed": 202,
           "collapsed": 1,
-          "glass": 592,
-          "breaches": 63
+          "glass": 612,
+          "breaches": 45
         },
         "perf": {
           "sim": 0,
           "render": 0
         },
         "draw": {
-          "calls": 213,
-          "tris": 3091534
+          "calls": 232,
+          "tris": 3437966
         },
         "spawn": [
           -42.5,
@@ -273,16 +331,16 @@
         "buildings": 208,
         "structures": 215,
         "vehicles": 240,
-        "context": 105,
+        "context": 106,
         "ties": 4042,
         "glass": 12039,
-        "segs": 88211,
+        "segs": 88105,
         "dyn": 0,
         "ghosts": 0,
         "pending": 0,
-        "fixed": 1106,
+        "fixed": 1125,
         "cells": 121,
-        "batches": 170,
+        "batches": 171,
         "stats": {
           "segsDestroyed": 0,
           "collapsed": 0,
@@ -294,7 +352,7 @@
         },
         "draw": {
           "calls": 157,
-          "tris": 1984638
+          "tris": 1982610
         },
         "spawn": [
           -38.41480027311661,
@@ -311,32 +369,32 @@
     "live": {
       "pointerLock": true,
       "pitch": 0.07,
-      "t": 5.316666666666658,
+      "t": 5.516666666666658,
       "fps": 7,
       "w": 0,
       "shots": 1,
       "perf": {
-        "sim": 10.422567035565317,
-        "render": 6.7643261648270645
+        "sim": 7.293831372345694,
+        "render": 6.2044553220487995
       },
       "hud": "1",
       "scaling": {
         "before": {
           "scale": 0.5,
-          "tier": 2,
+          "tier": 3,
           "pixelRatio": 0.5,
           "shadow": 1024,
           "gpuTimer": false,
-          "ms": 788.8666666666637,
-          "cpu": 5.800000000020695,
+          "ms": 699.9666666666672,
+          "cpu": 2.4111111111318073,
           "gpu": null,
           "target": 16.666666666666668,
-          "firstMs": 1977.7000000000019,
+          "firstMs": 1877.7333333333336,
           "refreshMs": 16.666666666666668,
-          "changes": 3,
+          "changes": 4,
           "probing": false,
           "cool": 0,
-          "fps": 7
+          "fps": 6
         },
         "after": {
           "scale": 0.5,
@@ -344,11 +402,11 @@
           "pixelRatio": 0.5,
           "shadow": 1024,
           "gpuTimer": false,
-          "ms": 866.6333333333363,
-          "cpu": 4.988888888878541,
+          "ms": 622.200000000002,
+          "cpu": 1.7222222223257024,
           "gpu": null,
           "target": 16.666666666666668,
-          "firstMs": 1977.7000000000019,
+          "firstMs": 1877.7333333333336,
           "refreshMs": 16.666666666666668,
           "changes": 4,
           "probing": false,
@@ -369,6 +427,10 @@
   },
   "failures": [],
   "shots": [
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k1_paramount.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k2_wooten_sign.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k3_cypress_shops.png",
+    "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/k4_dino_bob.png",
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/a_skyline_rail.png",
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/a2_depot_tracks.png",
     "/tmp/claude-0/s/197517215351/scratchpad/snap/shots/b_street_storefronts.png",

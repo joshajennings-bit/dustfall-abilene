@@ -5,13 +5,14 @@ import { rng, hashInt, clamp, polyArea, polyCentroid, pointInPoly, distSeg, simp
 import { RADIUS } from './map.js';
 import { T, addSeg, addDep, setGlass, buildings } from './segs.js';
 import { makeGroundMaterial, makeGlassMaterial, SUN_DIR } from './materials.js';
+import { SIGN_ROWS, ROW, PLACES, findPlace } from './abilene.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const lin = (r, g, b) => { const c = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace); return [c.r, c.g, c.b]; };
 const ROADW = { motorway: 16, trunk: 16, primary: 15, secondary: 14, tertiary: 13, residential: 11, unclassified: 11, living_street: 9, service: 5.5, pedestrian: 6, track: 4 };
 const FOOT = { footway: 2.4, path: 2.0, cycleway: 2.4, steps: 2.2 };
 
-export const city = { roads: [], streets: [], rails: [], blds: [], landmarks: {}, intersections: [], context: [], parks: [] };
+export const city = { roads: [], streets: [], rails: [], blds: [], landmarks: {}, intersections: [], context: [], parks: [], signs: { board: 0, letters: 0, hang: 0, blade: 0, neon: 0, awning: 0, real: 0 } };
 export function inContext(x, z, m = 2) {
   for (const c of city.context) if (Math.abs(x - c[0]) < c[2] + m && Math.abs(z - c[1]) < c[3] + m) return true;
   return false;
@@ -619,6 +620,7 @@ const PAINT = [[0.84, 0.79, 0.66], [0.78, 0.76, 0.70], [0.70, 0.64, 0.52], [0.62
 
 function inferLevels(B, R) {
   const t = B.tags, name = (t.name || '').toLowerCase();
+  if (B.place && B.place.levels) return B.place.levels;
   let lv = parseFloat(t['building:levels']);
   if (lv > 0) return clamp(Math.round(lv), 1, 22);
   const h = parseFloat(t.height);
@@ -647,6 +649,13 @@ function pickStyle(B, F, R) {
   const pick = (a) => lin(...a[Math.floor(R() * a.length)]);
   if (B.isDepot) return { type: 3, tint: lin(0.55, 0.22, 0.15), arch: 2, groundH: 5.4, floorH: 4.0, parapet: 0, cornice: false, storefront: false, awning: false, belt: false, ps: 0.78, panelW: 3.7, tile: true };
   if (B.isTheater) return { type: 4, tint: lin(0.74, 0.60, 0.42), arch: 2, groundH: 4.8, floorH: 4.2, parapet: 1.0, cornice: true, storefront: true, awning: false, belt: true, ps: 0.8, panelW: 3.4 };
+  const pl = B.place;
+  if (pl && pl.look === 'tower') return { type: 1, tint: lin(...pl.tint), arch: 0, groundH: 5.0, floorH: 3.6, parapet: 1.2, cornice: false, storefront: true, awning: false, belt: false, ps: 0.95, panelW: 3.4 };
+  if (pl && pl.look === 'plain') return { type: 2, tint: lin(...pl.tint), arch: 0, groundH: 4.2, floorH: 3.6, parapet: 0.55, cornice: false, storefront: false, awning: false, belt: false, ps: 0.55, panelW: 4.2 };
+  if (pl && pl.look === 'brick') {
+    const tint = pl.tint ? lin(...pl.tint) : pick(RED), ar = R();
+    return { type: 0, tint, arch: pl.stone ? 0 : ar < 0.4 ? 0 : ar < 0.75 ? 1 : 2, groundH: 4.4, floorH: 3.8, parapet: 1.0, cornice: true, storefront: !pl.stone && pl.id !== 'nccil' && pl.id !== 'elks', awning: true, belt: true, ps: 0.72, panelW: 3.5 };
+  }
   if (F >= 7) return { type: 1, tint: pick([...BUFF, RED[3], RED[5], [0.60, 0.42, 0.30]]), arch: 0, groundH: 5.0, floorH: 3.6, parapet: 1.2, cornice: false, storefront: true, awning: false, belt: false, ps: 0.95, panelW: 3.4 };
   const util = /^(warehouse|industrial|garage|garages|shed|roof|retail|supermarket|carport|service)$/.test(t.building || '') || B.area < 70 || B.area > 3200;
   if (util || R() < 0.13) return { type: 2, tint: pick(PAINT), arch: 0, groundH: F === 1 ? 5.0 : 4.2, floorH: 3.6, parapet: 0.55, cornice: false, storefront: R() < 0.35, awning: false, belt: false, ps: 0.55, panelW: 4.2 };
@@ -680,18 +689,15 @@ function classifyEdges(B) {
 // glass panes
 // ---------------------------------------------------------------------------------------------------
 const glassM = [], glassA = [];
-// what each name on the sign atlas sells: 0 general store, 1 clothing, 2 cafe, 3 offices and showrooms (same order as `shops`)
-// Shop names (invented) and the kind of interior each gets behind its window: 0 shelves of goods, 1 clothing,
+// Shop names and the kind of interior each gets behind its window (see abilene.js): 0 shelves of goods, 1 clothing,
 // 2 food counter, 3 plain office or parlour.
-const SHOPS = ['ABILENE DRUG CO.', 'WESTERN WEAR', 'CYPRESS ST. CAFE', 'HARDWARE & FEED', 'BOOTS & SADDLES', 'FRONTIER BANK', 'DRY GOODS', 'LONE STAR BAKERY', 'BARBER SHOP', 'T&P LUNCH ROOM', 'MERCANTILE CO.', 'FURNITURE', 'PINE ST. RECORDS', 'JEWELERS',
-  'KEY CITY NEWS', 'SHOE REPAIR', 'SODA FOUNTAIN', 'TAILOR & CLEANERS', 'FIVE & DIME', 'PRAIRIE BOOKS', 'CAMERA SHOP', 'OPTICIAN', 'MUSIC & PIANOS', 'RADIO REPAIR', 'FLORIST', 'TOYS & HOBBIES', 'STATIONERS', 'SEED & GRAIN', 'HATTER', 'ICE CREAM PARLOR'];
-const SHOP_TRADE = [0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 3, 0, 3, 2, 1, 0, 0, 0, 3, 3, 0, 2, 0, 0, 0, 1, 2];
-// Every storefront bay takes the name whose nearest other use is furthest away, so the same shop does not turn up
-// twice in one view of a street.
+const SHOP_TRADE = SIGN_ROWS.map((r) => r[1]);
+// A lot nobody has named takes the invented name whose nearest other use is furthest away, so the same shop does not
+// turn up twice in one view of a street.
 const shopSigns = [];
 function pickShop(x, z, salt) {
-  let best = 0, bv = -1;
-  for (let r = 0; r < SHOPS.length; r++) {
+  let best = ROW.GENERIC0, bv = -1;
+  for (let r = ROW.GENERIC0; r < SIGN_ROWS.length; r++) {
     let d = 1e6;
     for (let i = 0; i < shopSigns.length; i += 3) if (shopSigns[i + 2] === r) { const e = Math.hypot(shopSigns[i] - x, shopSigns[i + 1] - z); if (e < d) d = e; }
     const v = Math.min(d, 400) + (hashInt(salt * 31 + r * 17) % 100) * 0.3;
@@ -700,6 +706,25 @@ function pickShop(x, z, salt) {
   shopSigns.push(x, z, best);
   return best;
 }
+// The sign sheet: every row is 768 x 64 px. Lettering is measured once so a sign can be cut to the width of its
+// own words (rowSpan gives the part of the row a name occupies, as fractions of the row).
+const SIGN_FONTS = ['900 50px "Arial Black", "Helvetica Neue", Arial, sans-serif', '700 50px Georgia, "Times New Roman", serif', 'italic 700 50px Georgia, "Times New Roman", serif',
+  '700 50px "Courier New", Courier, monospace', '800 50px "Trebuchet MS", "Helvetica Neue", Arial, sans-serif', '900 50px Impact, "Arial Narrow", "Arial Black", sans-serif'];
+const SERIF_ROWS = new Set([ROW.POST, ROW.GRACE_MUSEUM, ROW.ELKS, ROW.CYPRESS_BLDG, ROW.MIMS, ROW.ALEXANDER, ROW.GRANT]);
+const signFont = (r) => (r < 15 || (r >= 27 && r < 32) ? SIGN_FONTS[SERIF_ROWS.has(r) ? 1 : 0] : SIGN_FONTS[(r * 7 + 3) % SIGN_FONTS.length]);
+let signW = null;
+function rowSpan(r) {
+  if (!signW) {
+    const c = document.createElement('canvas').getContext('2d');
+    signW = SIGN_ROWS.map((row, i) => { c.font = signFont(i); return Math.min(700, c.measureText(row[0]).width) / 768; });
+  }
+  const w = signW[r] / 2 + 0.012;
+  return [0.5 - w, 0.5 + w];
+}
+// how long a sign has to be for lettering `h` metres tall
+const signLen = (r, h) => { const sp = rowSpan(r); return (sp[1] - sp[0]) * 768 / 64 * h * 1.18; };
+// board and awning colours a tenant picks from
+const AWN = [[0.16, 0.30, 0.20], [0.45, 0.10, 0.10], [0.10, 0.16, 0.30], [0.10, 0.10, 0.11], [0.62, 0.42, 0.14], [0.26, 0.36, 0.40], [0.50, 0.24, 0.12]].map((c) => lin(c[0], c[1], c[2]));
 function addGlass(host, x, y, z, yaw, w, h, type, seed) {
   const gi = glassA.length / 4;
   const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -915,6 +940,39 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
       (B.ghostAt = B.ghostAt || []).push({ x: e.a[0] + e.ex * sc, z: e.a[1] + e.ez * sc, nx: e.nx, nz: e.nz, y: hi - H / 2, w: W });
     }
   }
+  // ---- who trades behind each storefront bay, and how they say so ----
+  // A shop takes one to three bays. Its name goes over the middle one, in one of the ways a main street does it: a
+  // painted signboard, letters fixed to the wall, or a board or blade hung out over the pavement; some add an awning.
+  // A building that is one institution has its name on the building, not over each bay.
+  const tenantOf = new Map(), tenants = [];
+  if (!parent && st.storefront) {
+    const pl = src.place, whole = !!pl && pl.tenant !== undefined;
+    for (let i = 0; i < n; i++) {
+      if (cls[i] !== 0) continue;
+      const bays = [];
+      slots.forEach((s, j) => { if (!s.P && s.edge === i && s.w >= 2.0) bays.push(j); });
+      for (let k = 0; k < bays.length;) {
+        const left = bays.length - k;
+        let size = pl ? left : Math.min(left, 1 + (hashInt(B.idx * 77 + i * 13 + k * 5) % 3));
+        if (left - size === 1) size++;
+        const js = bays.slice(k, k + size); k += size;
+        const mid = js[(js.length - 1) >> 1], sm = slots[mid], h = hashInt(B.idx * 131 + mid * 17 + 5);
+        let row = ROW.HOTEL, sv = 3;
+        if (!pl || whole) {
+          row = whole ? pl.tenant : pickShop(sm.x, sm.z, src.order * 131 + mid);
+          const m = h % 100, t = { js, mid, row, sv: 0, hang: 0, aw: null, neon: SHOP_TRADE[row] === 2 && (h >> 16) % 2 === 0, stripe: (h >> 20) % 3 === 0 };
+          if (st.type === 1) t.sv = m < 60 ? 1 : 0;
+          else if (whole && pl.blade !== undefined) { t.hang = 3; t.neon = true; }
+          else if (m < 40) t.sv = 0;
+          else if (m < 62) t.sv = 1;
+          else { t.sv = m < 88 ? 2 : 0; t.hang = F >= 2 && (h >> 8) % 3 === 0 ? 2 : 1; }
+          if (st.type === 0 && (h >> 12) % 100 < 42) t.aw = AWN[(h >> 4) % AWN.length];
+          sv = t.sv; tenants.push(t);
+        }
+        for (const j of js) tenantOf.set(j, { row, sv: 3 });   // the frieze itself is bare: boards and letters are fixed over it
+      }
+    }
+  }
   const topRing = [];
   const groundPanels = [];
   for (let f = 0; f < F; f++) {
@@ -939,8 +997,9 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
           win = [s.w / 2, sill, s.w / 2 - (isTall ? 0.5 : 0.24), fh - sill - (isTall ? 1.0 : 1.05)];
           flags |= 1 | 8;
           // the room behind the glass is fitted out for the trade on the signboard
-          srow = pickShop(s.x, s.z, src.order * 131 + j);
-          gtype = 1 + 16 * SHOP_TRADE[srow];
+          const tn = tenantOf.get(j) || { row: ROW.HOTEL, sv: 3 };
+          srow = tn.row + 64 * tn.sv;
+          gtype = 1 + 16 * SHOP_TRADE[tn.row];
         } else if (s.w >= 1.9 && (!ground || s.cls === 0 || (j % 2 === 0 && st.type !== 2) || (st.type === 2 && j % 3 === 0)) && !(st.type === 2 && !ground && j % 2 === 1 && s.cls !== 0)) {
           if (isTall) { const sill = 1.0; win = [s.w / 2, sill, Math.min((s.w - 1.25) / 2, 1.35), fh - sill - 0.55]; gtype = 2; flags |= 1; }
           else if (st.type === 3) { win = [s.w / 2, 1.05, Math.min(0.8, (s.w - 1.2) / 2), Math.min(fh - 2.0, 3.0)]; flags |= 1 | archBits; }
@@ -955,7 +1014,7 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
         if (win && id >= 0) {
           const off = TH / 2 - 0.2;
           addGlass(id, s.x + s.nx * off, y0 + win[1] + win[3] / 2, s.z + s.nz * off, s.yaw, win[2] * 2, win[3], gtype, R());
-          if (ground && (flags & 8)) groundPanels.push({ id, s, win });
+          if (ground && (flags & 8)) groundPanels.push({ id, s, win, j });
         }
       }
       if (top) topRing.push(ring[j]);
@@ -978,18 +1037,47 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
       addDep(host, id);
     }
   }
-  // ---- awnings over storefront bays ----
-  if (st.awning && groundPanels.length) {
-    for (const gp of groundPanels) {
+  // ---- each tenant's awning and hanging sign ----
+  for (const t of tenants) {
+    const sc = city.signs;
+    if (t.sv === 0) sc.board++; else if (t.sv === 1) sc.letters++;
+    if (t.hang === 1) sc.hang++; else if (t.hang) sc.blade++;
+    if (t.hang && t.neon) sc.neon++;
+    if (t.aw) sc.awning++;
+    if (t.row < ROW.GENERIC0) sc.real++;
+    if (t.aw) for (const gp of groundPanels) {
+      if (!t.js.includes(gp.j)) continue;
       const s = gp.s, a = 0.4, d = 1.5;
-      const yTop = baseY + gp.win[1] + gp.win[3] + 0.3;
+      const yTop = baseY + gp.win[1] + gp.win[3] + 0.14;
       const o = TH / 2 + Math.cos(a) * d / 2 + 0.03;
-      const id = add({ type: T.AWNING, floor: 0, x: s.x + s.nx * o, y: yTop - Math.sin(a) * d / 2, z: s.z + s.nz * o, q: qMul(qYaw(s.yaw), qAxis(1, 0, 0, a)), sx: s.w - 0.08, sy: 0.06, sz: d, seed, u0: -s.s, tint: st.tint });
+      const id = add({ type: T.AWNING, floor: 0, x: s.x + s.nx * o, y: yTop - Math.sin(a) * d / 2, z: s.z + s.nz * o, q: qMul(qYaw(s.yaw), qAxis(1, 0, 0, a)), sx: s.w - 0.08, sy: 0.06, sz: d, seed, flags: t.stripe ? 3 : 1, u0: -s.s, tint: t.aw });
       addDep(gp.id, id);
       // scalloped valance hanging from the front edge
       const of = TH / 2 + Math.cos(a) * d + 0.03;
-      const vid = add({ type: T.AWNING, style: 1, floor: 0, x: s.x + s.nx * of, y: yTop - Math.sin(a) * d - 0.10, z: s.z + s.nz * of, q: qYaw(s.yaw), sx: s.w - 0.08, sy: 0.26, sz: 0.03, seed, u0: -s.s, tint: st.tint });
+      const vid = add({ type: T.AWNING, style: 1, floor: 0, x: s.x + s.nx * of, y: yTop - Math.sin(a) * d - 0.10, z: s.z + s.nz * of, q: qYaw(s.yaw), sx: s.w - 0.08, sy: 0.26, sz: 0.03, seed, flags: t.stripe ? 3 : 1, u0: -s.s, tint: t.aw });
       addDep(gp.id, vid);
+    }
+    if (t.sv < 2 && B.ring[0][t.mid] >= 0) {
+      // the name over the shop, as wide as the shop: a painted board (0) or separate letters on the wall (1)
+      const s = slots[t.mid], a = slots[t.js[0]], b = slots[t.js[t.js.length - 1]];
+      const span = b.s + b.w / 2 - (a.s - a.w / 2), uc = -((a.s - a.w / 2 + b.s + b.w / 2) / 2 - s.s);
+      const hL = t.sv ? 0.58 : 0.5, full = signLen(t.row, hL), Wt = Math.min(span - (t.sv ? 0.7 : 1.0), full), kk = Wt / full;
+      const W = t.sv ? Wt : clamp(Wt + 1.0, Math.min(span - 0.3, 3.2), span - 0.3), H = t.sv ? hL * kk : 0.8;
+      const o = TH / 2 + 0.2, fh = floorH[0], t2 = st.tint, pale = t2[0] * 0.3 + t2[1] * 0.5 + t2[2] * 0.2 > 0.2;
+      const id = add({ type: T.SIGN, style: t.sv ? 3 : 5, floor: 0, x: s.x + s.nz * uc + s.nx * o, y: baseY + fh - 0.55, z: s.z - s.nx * uc + s.nz * o, q: qYaw(s.yaw), sx: W, sy: H, sz: 0.06, seed, w0: t.row,
+        win: [...rowSpan(t.row), hL * kk / 0.8, Wt / W], tint: t.sv ? (pale ? lin(0.13, 0.11, 0.09) : lin(0.90, 0.86, 0.74)) : AWN[t.row % AWN.length] });
+      addDep(B.ring[0][t.mid], id);
+    }
+    if (t.hang && B.ring[0][t.mid] >= 0) {
+      // 1: a board hung out over the pavement, lettered on both faces. 2: a narrow blade read from top to bottom.
+      // 3: a tall neon blade up the front of the building.
+      const s = slots[t.mid], f = F >= 2 ? 1 : 0, up = t.hang >= 2;
+      const sy = t.hang === 3 ? Math.min(7.5, (F - 1) * st.floorH - 0.8) : up ? Math.min(3.0, st.floorH - 0.5) : 0.66;
+      const len = t.hang === 3 ? 1.05 : up ? 0.78 : clamp(signLen(t.row, 0.42), 1.1, 1.9);
+      const y = F >= 2 ? baseY + st.groundH + (up ? sy / 2 + 0.15 : 0.62) : baseY + st.groundH - 0.75;
+      const uc = s.w / 2, o = TH / 2 + len / 2 + 0.1;
+      const id = add({ type: T.SIGN, style: up ? 2 : 1, floor: f, x: s.x + s.nz * uc + s.nx * o, y, z: s.z - s.nx * uc + s.nz * o, q: qYaw(s.yaw), sx: 0.12, sy, sz: len, seed, w0: t.row, flags: t.neon ? 1 : 0, win: [...rowSpan(t.row), 0, 0], tint: t.aw || AWN[t.row % AWN.length] });
+      addDep(B.ring[f][t.mid], id);
     }
   }
   // ---- floor slabs + interior columns on a grid aligned to the longest edge ----
@@ -1161,8 +1249,8 @@ function addTileRoof(B, R) {
   for (const side of [-1, 1]) gable(uc, side > 0 ? v1 - 0.2 : v0 + 0.2, side > 0 ? gyaw : gyaw + Math.PI, Math.min(9, (u1 - u0) * 0.22), gh * 0.9);
 }
 
-// Vertical neon blade sign + marquee canopy on the theatre's street facade.
-function addTheaterSign(B, scene) {
+// the face a building shows the town: its longest street edge, Cypress Street first where it has one
+function frontEdge(B) {
   let best = null, bl = 0;
   B.E.forEach((e, i) => {
     if (B.cls[i] !== 0) return;
@@ -1172,43 +1260,117 @@ function addTheaterSign(B, scene) {
     if (e.L + bonus > bl) { bl = e.L + bonus; best = e; }
   });
   if (!best) { best = B.E[0]; for (const e of B.E) if (e.L > best.L) best = e; }
-  const e = best;
+  return best;
+}
+const hostAt = (B, f, x, z) => { let b = -1, bd = 1e9; B.slots.forEach((s, j) => { const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; b = B.ring[Math.min(f, B.F - 1)][j]; } }); return b; };
+
+// The Paramount: a three-sided marquee over the pavement (a programme board on each face under the name in neon,
+// bulbs under the canopy) and a tall vertical sign that rises past the roofline.
+function addTheaterSign(B, scene) {
+  const e = frontEdge(B);
   const mx = (e.a[0] + e.b[0]) / 2, mz = (e.a[1] + e.b[1]) / 2;
-  const yaw = Math.atan2(e.nx, e.nz);
-  const hostAt = (f, x, z) => { let b = -1, bd = 1e9; B.slots.forEach((s, j) => { const d = Math.hypot(s.x - x, s.z - z); if (d < bd) { bd = d; b = B.ring[Math.min(f, B.F - 1)][j]; } }); return b; };
-  const mw = Math.min(e.L - 1.5, 9.5), md = 3.4;
-  const my = B.baseY + B.floorH[0] - 0.25;
-  const mId = B.addSeg({ type: T.MARQUEE, floor: 0, x: mx + e.nx * (md / 2 + 0.08), y: my, z: mz + e.nz * (md / 2 + 0.08), q: qYaw(yaw), sx: mw, sy: 1.1, sz: md, seed: 0.5, tint: [1, 1, 1] });
-  addDep(hostAt(0, mx, mz), mId);
-  const sh = Math.max(9.5, B.height - 4.2), sd = 1.7;
-  const sy = my + 0.9 + sh / 2;
-  const sId = B.addSeg({ type: T.SIGN, floor: 1, x: mx + e.nx * (sd / 2 + 0.12), y: sy, z: mz + e.nz * (sd / 2 + 0.12), q: qYaw(yaw), sx: 0.55, sy: sh, sz: sd, seed: 0.7, tint: [1, 1, 1] });
-  addDep(hostAt(1, mx, mz), sId);
+  const yaw = Math.atan2(e.nx, e.nz), ux = e.nz, uz = -e.nx;
+  const mw = Math.min(e.L - 1.5, 10.5), md = 3.2, wf = mw * 0.42, pH = 1.7;
+  const my = B.baseY + B.floorH[0] - 0.35;
+  const host = hostAt(B, 0, mx, mz);
+  const slab = (w, d) => addDep(host, B.addSeg({ type: T.MARQUEE, floor: 0, x: mx + e.nx * (d / 2 + 0.08), y: my - 0.55, z: mz + e.nz * (d / 2 + 0.08), q: qYaw(yaw), sx: w, sy: 0.4, sz: d, seed: 0.5, flags: 1, tint: [1, 1, 1] }));
+  slab(wf, md - 0.1); slab(mw - (mw - wf) * 0.5, md * 0.5);
+  const spP = rowSpan(ROW.PROGRAMME), spN = rowSpan(ROW.PARAMOUNT);
+  const panel = (cu, cd, w, turn) => {
+    const id = B.addSeg({ type: T.MARQUEE, style: 1, floor: 0, x: mx + ux * cu + e.nx * cd, y: my, z: mz + uz * cu + e.nz * cd, q: qYaw(yaw + turn), sx: w, sy: pH, sz: 0.16, seed: 0.5, w0: ROW.PROGRAMME, win: [spP[0], spP[1], spN[0], spN[1]], tint: [1, 1, 1] });
+    addDep(host, id);
+    return id;
+  };
+  const mId = panel(0, md + 0.08, wf + 0.1, 0);
+  const sl = Math.hypot((mw - wf) / 2, md), sa = Math.atan2(md, (mw - wf) / 2);
+  for (const sgn of [-1, 1]) panel(sgn * (mw + wf) / 4, md / 2 + 0.08, sl + 0.12, sgn * sa);
+  const bot = my + pH / 2 + 0.3, top = B.topY + 3.4, sh = top - bot, sd = 1.9, sy = (top + bot) / 2;
+  const sId = B.addSeg({ type: T.SIGN, floor: 1, x: mx + e.nx * (sd / 2 + 0.14), y: sy, z: mz + e.nz * (sd / 2 + 0.14), q: qYaw(yaw), sx: 0.6, sy: sh, sz: sd, seed: 0.7, tint: [1, 1, 1] });
+  addDep(hostAt(B, 1, mx, mz), sId);
   const light = new THREE.PointLight(0xffb060, 0, 34, 1.6);
-  light.position.set(mx + e.nx * 3.4, my - 1.2, mz + e.nz * 3.4);
+  light.position.set(mx + e.nx * 3.4, my - 1.6, mz + e.nz * 3.4);
   scene.add(light);
   city.landmarks.theater = { x: mx, z: mz, nx: e.nx, nz: e.nz, name: B.name, bld: B.idx, signSeg: sId, marqueeSeg: mId, light, signY: sy, signH: sh };
 }
 
+// A name in separate letters fixed to the wall over the entrance: bronze on pale stone, gilt on dark brick.
+function addWallLetters(B, row) {
+  const e = frontEdge(B);
+  let h = clamp(e.L / 34, B.style.type === 1 ? 0.6 : 0.52, 0.85);   // a long front carries bigger letters
+  h = Math.min(0.85, h * Math.max(1, 3.4 / signLen(row, h)));   // a short name is cut larger
+  const full = signLen(row, h), W = Math.min(e.L - 2.4, full), H = h * W / full;
+  if (W < 1) return;
+  const mx = (e.a[0] + e.b[0]) / 2, mz = (e.a[1] + e.b[1]) / 2, t = B.style.tint;
+  const pale = t[0] * 0.3 + t[1] * 0.5 + t[2] * 0.2 > 0.2;
+  const id = B.addSeg({ type: T.SIGN, style: 3, floor: 0, x: mx + e.nx * 0.2, y: B.baseY + B.floorH[0] - 0.55, z: mz + e.nz * 0.2, q: qYaw(Math.atan2(e.nx, e.nz)), sx: W, sy: H, sz: 0.05, seed: 0.3, w0: row, win: [...rowSpan(row), 0, 0], tint: pale ? lin(0.17, 0.13, 0.10) : lin(0.86, 0.74, 0.46) });
+  addDep(hostAt(B, 0, mx, mz), id);
+  (city.landmarks.lettered = city.landmarks.lettered || []).push({ name: B.name, row, x: mx, z: mz, nx: e.nx, nz: e.nz, y: B.baseY + B.floorH[0] - 0.55 });
+}
+
+// An open-frame rooftop sign: neon letters on a steel lattice, one word to a line, facing the street (or, with
+// `tri`, three faces round a triangle so it reads from anywhere in town).
+function addRoofSign(B, top, lines, tri) {
+  const e = frontEdge(B), yaw0 = Math.atan2(e.nx, e.nz);
+  let half = 1e9, along = 0;
+  for (const p of top.poly) { half = Math.min(half, Math.abs((p[0] - top.cx) * e.nx + (p[1] - top.cz) * e.nz)); along = Math.max(along, Math.abs((p[0] - top.cx) * e.nz - (p[1] - top.cz) * e.nx)); }
+  const H = tri ? clamp(along * 0.26, 2.0, 3.4) : clamp(along * 0.32, 1.8, 4.2);
+  let Wmax = 0;
+  for (const [row] of lines) Wmax = Math.max(Wmax, signLen(row, H));
+  const k = Math.min(1, (tri ? Math.min(half, along) * 1.5 : along * 2 - 1.5) / Wmax);
+  const faces = tri ? [0, 2.0944, 4.1888] : [0];
+  const host = hostAt(top, top.F - 1, top.cx + e.nx * half, top.cz + e.nz * half);
+  for (const fa of faces) {
+    const yaw = yaw0 + fa, nx = Math.sin(yaw), nz = Math.cos(yaw);
+    const off = tri ? Wmax * k / (2 * Math.sqrt(3)) + 0.1 : Math.max(half - 1.1, 0);
+    let y = top.topY - 0.25;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const [row, colr] = lines[i], hh = H * k, W = signLen(row, hh), lg = i === lines.length - 1 ? 1.3 : 0.3;
+      const id = top.addSeg({ type: T.SIGN, style: 4, floor: top.F - 1, x: top.cx + nx * off, y: y + (hh + lg) / 2, z: top.cz + nz * off, q: qYaw(yaw), sx: tri ? Wmax * k : W, sy: hh + lg, sz: 0.16, seed: 0.37 + i * 0.21, flags: tri ? 1 : 0, w0: row, win: [...rowSpan(row), lg / (hh + lg), tri ? W / (Wmax * k) : 1], tint: colr });
+      addDep(host, id);
+      y += hh + lg;
+    }
+  }
+  (city.landmarks.roofSigns = city.landmarks.roofSigns || []).push({ name: B.name, x: top.cx, z: top.cz, y: top.topY + 2, nx: e.nx, nz: e.nz });
+}
+
+// Dino Bob: the green dinosaur in a red cap who stands on the roof of the picture-book museum's garage holding a
+// small orange car. Built of painted blocks, so he comes apart like everything else when the roof under him goes.
+function addDino(B) {
+  const e = frontEdge(B), yaw = Math.atan2(e.nx, e.nz), ux = e.nz, uz = -e.nx;
+  const bx0 = (e.a[0] + e.b[0]) / 2 - e.nx * 1.5, bz0 = (e.a[1] + e.b[1]) / 2 - e.nz * 1.5, y0 = B.roofY;
+  const host = hostAt(B, B.F - 1, bx0 + e.nx * 1.5, bz0 + e.nz * 1.5);
+  const GREEN = lin(0.24, 0.52, 0.20), DARK = lin(0.16, 0.38, 0.15), REDC = lin(0.78, 0.10, 0.08), ORANGE = lin(0.93, 0.46, 0.08), BLACK = lin(0.06, 0.06, 0.06), WHITE = lin(0.9, 0.9, 0.86);
+  const box = (u, v, w, su, sv, sw, tint) => addDep(host, B.addSeg({ type: T.STONE, floor: B.F - 1, x: bx0 + ux * u + e.nx * w, y: y0 + v, z: bz0 + uz * u + e.nz * w, q: qYaw(yaw), sx: su, sy: sv, sz: sw, seed: 0.41, flags: 0, tint }));
+  for (const u of [-0.9, 0.9]) for (const w of [-0.45, 0.45]) box(u, 0.5, w, 0.55, 1.0, 0.55, DARK);
+  box(0, 1.85, 0, 3.2, 1.7, 1.5, GREEN);
+  box(1.45, 3.5, 0, 0.8, 2.0, 0.8, GREEN);
+  box(1.95, 4.75, 0, 1.7, 0.85, 0.95, GREEN);
+  box(2.45, 4.9, 0.49, 0.22, 0.22, 0.04, WHITE); box(2.45, 4.9, -0.49, 0.22, 0.22, 0.04, WHITE);
+  box(1.8, 5.3, 0, 1.15, 0.3, 1.0, REDC); box(2.6, 5.2, 0, 0.6, 0.1, 0.96, REDC);
+  box(-2.2, 1.7, 0, 1.4, 0.9, 1.0, GREEN); box(-3.4, 1.3, 0, 1.3, 0.6, 0.7, GREEN); box(-4.5, 1.0, 0, 1.1, 0.4, 0.45, DARK);
+  box(2.1, 2.6, 0.55, 1.4, 0.35, 0.35, DARK);
+  box(3.3, 3.1, 0.55, 1.9, 0.6, 0.95, ORANGE); box(3.25, 3.62, 0.55, 1.0, 0.48, 0.85, ORANGE);
+  box(2.7, 2.78, 0.55, 0.45, 0.45, 1.02, BLACK); box(3.9, 2.78, 0.55, 0.45, 0.45, 1.02, BLACK);
+  city.landmarks.dino = { x: bx0, z: bz0, y: y0 + 3, nx: e.nx, nz: e.nz, bld: B.idx };
+}
+
 function makeSignTexture() {
   const cv = document.createElement('canvas');
-  cv.width = 2048; cv.height = 1024;
+  cv.width = 2048; cv.height = 2048;
   const c = cv.getContext('2d');
-  c.fillStyle = '#000'; c.fillRect(0, 0, 2048, 1024);
+  c.fillStyle = '#000'; c.fillRect(0, 0, 2048, 2048);
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  // the theatre's vertical sign: one letter to a cell down the left-hand column
   const word = 'PARAMOUNT';
-  c.font = '900 92px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif';
-  const top = 70, cell = (1024 - 2 * top) / word.length;
-  for (let i = 0; i < word.length; i++) c.fillText(word[i], 128, top + cell * (i + 0.5));
-  c.font = '900 66px "Arial Black", Impact, Arial, sans-serif';
-  { const t = 'NOW SHOWING \u2605 GIANT \u2605', k = Math.min(1, 720 / c.measureText(t).width); c.save(); c.translate(256 + 384, 1024 - 64); c.scale(k, 1); c.fillText(t, 0, 0); c.restore(); }   // squeezed to its own strip: it used to spill a letter into the blade sign's column
-  // storefront signboards, 768 x 64 px each, in two columns to the right of the blade sign: fourteen rows in the
-  // first (the marquee strip takes the bottom of it), sixteen in the second
-  for (let r = 0; r < SHOPS.length; r++) {
-    c.font = (r % 3 === 1 ? 'italic ' : '') + '700 44px ' + (r % 2 ? 'Georgia, "Times New Roman", serif' : '"Arial Black", "Helvetica Neue", Arial, sans-serif');
-    const w = c.measureText(SHOPS[r]).width, k = Math.min(1, 640 / w);
-    const col = r < 14 ? 0 : 1, row = r < 14 ? r : r - 14;
-    c.save(); c.translate(256 + col * 768 + 384, row * 64 + 33); c.scale(k, 1); c.fillText(SHOPS[r], 0, 0); c.restore();
+  c.font = '900 168px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif';
+  const top = 50, cell = (2048 - 2 * top) / word.length;
+  for (let i = 0; i < word.length; i++) { const k = Math.min(1, 196 / c.measureText(word[i]).width); c.save(); c.translate(128, top + cell * (i + 0.5) + 8); c.scale(k, 1); c.fillText(word[i], 0, 0); c.restore(); }
+  // sixty-four rows of lettering, 768 x 64 px each, in two columns to the right of it
+  for (let r = 0; r < SIGN_ROWS.length; r++) {
+    c.font = signFont(r);
+    const k = Math.min(1, 700 / c.measureText(SIGN_ROWS[r][0]).width);
+    const col = r < 32 ? 0 : 1, row = r - col * 32;
+    c.save(); c.translate(256 + col * 768 + 384, row * 64 + 35); c.scale(k, 1); c.fillText(SIGN_ROWS[r][0], 0, 0); c.restore();
   }
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.NoColorSpace;
@@ -1226,12 +1388,12 @@ function makeGhostTexture() {
   c.fillStyle = '#fff'; c.strokeStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
   const SL = '"Arial Black", Impact, "Helvetica Neue", Arial, sans-serif', SF = 'Georgia, "Times New Roman", serif';
   const signs = [
-    [['GOLD STAR', 78, SL], ['FLOUR', 92, SL], ['BEST BY TEST', 30, SF]],
-    [['RANCH SUPPLY CO.', 58, SF], ['SADDLES \u00b7 HARNESS', 44, SL], ['FEED & SEED', 44, SL]],
+    [['BULL', 70, SL], ['DURHAM', 86, SL], ['SMOKING TOBACCO', 32, SF]],
+    [['SUN SUPPLY CO.', 60, SF], ['HARDWARE', 62, SL], ['WHOLESALE', 34, SL]],
     [['HOTEL', 104, SL], ['ROOMS $1 UP', 48, SF], ['FIREPROOF', 30, SL]],
-    [['DRINK', 40, SF], ['PRAIRIE COLA', 76, SL], ['ICE COLD  5\u00a2', 44, SF]],
-    [['WEST TEXAS', 70, SL], ['FURNITURE CO.', 60, SF], ['EASY TERMS', 30, SL]],
-    [["CATTLEMEN'S", 72, SF], ['CUT PLUG', 78, SL], ['MILD & MELLOW', 30, SF]],
+    [['ROBERTS', 78, SF], ['STUDIO', 82, SL], ['PORTRAITS', 32, SF]],
+    [['WILLARD', 66, SL], ['OVERLAND', 70, SL], ['SERVICE STATION', 34, SF]],
+    [['FULWILER', 76, SL], ['MOTOR CO.', 62, SF], ['SALES \u00b7 SERVICE', 30, SL]],
     [['ABILENE', 84, SL], ['STORAGE &', 52, SF], ['TRANSFER', 62, SL]],
     [['KEY CITY', 84, SL], ['COFFEE', 80, SF], ['ROASTED DAILY', 30, SL]],
   ];
@@ -1275,7 +1437,7 @@ function insetPoly(poly, d) {
 function buildBuildings(scene) {
   const lm = city.landmarks;
   // landmark detection (by name, else by proximity to the real-world location)
-  let depot = city.blds.find((b) => /depot|texas (and|&) pacific|t ?& ?p\b/i.test(b.tags.name || '') || b.tags.building === 'train_station' || b.tags.railway === 'station');
+  let depot = city.blds.find((b) => !/freight|warehouse/i.test(b.tags.name || '') && /texas (and|&) pacific|\bt ?& ?p\b|(railway|railroad|train|passenger|abilene) (depot|station)|^(the )?depot$/i.test(b.tags.name || '') || b.tags.building === 'train_station' || b.tags.railway === 'station');
   let theater = city.blds.find((b) => /paramount/i.test(b.tags.name || '')) || city.blds.find((b) => b.tags.amenity === 'theatre' || b.tags.amenity === 'cinema');
   if (!theater) {
     // closest mid-size building fronting Cypress Street
@@ -1301,6 +1463,9 @@ function buildBuildings(scene) {
       if (rd < 60 && sc < bd) { bd = sc; depot = b; }
     }
   }
+  for (const b of city.blds) b.place = findPlace(b.tags);
+  if (theater && !theater.place) theater.place = PLACES.find((p) => p.id === 'paramount');
+  if (depot && !depot.place) depot.place = PLACES.find((p) => p.id === 'depot');
   if (depot) depot.isDepot = true;
   if (theater && theater !== depot) theater.isTheater = true;
 
@@ -1328,16 +1493,27 @@ function buildBuildings(scene) {
     if (F >= 8 && b.poly.length === 4 && Math.min(b.maxx - b.minx, b.maxz - b.minz) > 17) crown = Math.max(1, Math.round(F * 0.16));
     const B = genBuilding(b, b.poly, 0, F - crown, st, cls, null, R);
     B.cls = cls;
+    let topB = B;
     if (crown) {
       const st2 = Object.assign({}, st, { parapet: 1.2 });
-      const C = genBuilding(b, insetPoly(b.poly, 3.2), B.roofY, crown, st2, new Uint8Array(4).fill(1), B, R);
+      const C = topB = genBuilding(b, insetPoly(b.poly, 3.2), B.roofY, crown, st2, new Uint8Array(4).fill(1), B, R);
       C.cls = new Uint8Array(4).fill(1);
       B.totalHeight = C.topY;
     } else B.totalHeight = B.topY;
     if (st.tile) addTileRoof(B, R);
     if (b.isTheater) addTheaterSign(B, scene);
+    const pl = b.place;
+    if (pl) {
+      if (pl.wall !== undefined) addWallLetters(B, pl.wall);
+      if (pl.roof) addRoofSign(B, topB, pl.roof, pl.tri);
+      if (pl.dino) addDino(B);
+      (lm.places = lm.places || []).push({ id: pl.id, name: B.name, x: b.cx, z: b.cz, bld: B.idx, levels: F });
+    }
     if (b.isDepot) lm.depot = { x: b.cx, z: b.cz, name: B.name, bld: B.idx };
   }
+  lm.signs = city.signs;
+  // the dinosaur stands on the museum itself where the map shows no garage for him
+  if (!lm.dino) { const nb = buildings.find((B) => !B.parent && B.src.place && B.src.place.id === 'nccil'); if (nb) addDino(nb); }
   for (const B of buildings) { B.segs = Int32Array.from(B.segIds); delete B.segIds; delete B.addSeg; }
   // tallest building (for HUD / tests)
   let tall = null;
@@ -1350,6 +1526,16 @@ function buildContext() {
   const R = rng(4242);
   const cols = [...RED, ...BUFF, ...PAINT];
   let n = 0;
+  // the tall buildings that stand just outside the core, where they are in town: the Windsor and the bank tower on
+  // Pine at North 4th, and the Enterprise Tower south of the tracks
+  for (const [x, z, w, dp, h, c] of [[101.5, -407, 28, 28, 39, [0.74, 0.62, 0.44]], [50.5, -409, 28, 30, 40, [0.62, 0.58, 0.52]], [-181, 548, 30, 30, 76, [0.60, 0.42, 0.30]]]) {
+    let bad = false;
+    for (const [ox, oz] of [[0, 0], [-w / 2, -dp / 2], [w / 2, -dp / 2], [-w / 2, dp / 2], [w / 2, dp / 2]]) if (insideBuilding(x + ox, z + oz, 2) || onRail(x + ox, z + oz, 7)) bad = true;
+    if (bad || Math.hypot(x, z) < RADIUS + 30) continue;
+    addSeg({ type: T.CONTEXT, x, y: h / 2, z, q: [0, 0, 0, 1], sx: w, sy: h, sz: dp, seed: 0.5, tint: lin(...c) });
+    city.context.push([x, z, w / 2, dp / 2]);
+    n++;
+  }
   for (let gx = -660; gx <= 660; gx += 58) for (let gz = -660; gz <= 660; gz += 58) {
     const x = gx + (R() - 0.5) * 26, z = gz + (R() - 0.5) * 26;
     const d = Math.hypot(x, z);

@@ -147,13 +147,41 @@ Every storey also has real partitions and a few desks, cabinets and counters rid
 blown open shows rooms, and the furniture goes down with the floor.
 
 Around the edges of the picture: the ground darkens softly at the foot of every building, awnings carry scalloped
-valances, each storefront bay has its own name (thirty of them, placed so the same one is never in sight twice) with a room fitted out for that trade, the blades on the signal arms
+valances, each shop has its own name and a room fitted out for that trade, the blades on the signal arms
 name the cross street, kerb bays downtown are filled with parked cars, and the streets cross the railway on timber
 grade crossings. Beyond the destructible core stand a water tower with the town's name on the tank and a concrete
 grain elevator beside the tracks, with flat-topped mesas along the horizon.
 
-Two blocks are parks, as they are downtown: Everman Park in front of the depot, with a bandstand, and a pocket
-park with a fountain between the Paramount and the hotel. Both have a watered lawn, brick walks, shade trees,
+## Downtown Abilene
+
+The built-in map puts the town's own buildings at their addresses (`src/abilene.js` is the table; with live map
+data the same table is matched by name or by `addr:housenumber` + `addr:street`). On the west side of Cypress:
+the Paramount Theatre at 352 and the Hotel Wooten at the corner of North 3rd with Minter Park between them, the
+O'Kelley building and The Local in the 200 block, the Cypress and Compton buildings and the Grace Museum in the
+100 block. On the east side: the Mims Building, Bogie's Deli and Monks Coffee Shop. On Pine: the Alexander
+Building, the Grant Building and the old Federal Building and post office. On Cedar: the NCCIL and its parking
+garage. Along North 1st: the Elks Building, the Texas & Pacific depot, the T&P freight warehouse and Candies by
+Vletas. The Windsor and the Enterprise Tower stand on the skyline outside the destructible core.
+
+Signs are made the way each one is made downtown, all as plain lettering in stock typefaces with no logos:
+
+- The Paramount has a three-sided marquee (the name in neon over a programme board on each face, chasing bulbs
+  under the canopy) and a vertical blade with a sunburst crown rising above the parapet.
+- The Hotel Wooten carries an open-frame rooftop sign, HOTEL in red over WOOTEN in blue, and the Grace a
+  three-faced rooftop GRACE. These are separate pieces of structure: knock out the roof and they fall.
+- Institutions have their names in mounted letters on the wall (THE GRACE MUSEUM, MIMS BUILDING, UNITED STATES
+  POST OFFICE, NCCIL, ABILENE on the depot) and no shop signs.
+- A shop takes one to three bays of a front and gets one of: a painted signboard across the whole shop, mounted
+  letters on the brick, a hanging board on a bracket, a vertical blade (some in neon), or a board and a hanging
+  sign together; plus an awning in its own colour, plain or striped, or none. Some forty-five shop names are lettered in
+  six typefaces, the real ones at their real addresses and invented ones everywhere else.
+- A green dinosaur in a red cap stands on the roof of the NCCIL parking garage beside a small orange car.
+- Blind side walls carry ghost signs with period Abilene wording.
+
+Sign colours, and the exact form of several signs, are guesses from descriptions rather than photographs.
+
+Three blocks are parks: Everman Park in front of the depot, with a bandstand, Minter Park with a fountain between
+the Paramount and the hotel, and a plaza on Cypress. All have a watered lawn, brick walks, shade trees,
 benches and lamps, and the bandstand and the fountain come apart like everything else. With live map data, any
 `leisure=park` or `garden` area in range is laid out the same way.
 

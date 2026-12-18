@@ -145,18 +145,26 @@ export function fallbackLayout() {
   const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
   const addB = (pts, tags = {}) => out.buildings.push({ id: bid++, pts, tags: Object.assign({ building: 'commercial' }, tags) });
 
-  // landmark lots: keyed by "blockX|blockZ|side" -> [{z0,z1,depth,tags}]
+  // The lots we know: keyed by "block|band|side" -> [{z0,z1,depth,tags}], north end first. Abilene numbers its
+  // north-south streets from the tracks (the 100 block runs from North 1st to North 2nd) with even numbers on the
+  // west side, so 352 Cypress is on the west side of Cypress half way up the 300 block.
+  const L = (z0, z1, depth, name, levels, more) => ({ z0, z1, depth, tags: Object.assign({ name, 'building:levels': String(levels) }, more || {}) });
   const forced = {
-    // Cypress(-40)..Pine(76), N3rd..N4th : west half faces Cypress
-    '5|N2|W': [
-      { z0: -300.6, z1: -276.6, depth: 30, tags: { name: 'Hotel Wooten', 'building:levels': '16', building: 'hotel' } },
-      { z0: -352, z1: -327, depth: 42, tags: { name: 'Paramount Theatre', amenity: 'theatre', 'building:levels': '3' } },
-    ],
-    '5|N0|E': [{ z0: -92, z1: -64, depth: 32, tags: { name: 'Alexander Building', 'building:levels': '8', building: 'office' } }],
-    '6|N1|W': [{ z0: -255.4, z1: -227, depth: 34, tags: { name: 'Enterprise Tower', 'building:levels': '14', building: 'office' } }],
-    '6|N2|W': [{ z0: -306, z1: -276.6, depth: 30, tags: { name: 'Windsor Hotel', 'building:levels': '10', building: 'hotel' } }],
-    '4|N0|E': [{ z0: -82, z1: -44.6, depth: 44, tags: { name: 'The Grace Museum', 'building:levels': '4', tourism: 'museum' } }],
-    '4|N1|E': [{ z0: -196, z1: -172, depth: 30, tags: { name: 'Cypress Building', 'building:levels': '9', building: 'office' } }],
+    // west side of Cedar
+    '3|N0|E': [L(-108, -80, 34, 'NCCIL Parking Garage', 2, { building: 'garage' }), L(-78, -44.6, 30, 'NCCIL', 1)],
+    // Cedar to Cypress: the Elks on North 1st at Cedar, then the west side of Cypress from the Grace to the Paramount
+    '4|N0|W': [L(-70, -44.6, 30, 'Elks Building', 2)],
+    '4|N0|E': [L(-139.4, -112, 32, 'Cypress Building', 3), L(-110, -86, 30, 'Compton Building', 2), L(-84, -44.6, 44, 'The Grace Museum', 4, { tourism: 'museum' })],
+    '4|N1|E': [L(-255.4, -238, 30, "O'Kelley Building", 4), L(-215, -203, 26, 'The Local', 2)],
+    '4|N2|E': [L(-352, -327, 42, 'Paramount Theatre', 3, { amenity: 'theatre' }), L(-300.6, -276.6, 30, 'Hotel Wooten', 16, { building: 'hotel' })],
+    // Cypress to Pine: east side of Cypress, west side of Pine
+    '5|N1|W': [L(-255.4, -230, 30, 'Mims Building', 8, { building: 'office' }), L(-204, -194.5, 24, "Bogie's Deli", 2), L(-193.5, -183, 24, 'Monks Coffee Shop', 2), L(-176, -160.6, 24, 'Vagabond Pizza', 2)],
+    '5|N0|E': [L(-72, -44.6, 32, 'Alexander Building', 7, { building: 'office' })],
+    '5|N1|E': [L(-224, -204, 32, 'Under One Roof', 2), L(-185, -173.5, 26, "Fat Boss's Pub", 2), L(-172.5, -160.6, 26, 'Grain Theory', 2)],
+    '5|N2|E': [L(-300, -276.6, 30, 'Grant Building', 3, { building: 'office' })],
+    // east side of Pine
+    '6|N0|W': [L(-139.4, -127, 24, 'Betty & June', 2)],
+    '6|N2|W': [L(-352, -308, 34, 'Federal Building', 3, { building: 'government' })],
   };
 
   const fillHalf = (xa, xb, z0, z1, faceWest, key, dense) => {
@@ -222,8 +230,8 @@ export function fallbackLayout() {
   }
   // Railroad strip: depot and freight sheds between North 1st and the tracks, warehouses to the south.
   addB(rect(-132, -21, -62, -9.5), { name: 'Texas & Pacific Railway Depot', building: 'train_station', 'building:levels': '1' });
-  addB(rect(-232, -21, -160, -8), { building: 'warehouse', 'building:levels': '1', name: 'T&P Freight Warehouse' });
-  addB(rect(110, -21, 176, -8), { building: 'warehouse', 'building:levels': '1' });
+  addB(rect(-204, -21, -170, -9), { building: 'retail', 'building:levels': '1', name: 'Candies by Vletas' });   // the old express baggage building
+  addB(rect(110, -21, 176, -8), { building: 'warehouse', 'building:levels': '1', name: 'T&P Freight Warehouse' });
   addB(rect(208, -21, 262, -9), { building: 'industrial', 'building:levels': '2' });
   addB(rect(-250, 27, -190, 44), { building: 'warehouse', 'building:levels': '1' });
   addB(rect(-140, 27, -70, 45), { building: 'industrial', 'building:levels': '2' });
@@ -231,10 +239,12 @@ export function fallbackLayout() {
   addB(rect(120, 27, 170, 46), { building: 'industrial', 'building:levels': '3' });
   out.parking.push({ pts: rect(-56, -21, 0, -9) });
   out.parking.push({ pts: rect(214, 28, 280, 46) });
-  // The two downtown greens: Everman Park on North 1st beside the depot, and Minter Park, the pocket park on Cypress
-  // between the hotel and the theatre. (The lots generated on that ground are dropped when the city is built.)
+  // The downtown greens: Everman Park on North 1st beside the depot, Minter Park, the pocket park on Cypress between
+  // the hotel and the theatre, and Cypress Plaza on the corner the newspaper building used to stand on. (The lots
+  // generated on that ground are dropped when the city is built.)
   out.parks.push({ pts: rect(2, -23, 63, -1), name: 'Everman Park' });
-  out.parks.push({ pts: rect(-29.4, -326.2, 14.75, -301.4), name: 'Minter Park' });
+  out.parks.push({ pts: rect(-94.75, -326.2, -50.6, -301.4), name: 'Minter Park' });
+  out.parks.push({ pts: rect(-29.4, -84, 12, -44.6), name: 'Cypress Plaza' });
   // keep only buildings inside the query radius (+ a little slack, as Overpass returns whole ways)
   out.buildings = out.buildings.filter((b) => {
     let cx = 0, cz = 0;
