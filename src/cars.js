@@ -1,13 +1,14 @@
-// Car bodies, six of them. Each one is a single lofted shell: a rounded cross-section swept from tail to nose along a side profile,
+// Car bodies. Each one is a single lofted shell: a rounded cross-section swept from tail to nose along a side profile,
 // smooth-shaded, with the glass, trim and wheel wells cut along the grid lines. Lamps, grille, door seams and spokes
 // are painted on by the vehicle shader, which gets the handful of measurements it needs from `geo.userData.dims`.
+// The pickups are built differently, with modelled faces: see trucks.js.
 import * as THREE from 'three';
 
 // part ids understood by the vehicle shader
-const BODY = 0, GLASS = 1, TYRE = 2, ALLOY = 3, TRIM = 6;
+export const BODY = 0, GLASS = 1, TYRE = 2, ALLOY = 3, TRIM = 6;
 
 // smooth curve through [z, value] control points (cubic Hermite, finite-difference tangents)
-function curve(pts) {
+export function curve(pts) {
   const n = pts.length;
   return (z) => {
     if (z <= pts[0][0]) return pts[0][1];
@@ -20,32 +21,35 @@ function curve(pts) {
     return (2 * t3 - 3 * t2 + 1) * p1[1] + (t3 - 2 * t2 + t) * h * m1 + (-2 * t3 + 3 * t2) * p2[1] + (t3 - t2) * h * m2;
   };
 }
-const sstep = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
-const mix = (a, b, t) => a + (b - a) * t;
+export const sstep = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+export const mix = (a, b, t) => a + (b - a) * t;
 
 // ---- mesh accumulator --------------------------------------------------------------------------
-function makeSink() {
+export function makeSink() {
   return { pos: [], nrm: [], part: [], wh: [], idx: [] };
 }
 // A grid of points P[i][j] (closed in j when `closed`), smooth normals shared across the whole grid, but vertices
-// duplicated per quad so each quad carries one crisp part id.
-function emitGrid(S, P, closed, partOf, whOf, caps, flip) {
+// duplicated per quad so each quad carries one crisp part id. `groupOf` splits the smoothing: quads of different
+// groups do not share normals, which keeps the wall of a recess from rounding off the panel beside it.
+export function emitGrid(S, P, closed, partOf, whOf, caps, flip, groupOf) {
   const ni = P.length, nj = P[0].length, jn = closed ? nj : nj - 1;
-  const N = P.map((row) => row.map(() => new THREE.Vector3()));
+  const NS = [];
+  const NG = (g) => NS[g] || (NS[g] = P.map((row) => row.map(() => new THREE.Vector3())));
+  const N = NG(0);
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const tris = [];
-  const tri = (p, q, r, np, nq, nr, part, wp, wq, wr) => {
+  const tri = (p, q, r, np, nq, nr, part, wp, wq, wr, g) => {
     if (flip) { let t = q; q = r; r = t; t = nq; nq = nr; nr = t; t = wq; wq = wr; wr = t; }
     a.subVectors(q, p); b.subVectors(r, p); c.crossVectors(a, b);
     if (c.lengthSq() < 1e-12) return;
     np.add(c); nq.add(c); nr.add(c);
-    tris.push([p, q, r, np, nq, nr, part, wp, wq, wr]);
+    tris.push([p, q, r, np, nq, nr, part, wp, wq, wr, g]);
   };
   for (let i = 0; i < ni - 1; i++) for (let j = 0; j < jn; j++) {
-    const j2 = (j + 1) % nj, part = partOf(i, j);
+    const j2 = (j + 1) % nj, part = partOf(i, j), g = groupOf ? groupOf(i, j) : 0, M = NG(g);
     const w = whOf ? [whOf(i, j), whOf(i + 1, j), whOf(i + 1, j2), whOf(i, j2)] : [null, null, null, null];
-    tri(P[i][j], P[i + 1][j], P[i + 1][j2], N[i][j], N[i + 1][j], N[i + 1][j2], part, w[0], w[1], w[2]);
-    tri(P[i][j], P[i + 1][j2], P[i][j2], N[i][j], N[i + 1][j2], N[i][j2], part, w[0], w[2], w[3]);
+    tri(P[i][j], P[i + 1][j], P[i + 1][j2], M[i][j], M[i + 1][j], M[i + 1][j2], part, w[0], w[1], w[2], g);
+    tri(P[i][j], P[i + 1][j2], P[i][j2], M[i][j], M[i + 1][j2], M[i][j2], part, w[0], w[2], w[3], g);
   }
   for (const cap of caps || []) {
     const row = P[cap.i], mid = new THREE.Vector3(), nm = new THREE.Vector3();
@@ -53,21 +57,21 @@ function emitGrid(S, P, closed, partOf, whOf, caps, flip) {
     mid.multiplyScalar(1 / nj);
     for (let j = 0; j < nj; j++) {
       const j2 = (j + 1) % nj;
-      if (cap.flip) tri(mid, row[j2], row[j], nm, N[cap.i][j2], N[cap.i][j], cap.part, null, null, null);
-      else tri(mid, row[j], row[j2], nm, N[cap.i][j], N[cap.i][j2], cap.part, null, null, null);
+      if (cap.flip) tri(mid, row[j2], row[j], nm, N[cap.i][j2], N[cap.i][j], cap.part, null, null, null, 0);
+      else tri(mid, row[j], row[j2], nm, N[cap.i][j], N[cap.i][j2], cap.part, null, null, null, 0);
     }
   }
-  // one vertex per grid point and part: quads of the same part share them, part boundaries stay crisp
+  // one vertex per grid point, part and group: quads of the same kind share them, boundaries stay crisp
   const seen = new Map();
   for (const t of tris) {
     for (let k = 0; k < 3; k++) {
-      const p = t[k], n = t[3 + k], w = t[7 + k];
+      const p = t[k], n = t[3 + k], w = t[7 + k], key = t[6] * 16 + t[10];
       let per = seen.get(p);
       if (!per) seen.set(p, (per = {}));
-      let id = per[t[6]];
+      let id = per[key];
       if (id === undefined) {
         const l = n.length() || 1;
-        id = per[t[6]] = S.pos.length / 3;
+        id = per[key] = S.pos.length / 3;
         S.pos.push(p.x, p.y, p.z); S.nrm.push(n.x / l, n.y / l, n.z / l); S.part.push(t[6]);
         S.wh.push(w ? w[0] : 0, w ? w[1] : 0);
       }
@@ -75,7 +79,7 @@ function emitGrid(S, P, closed, partOf, whOf, caps, flip) {
     }
   }
 }
-function finish(S, dims) {
+export function finish(S, dims) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(S.pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(S.nrm, 3));
@@ -87,10 +91,10 @@ function finish(S, dims) {
 }
 
 // ---- wheels ------------------------------------------------------------------------------------
-function addWheel(S, R, W, x, y, z, side, SEG) {
+export function addWheel(S, R, W, x, y, z, side, SEG, dish) {
   const rim = R * 0.66, o = side * W / 2;
   // (radius, offset along the axle); the outer face is a slightly dished alloy disc
-  const prof = [[0, -o * 0.9, TYRE], [R - 0.035, -o, TYRE], [R, -o * 0.72, TYRE], [R, o * 0.72, TYRE], [R - 0.035, o, TYRE], [rim, o, TYRE], [rim * 0.95, o * 0.80, ALLOY], [0, o * 0.72, ALLOY]];
+  const prof = [[0, -o * 0.9, TYRE], [R - 0.035, -o, TYRE], [R, -o * 0.72, TYRE], [R, o * 0.72, TYRE], [R - 0.035, o, TYRE], [rim, o, TYRE], [rim * 0.94, o * (0.80 - (dish || 0)), ALLOY], [0, o * (0.72 - (dish || 0) * 0.45), ALLOY]];
   const P = prof.map(([r, ax]) => {
     const row = [];
     for (let j = 0; j < SEG; j++) { const t = (j / SEG) * Math.PI * 2; row.push(new THREE.Vector3(x + ax, y + Math.sin(t) * r, z + Math.cos(t) * r)); }
@@ -260,18 +264,6 @@ export function sedanGeo(far) {
     doors: [0.97, -0.10, -1.10], grille: 0.16, headDrop: 0.09, tailDrop: 0.10,
   }, far);
 }
-// full-size crew-cab pickup: 5.89 x 2.03 x 1.96 m on a 3.68 m wheelbase, a tall blunt nose, four doors and a 1.7 m bed
-export function pickupGeo(far) {
-  return carGeo({
-    kind: 1, cladding: true, zr: -2.945, zf: 2.945, w: 0.985, clear: 0.36, roofW: 0.80, cornerX: 0.11, flare: 0.035,
-    top: [[-2.945, 1.42], [-1.17, 1.42], [-1.07, 1.90], [-0.60, 1.955], [0.10, 1.96], [0.62, 1.925], [1.25, 1.42], [2.40, 1.39], [2.86, 1.365], [2.945, 1.31]],
-    belt: [[-2.945, 1.40], [-1.12, 1.40], [0.50, 1.40], [0.74, 1.345], [1.14, 1.345], [1.30, 1.385], [2.945, 1.31]],   // the glass line drops at the front doors
-    wheels: [-1.75, 1.93], wr: 0.415, ww: 0.29, track: 0.865,
-    windshield: [0.66, 1.21], rearGlass: [-1.15, -1.08], sideGlass: [-0.98, 1.12], pillars: [0.02],
-    doors: [1.20, 0.02, -1.02], grille: 0.50, headDrop: 0.15, tailDrop: 0.20,
-    bed: [-2.86, -1.24, 0.92], seam: -1.14, beltAt: 0.3,
-  }, far);
-}
 // compact crossover: 4.60 x 1.86 x 1.69 m on a 2.69 m wheelbase, black lower cladding and roof rails
 export function suvGeo(far) {
   return carGeo({
@@ -314,32 +306,6 @@ export function hatchGeo(far) {
     wheels: [-1.36, 1.28], wr: 0.32, ww: 0.22, track: 0.775,
     windshield: [0.34, 0.96], rearGlass: [-2.05, -1.76], sideGlass: [-1.66, 0.92], pillars: [-0.12, -1.10],
     doors: [0.96, -0.12, -1.06], grille: 0.14, headDrop: 0.09, tailDrop: 0.02,
-  }, far);
-}
-// A second full-size crew cab, squarer and higher in the bonnet: 5.89 x 2.06 x 1.92 m on a 3.75 m wheelbase. Its face
-// is one wide bar across a tall black grille, with slit lamps above stacked ones.
-export function pickupSGeo(far) {
-  return carGeo({
-    kind: 6, cladding: true, zr: -2.945, zf: 2.945, w: 1.0, clear: 0.36, roofW: 0.82, cornerX: 0.085, flare: 0.03,
-    top: [[-2.945, 1.44], [-1.20, 1.44], [-1.10, 1.865], [-0.60, 1.915], [0.15, 1.92], [0.66, 1.885], [1.28, 1.455], [2.45, 1.44], [2.88, 1.42], [2.945, 1.37]],
-    belt: [[-2.945, 1.42], [-1.15, 1.42], [1.28, 1.42], [2.945, 1.37]],
-    wheels: [-1.78, 1.97], wr: 0.42, ww: 0.29, track: 0.875,
-    windshield: [0.70, 1.24], rearGlass: [-1.18, -1.11], sideGlass: [-1.00, 1.15], pillars: [0.04],
-    doors: [1.23, 0.04, -1.04], grille: 0.58, headDrop: 0.17, tailDrop: 0.20,
-    bed: [-2.86, -1.27, 0.94], seam: -1.17, beltAt: 0.3,
-  }, far);
-}
-// A third: 5.93 x 2.04 x 1.98 m on a 3.70 m wheelbase, with swollen arches and a grille that runs from the bonnet
-// edge down into the bumper.
-export function pickupTGeo(far) {
-  return carGeo({
-    kind: 7, cladding: true, zr: -2.965, zf: 2.965, w: 0.985, clear: 0.37, roofW: 0.79, cornerX: 0.15, flare: 0.06,
-    top: [[-2.965, 1.43], [-1.19, 1.43], [-1.08, 1.92], [-0.60, 1.975], [0.10, 1.98], [0.60, 1.945], [1.22, 1.44], [2.30, 1.43], [2.84, 1.37], [2.965, 1.27]],
-    belt: [[-2.965, 1.41], [-1.13, 1.41], [1.22, 1.40], [2.965, 1.27]],
-    wheels: [-1.75, 1.95], wr: 0.42, ww: 0.30, track: 0.87,
-    windshield: [0.64, 1.18], rearGlass: [-1.16, -1.09], sideGlass: [-0.98, 1.09], pillars: [0.02],
-    doors: [1.17, 0.02, -1.02], grille: 0.74, headDrop: 0.14, tailDrop: 0.20,
-    bed: [-2.88, -1.25, 0.93], seam: -1.15, beltAt: 0.3,
   }, far);
 }
 // Upright four-door off-roader with a removable top: 4.79 x 1.88 x 1.87 m on a 3.01 m wheelbase. Flat sides, a flat

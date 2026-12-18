@@ -125,17 +125,29 @@ geometry is involved. Shops come in four trades (general store, clothing, cafe, 
 and window displays. Everything else is procedural shading too: brick, stone, asphalt, sky and smoke are all computed
 in GLSL.
 
-The parked cars (`src/cars.js`) are lofted shells: a rounded cross-section swept from tail to nose along each model's
-side profile, smooth-shaded, with glass, trim and wheel arches cut along the grid. Lamps, grille, door lines and wheel
-spokes are painted on by the paint shader, which also mirrors the sky. There are eleven of them, drawn to the
-dimensions and the faces of what fills a Texas kerb today, with no maker's badges and no number plates: three
-crew-cab pickups (one with bracket-shaped lamps and a two-bar grille, one with slit lamps over a tall black grille
-crossed by a body-colour bar, one with a huge grille that runs down into the bumper), a full-size SUV, a three-row
-mid-size SUV with a light bar across the tail, an upright off-roader with round lamps, a slotted grille and the spare
-on the back door, a compact crossover, a mid-size sedan, a fastback coupe with three-bar tail lamps, a hatchback and
-a white cargo van. Each has a
-lighter model for distance, and only cars whose body or shadow can be on screen are drawn. Hits push smooth dents into the panels;
-a burnt-out car keeps its shape as a crushed, sooty shell with the glass gone.
+There are eleven parked vehicles, drawn to the dimensions and the faces of what fills a Texas kerb today, with no
+maker's badges and no number plates. Eight of them (`src/cars.js`) are lofted shells: a rounded cross-section swept
+from tail to nose along each model's side profile, smooth-shaded, with glass, trim and wheel arches cut along the
+grid, and lamps, grille, door lines and wheel spokes painted on by the paint shader, which also mirrors the sky: a
+full-size SUV, a three-row mid-size SUV with a light bar across the tail, an upright off-roader with round lamps, a
+slotted grille and the spare on the back door, a compact crossover, a mid-size sedan, a fastback coupe with three-bar
+tail lamps, a hatchback and a white cargo van.
+
+The three crew-cab pickups (`src/trucks.js`) are modelled further. The shell stops just ahead of the front wheels
+and just short of the tail, and a nose and a tail are built as grids wrapped round the plan outline of the truck, in
+which every lamp, grille opening, bar, bumper, tailgate pressing and shut line is a region set in or out by its real
+depth with its own material (lens, reflector, running-lamp strip, bright metal, grille mesh, red lens). So the faces
+have relief: one truck has bracket-shaped running lamps round stacked headlamps, a bright two-bar grille and bright
+bumpers under a domed bonnet, with a glass line that steps down at the front doors; one has a tall square nose that
+is nearly all black grille, crossed by a body-colour bar joining slim lamps whose running lamps turn down at the
+outer ends, squared-off wheel arches, a glass line that kicks up at the back doors and steps let into the corners of
+its rear bumper; one has a six-sided grille in a heavy dark frame that runs from the bonnet down into the bumper,
+slim lamps over an upright dark duct at each corner, blistered arches and a scoop along the bottom of its doors. They
+also carry upright door mirrors, door handles, a third brake lamp and (on the first) side steps. `node
+test/studio.mjs <dir> pickupGeo,pickupSGeo,pickupTGeo` renders any vehicle alone on a plain floor from fixed angles.
+
+Each vehicle has a lighter model for distance, and only those whose body or shadow can be on screen are drawn. Hits
+push smooth dents into the panels; a burnt-out car keeps its shape as a crushed, sooty shell with the glass gone.
 
 That shell is not the end of it. Every further hit tears more off: the bonnet and a door fly off as loose sheet
 metal, then the other door, the boot lid, the wheels and the roof skin; the roof comes down to the waistline and the

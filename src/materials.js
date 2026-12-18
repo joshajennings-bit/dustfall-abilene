@@ -426,7 +426,7 @@ export function makeVehicleMaterial() {
       .replace(
         '#include <common>',
         '#include <common>\n' + NOISE + VARY + /* glsl */ `
-        vec3 sEmis; float sRough; float sGloss;
+        vec3 sEmis; float sRough; float sGloss; float sF0;
         float vbox(vec2 p,vec2 c,vec2 h,float e){ vec2 d=abs(p-c)-h; return 1.-smoothstep(-e,e,max(d.x,d.y)); }
         // what the paint and glass mirror: sky overhead, a soft band of facades above the horizon, the street below
         vec3 vehEnv(vec3 R){
@@ -439,7 +439,7 @@ export function makeVehicleMaterial() {
         '#include <map_fragment>',
         `{
           int part=int(vPart+0.5), kind=int(vDC.x+0.5);
-          vec3 c=vTint; sRough=0.30; sEmis=vec3(0.); sGloss=1.;
+          vec3 c=vTint; sRough=0.30; sEmis=vec3(0.); sGloss=1.; sF0=0.09;
           float zf=vDA.x, zr=vDA.y, yH=vDA.z, yT=vDA.w, hw=vDB.x, clr=vDC.y, gr=vDC.z, yB=vDC.w;
           float ax=abs(vOp.x), fz=zf-vOp.z, rz=vOp.z-zr;
           float wk=clamp(vDmg.x-1.,0.,1.);
@@ -461,7 +461,7 @@ export function makeVehicleMaterial() {
             float gy=clamp((vOp.y-yB)/0.42,0.,1.);
             float thru=smoothstep(0.15,0.75,gy);
             float hr=max(vbox(vOp.zy,vec2(vDB.z+0.33,yB+0.17),vec2(0.10,0.13),0.03),vbox(vOp.zy,vec2(vDB.w+0.30,yB+0.17),vec2(0.10,0.13),0.03))*smoothstep(0.55,0.75,ax/hw);
-            c=mix(S3(0.030,0.040,0.048),S3(0.17,0.22,0.26),thru*(1.-0.85*hr)); sRough=0.04; sGloss=2.3;
+            c=mix(S3(0.030,0.040,0.048),S3(0.13,0.17,0.205),thru*(1.-0.85*hr)); sRough=0.04; sGloss=2.3;
             // a black rubber surround so the glass reads against dark paint as well as light
             c=mix(S3(0.012,0.012,0.013),c,smoothstep(0.0,0.035,vOp.y-yB)); 
             // hit hard enough, safety glass crazes white
@@ -472,18 +472,43 @@ export function makeVehicleMaterial() {
           else if(part==3){
             // alloy wheel: five spokes, a hub and a rim lip, the gaps showing the dark behind
             float r=length(vWh), an=atan(vWh.y,vWh.x);
-            float sp=abs(fract(an*0.7958+0.5)-0.5)*2.;
+            bool tw=(kind==1||kind==6||kind==7);            // six spokes and a darker finish on the trucks
+            float sp=abs(fract(an*(tw?0.9549:0.7958)+0.5)-0.5)*2.;
             float w=fwidth(r)+0.02;
             float m=max(1.-smoothstep(0.30,0.30+w*2.,sp),max(1.-smoothstep(0.24,0.24+w,r),smoothstep(0.86-w,0.86,r)));
-            c=mix(S3(0.025,0.025,0.03),S3(0.62,0.63,0.65)*(0.62+0.38*smoothstep(0.15,0.85,r)),m); sRough=mix(0.9,0.26,m); sGloss=m*0.7;
+            c=mix(S3(0.025,0.025,0.03),(tw?S3(0.47,0.48,0.50):S3(0.62,0.63,0.65))*(0.62+0.38*smoothstep(0.15,0.85,r)),m); sRough=mix(0.9,0.26,m); sGloss=m*0.7;
           }
           else if(part==6){ c=S3(0.055,0.055,0.058); sRough=0.6; sGloss=0.25; }
+          else if(part==7){ c=S3(0.040,0.044,0.052); sRough=0.05; sGloss=2.0; }      // headlamp housing behind its lens
+          else if(part==8){ c=S3(0.33,0.34,0.36); sRough=0.10; sGloss=1.25; sF0=0.78; }
+          else if(part==9){
+            // grille mesh: 1 small upright cells, 6 fine slats, 7 a honeycomb
+            vec2 gq=kind==6?vec2(ax/0.30,vOp.y/0.026):kind==7?vec2(ax/0.052,vOp.y/0.045+step(0.5,fract(ax/0.104))*0.5):vec2(ax/0.040,vOp.y/0.030);
+            vec2 gf=abs(fract(gq)-0.5); float gw=max(fwidth(gq.x),fwidth(gq.y));
+            float web=kind==6?smoothstep(0.30,0.40,gf.y):smoothstep(0.34,0.44,max(gf.x,gf.y));
+            web=mix(web,0.35,smoothstep(0.25,0.8,gw));
+            c=mix(S3(0.010,0.010,0.012),S3(0.085,0.085,0.09),web); sRough=0.55; sGloss=0.25;
+          }
+          else if(part==10){
+            // tail lamp: a ribbed red lens (the clear reversing lamp is its own piece)
+            float rib=0.82+0.18*smoothstep(0.2,0.3,abs(fract(vOp.y/0.034)-0.5));
+            c=S3(0.50,0.028,0.022)*rib;
+            sRough=0.10; sGloss=1.7; sEmis=S3(0.9,0.05,0.03)*0.10*(1.-vDmg.y);
+          }
+          else if(part==12){
+            // a headlamp's working part: a bright reflector full of small bowls
+            vec2 lq=vec2((ax+max(fz-0.06,0.)*0.8)/0.048,vOp.y/0.048); float lr=length(fract(lq)-0.5), lw=fwidth(lq.x)+fwidth(lq.y);
+            float bowl=mix(smoothstep(0.50,0.08,lr),0.55,smoothstep(0.3,0.9,lw));
+            c=S3(0.60,0.62,0.66)*(0.40+0.85*bowl); sRough=0.05; sGloss=1.6; sF0=0.45;
+          }
+          else if(part==11){ c=S3(0.93,0.95,0.98); sRough=0.25; sGloss=0.8; sEmis=S3(1.0,1.0,1.0)*0.22*(1.-vDmg.y); }
           else {
             float dust=fbm(vOp.xz*1.3+vDmg.z*30.)*smoothstep(1.0,0.2,vOp.y);
             c=mix(c,S3(0.60,0.50,0.38),dust*0.30); sRough+=dust*0.3; sGloss-=dust*0.5;
             // which face the model wears. Pickups and the big SUV: 0 lamps like brackets round a two-bar grille,
             // 1 slit lamps over stacked ones and one wide bar, 2 a grille that runs down into the bumper.
-            int ts=kind==1?0:(kind==6||kind==3)?1:kind==7?2:-1;
+            int ts=kind==3?1:-1;
+            bool modelled=(kind==1||kind==6||kind==7);     // the pickups carry their faces as geometry
             bool truck=ts>=0, van=(kind==4), jeep=(kind==8), coupe=(kind==9);
             // door shut lines and handles on the flanks; a pickup also shows the gap between cab and bed
             float flank=smoothstep(0.80,0.90,ax/hw)*step(clr+0.09,vOp.y)*step(vOp.y,van?1.98:yB+0.03);
@@ -492,10 +517,10 @@ export function makeVehicleMaterial() {
             c*=1.-0.75*flank*(1.-smoothstep(0.004,0.004+e,ln));
             float hy=van?yB-0.12:yB-0.10;
             float hd=max(vbox(vOp.zy,vec2(vDB.z+0.17,hy),vec2(0.075,0.016),e),coupe?0.:vbox(vOp.zy,vec2(vDB.w+0.17,hy),vec2(0.075,0.016),e))*flank;
-            c=mix(c,c*0.45+0.02,hd);
+            if(!modelled) c=mix(c,c*0.45+0.02,hd);
             // black arch mouldings on the crossovers, the off-roader and the third pickup
-            if(kind==2||kind==7||kind==8||kind==10){
-              float wy=vDD.z-0.075, mw=kind==8?0.075:kind==7?0.055:0.034;
+            if(kind==2||kind==8||kind==10){
+              float wy=vDD.z-0.075, mw=kind==8?0.075:0.034;
               float ar=min(abs(length(vec2(vOp.z-vDD.x,vOp.y-wy))-vDD.z-mw+0.004),abs(length(vec2(vOp.z-vDD.y,vOp.y-wy))-vDD.z-mw+0.004));
               float tr=(1.-smoothstep(mw-e,mw+e,ar))*smoothstep(0.80,0.90,ax/hw)*step(wy-0.05,vOp.y);
               c=mix(c,S3(0.055,0.055,0.058),tr); sRough=mix(sRough,0.6,tr); sGloss*=1.-0.75*tr;
@@ -505,24 +530,7 @@ export function makeVehicleMaterial() {
             float hl=0., led=0., gm=0., im=0., bmp=0., amber=0.;
             vec3 grc=S3(0.015,0.015,0.018);
             float by=clr+0.25, bz=min(fz,rz);
-            if(ts==0){
-              // lamps like a pair of square brackets facing each other, the grille between them with two heavy bars
-              float x0=0.60*hw, x1=0.975*hw, yt=yH+0.125, yb=yH-0.155;
-              float outer=vbox(fp,vec2((x0+x1)*0.5,(yt+yb)*0.5),vec2((x1-x0)*0.5,(yt-yb)*0.5),e);
-              float inner=vbox(fp,vec2((x0+x1)*0.5-0.05,(yt+yb)*0.5),vec2((x1-x0)*0.5,(yt-yb)*0.5-0.045),e);
-              float wrap=(1.-smoothstep((yt-yb)*0.5-e,(yt-yb)*0.5+e,abs(vOp.y-(yt+yb)*0.5)))*smoothstep(0.93*hw,0.96*hw,ax)*(1.-smoothstep(0.22,0.26,fz));
-              hl=max(outer*nose,wrap); led=outer*(1.-inner)*nose;
-              float pr=length(fp-vec2(0.76*hw,(yt+yb)*0.5));
-              led=max(led,hl*nose*(1.-smoothstep(0.034-e,0.034+e,pr))*0.7);
-              float gw=x0-0.035, gcy=(yt+yb)*0.5-0.02, gh=(yt-yb)*0.5+0.03;
-              gm=vbox(fp,vec2(0.,gcy),vec2(gw,gh),e)*nose;
-              float hexm=step(0.5,fract(vOp.y/0.045))*0.5+0.5;
-              grc=S3(0.02,0.02,0.024)*hexm;
-              float bars=1.-smoothstep(0.036-e,0.036+e,abs(abs(vOp.y-gcy)-gh*0.36));
-              float fr=1.-vbox(fp,vec2(0.,gcy),vec2(gw-0.04,gh-0.035),e);
-              grc=mix(grc,S3(0.44,0.45,0.46),max(bars,fr));
-              bmp=(1.-smoothstep(0.105-e,0.105+e,abs(vOp.y-by)))*(1.-smoothstep(0.34,0.38,bz));
-              im=vbox(fp,vec2(0.,by),vec2(0.42*hw,0.05),e)*nose;
+            if(modelled){
             } else if(ts==1){
               // a slit of running lamp at the top corners, the main lamps stacked under it, and one wide bar in the
               // body colour straight across a tall black grille
@@ -542,25 +550,6 @@ export function makeVehicleMaterial() {
               grc=mix(grc,S3(0.40,0.41,0.42),fr);
               bmp=(1.-smoothstep(0.10-e,0.10+e,abs(vOp.y-by)))*(1.-smoothstep(0.34,0.38,bz))*max(step(0.60*hw,ax),step(0.2,rz<fz?1.:0.));
               im=vbox(fp,vec2(0.,by-0.01),vec2(0.56*hw,0.075),e)*nose;
-            } else if(ts==2){
-              // slim lamps with a drop at the outer end, either side of a grille that widens upward and reaches into
-              // the bumper; no bright metal anywhere
-              float strip=vbox(fp,vec2(0.825*hw,yH+0.075),vec2(0.155*hw,0.036),e);
-              float drop=vbox(fp,vec2(0.915*hw,yH-0.02),vec2(0.062*hw,0.11),e);
-              float wrap=(1.-smoothstep(0.045-e,0.045+e,abs(vOp.y-yH-0.07)))*smoothstep(0.93*hw,0.96*hw,ax)*(1.-smoothstep(0.26,0.30,fz));
-              hl=max(max(strip,drop)*nose,wrap);
-              led=max(strip*(1.-smoothstep(0.012-e,0.012+e,abs(vOp.y-yH-0.10))),drop*(1.-smoothstep(0.012-e,0.012+e,abs(ax-0.955*hw))))*nose;
-              float gt=yH+0.13, gb=clr+0.16, gk=clamp((vOp.y-gb)/(gt-gb),0.,1.);
-              float gw=mix(0.50,0.665,smoothstep(0.,0.55,gk))*hw;
-              float inY=(1.-smoothstep(gt-e,gt+e,vOp.y))*smoothstep(gb-e,gb+e,vOp.y);
-              gm=inY*(1.-smoothstep(gw-e,gw+e,ax))*nose;
-              float sl=abs(fract(vOp.y/0.075)-0.5)*2.;
-              grc=mix(S3(0.012,0.012,0.014),S3(0.075,0.075,0.08),smoothstep(0.45,0.6,sl));
-              float fr=max(smoothstep(gw-0.055,gw-0.055+e,ax),max(smoothstep(gt-0.05,gt-0.05+e,vOp.y),1.-smoothstep(gb+0.045,gb+0.045+e,vOp.y)));
-              grc=mix(grc,S3(0.045,0.045,0.05),fr);
-              float bb=(1.-smoothstep(0.10-e,0.10+e,abs(vOp.y-by)))*(1.-smoothstep(0.34,0.38,bz))*step(fz,rz);
-              c=mix(c,S3(0.06,0.06,0.065),bb*step(gw+0.02,ax)*0.0);   // front bumper stays in the body colour
-              bmp=(1.-smoothstep(0.10-e,0.10+e,abs(vOp.y-by)))*(1.-smoothstep(0.34,0.38,rz));          // bright only at the tail
             } else if(jeep){
               // round lamps and a row of seven upright slots between them, small amber lamps on the wings
               float pr=length(fp-vec2(0.60*hw,yH));
@@ -595,10 +584,10 @@ export function makeVehicleMaterial() {
             // tail lamps: upright lamps on the corners of trucks, vans and the off-roader; three upright bars a side
             // on the coupe; on the other cars a cluster at each corner, deeper at the outside and wrapping onto the wing
             float tl;
-            if(truck||van||jeep){
+            if(modelled) tl=0.;
+            else if(truck||van||jeep){
               float th=van?0.25:jeep?0.09:0.17, tw=jeep?0.07:0.12;
               tl=smoothstep(0.80*hw-e,0.80*hw+e,ax)*vbox(vec2(rz,vOp.y),vec2(0.,yT-0.04),vec2(tw,th),e);
-              if(ts==0) tl*=1.-vbox(vec2(ax,vOp.y),vec2(0.86*hw,yT-0.04),vec2(0.05*hw,th-0.045),e)*step(rz,0.05);   // a bracket again
             } else if(coupe){
               float bx=(ax-0.50*hw)/(0.135*hw), bi=floor(bx);
               tl=step(0.,bx)*step(bi,2.5)*step(0.22,fract(bx))*(1.-smoothstep(0.085-e,0.085+e,abs(vOp.y-yT)))*(1.-smoothstep(0.08,0.12,rz));
@@ -638,12 +627,12 @@ export function makeVehicleMaterial() {
           vec3 fn=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
           normal=normalize(mix(normal,fn,smoothstep(0.04,0.40,vDmg.x)));
           vec3 Vv=normalize(vViewPosition);
-          float F=(0.09+0.91*pow(1.-max(dot(normal,Vv),0.),5.))*(1.-smoothstep(0.35,1.0,nvar));
+          float F=(sF0+(1.-sF0)*pow(1.-max(dot(normal,Vv),0.),5.))*(1.-smoothstep(0.35,1.0,nvar));
           totalEmissiveRadiance+=sEmis+vehEnv(inverseTransformDirection(reflect(-Vv,normal),viewMatrix))*F*max(sGloss,0.);
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'veh6';
+  mat.customProgramCacheKey = () => 'veh7';
   return mat;
 }
 

@@ -8,7 +8,8 @@ import { city, onRoad, onRail, insideBuilding, nearIntersection, inContext, inPa
 import { makeVehicleMaterial, makeContactShadowMaterial, makeFoliageMaterial } from './materials.js';
 import { treeGeo } from './trees.js';
 import { fallingHeavy, scrap } from './segs.js';
-import { sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo, pickupSGeo, pickupTGeo, jeepGeo, coupeGeo, midSuvGeo } from './cars.js';
+import { sedanGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo, jeepGeo, coupeGeo, midSuvGeo } from './cars.js';
+import { pickupGeo, pickupSGeo, pickupTGeo } from './trucks.js';
 
 const rnd = Math.random;
 const srgb = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
