@@ -97,7 +97,12 @@ dimensions of the classes that fill a Texas kerb today: a mid-size sedan, a crew
 crossover with roof rails, a full-size SUV, a white cargo van and a hatchback, with no maker's badges. Trucks have
 tall stacked lamps, a barred grille and steel bumpers; cars have slim lamps that wrap round the corners. Each has a
 lighter model for distance, and only cars whose body or shadow can be on screen are drawn. Hits push smooth dents into the panels;
-a burnt-out car keeps its shape as a crushed, sooty shell.
+a burnt-out car keeps its shape as a crushed, sooty shell with the glass gone.
+
+That shell is not the end of it. Every further hit tears more off: the bonnet and a door fly off as loose sheet
+metal, then the other door, the boot lid, the wheels and the roof skin; the roof comes down to the waistline and the
+body settles onto the road. After three or four rockets (or one satchel charge) there is no car left, only a floor
+pan, an engine, an axle and torn panels on a scorched patch. The pieces are ordinary debris and can be pushed about.
 
 The street trees (`src/trees.js`) are a branching trunk of tapered tubes under a crown of small leaf cards. The
 foliage shader cuts clumps of leaf shapes out of each card, shades both faces with the crown's rounded normal, lets

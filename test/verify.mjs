@@ -304,6 +304,18 @@ if (RUN(1)) {
   ok(veh.n > 40, `${veh.n} instanced vehicles parked`);
   ok(carState.dmg > 0.3 && carState.exploded, `rocketed car deforms, burns and explodes (${JSON.stringify(carState)}); ${veh.hit} vehicles damaged overall`);
   ok(carState.moved > 0.25 && carState.moved < 12, `the hit shoved the car ${carState.moved} m (shoved, not launched)`);
+  // the burnt-out car is not the end of it: more rockets tear it down stage by stage until only scrap is left
+  const wreck = [];
+  for (let k = 0; k < 6; k++) {
+    const st = await page.evaluate((c) => { const g = __game, v = g.G.vehicles.list[c.i]; if (!v.gone) g.explode(v.x + 0.3, v.y, v.z + 0.2, 10.5, 265, 1.05); g.step(90); return { wreck: +v.wreck.toFixed(2), gone: !!v.gone }; }, car);
+    wreck.push(st);
+    if (k === 0) { await page.evaluate((c) => { const g = __game, v = g.G.vehicles.list[c.i]; g.lookAt(v.x, v.y + 0.3, v.z); g.step(1); g.render(); }, car); await shot(page, 'h4_vehicle_wreck'); }
+    if (st.gone) break;
+  }
+  await page.evaluate((c) => { const g = __game, v = g.G.vehicles.list[c.i]; g.step(60); g.lookAt(v.x, 0.3, v.z); g.step(1); g.render(); }, car);
+  await shot(page, 'h5_vehicle_scrap');
+  ok(wreck[0].wreck > 0.25 && !wreck[0].gone, `a second rocket tears parts off the burnt shell without finishing it (${JSON.stringify(wreck[0])})`);
+  ok(wreck.length >= 2 && wreck.length <= 5 && wreck[wreck.length - 1].gone, `after ${wreck.length} more rockets nothing is left of the car but scrap`);
   // ---- machine gun, bunker buster and fire mission, on a block nothing has touched yet ----
   const nw = await page.evaluate(() => {
     const g = __game, R = g.G.RAPIER, cam = g.G.camera, r = {};

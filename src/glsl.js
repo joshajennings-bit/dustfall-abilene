@@ -548,6 +548,15 @@ void segSurface(){
         c=mix(S3(0.46,0.34,0.21),S3(0.74,0.60,0.41),step(0.55,yy))*(0.78+0.34*vnoise(vec2(q.x*26.,q.y*5.)+seed*3.));
       }
       c=mix(c,S3(0.80,0.68,0.48),chip*0.6);
+    } else if(style==3){
+      // a piece of a wrecked car: burnt sheet steel with rust, ash and a little of the paint left; black tint = rubber
+      float bn=fbm(q*2.+seed*17.);
+      c=mix(S3(0.11,0.105,0.10),S3(0.31,0.30,0.285),bn);
+      c=mix(c,S3(0.40,0.20,0.10),smoothstep(0.50,0.72,fbm(q*3.1+seed*7.))*0.6);
+      float pk=dot(vTint,vec3(1.));
+      c=mix(c,vTint,smoothstep(0.52,0.70,fbm(q*1.7+seed*3.))*0.55*step(0.2,pk));
+      if(pk<0.2) c=S3(0.035,0.035,0.038)*(0.8+0.5*bn);
+      c=mix(c,c*0.55,chip);
     } else {
       c=concreteTex(q*1.4);
       float agg=step(0.88,hash21(floor(q*28.)))*detN(q,28.); c=mix(c,c*0.8,agg);
@@ -558,8 +567,8 @@ void segSurface(){
       else c*=mix(vec3(1.0),vTint*1.6,style==1?0.9:0.25);
       c*=0.86+0.26*rg; c=mix(c,S3(0.74,0.72,0.68),chip*0.5);
     }
-    c=mix(c,S3(0.70,0.66,0.60),smoothstep(0.45,0.95,vSz.w)*(0.2+0.4*fbm(q*2.3+seed*5.)));
-    sAlbedo=c; sBump=0.02*(rg-0.5)-0.03*chip; sRough=0.95;
+    c=mix(c,S3(0.70,0.66,0.60),smoothstep(0.45,0.95,vSz.w)*(0.2+0.4*fbm(q*2.3+seed*5.))*(style==3?0.25:1.));
+    sAlbedo=c; sBump=0.02*(rg-0.5)-0.03*chip; sRough=style==3?0.8:0.95;
   } else if(kind==6){
     // ---- terracotta barrel roof tile (Spanish Revival)
     if(n.y>0.5){

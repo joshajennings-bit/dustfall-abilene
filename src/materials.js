@@ -377,7 +377,7 @@ export function makeGlassMaterial() {
 
 // ---- vehicles: vertex-colour parts, crumple deformation, burn ----------------------------------
 export function makeVehicleMaterial() {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.2 });
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.2, side: THREE.DoubleSide });
   const VARY = 'flat varying float vPart; varying vec4 vDmg; varying vec3 vTint; varying vec3 vOp; varying vec2 vWh; flat varying vec4 vDA; flat varying vec4 vDB; flat varying vec4 vDC; flat varying vec4 vDD;';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -399,15 +399,26 @@ export function makeVehicleMaterial() {
         `#include <begin_vertex>
         vPart=aPart; vDmg=aDmg; vTint=aTint; vOp=position; vWh=aWh; vDA=aDimA; vDB=aDimB; vDC=aDimC; vDD=aDimD;
         {
-          float d=aDmg.x;
+          float d=min(aDmg.x,1.), wk=clamp(aDmg.x-1.,0.,1.);
           // crumpling: smooth noise pushes the panels inward and shoves the shell about, so a wreck stays a crushed
           // car with dents and folds rather than a pile of spikes; wheels are only shoved, not dented
           vec3 n1=vn3(position*1.5+7.), n2=vn3(position*4.3+19.);
           float shell=step(aPart,1.5)+step(5.5,aPart);
           vec3 push=-normal*(0.03+0.30*n1.x*n1.x+0.05*n2.x)*shell;
           vec3 shove=(n1-0.5)*vec3(0.20,0.08,0.24)+(n2-0.5)*0.04;
-          transformed+=(push+shove)*d;
+          transformed+=(push+shove)*(d+wk*0.9);
           transformed.y-=d*0.36*smoothstep(0.75,1.5,position.y)*(0.35+0.9*n1.y);
+          // a wreck that keeps being hit: the roof comes down to the waistline, wheels are torn off one by one and
+          // the body settles onto the road
+          float yB=aDimC.w, up=max(position.y-yB,0.);
+          transformed.y-=up*(0.9-0.25*n1.y)*smoothstep(0.18,0.62,wk);
+          transformed.x*=1.+0.10*wk*smoothstep(0.3,1.2,position.y); transformed.y-=0.22*wk*(0.5+0.5*cos(position.z*1.1))*step(0.4,position.y);
+          bool wheel=aPart>1.5&&aPart<3.5;
+          if(wheel){
+            float wi=step(0.,position.x)+2.*step(0.,position.z);
+            if(wk>=0.2+0.15*mod(wi+floor(aDmg.z*4.),4.)) transformed=vec3(0.,0.3,0.);
+            transformed.y-=aDimC.y*0.5*smoothstep(0.15,0.7,wk);
+          } else transformed.y-=(aDimC.y-0.03)*smoothstep(0.15,0.7,wk)*smoothstep(0.,0.4,position.y);
           transformed.y=max(transformed.y,0.02);
         }`
       );
@@ -416,7 +427,6 @@ export function makeVehicleMaterial() {
         '#include <common>',
         '#include <common>\n' + NOISE + VARY + /* glsl */ `
         vec3 sEmis; float sRough; float sGloss;
-        const float PLATE_GLYPH[26]=float[26](31599.,11415.,29671.,29647.,23497.,31183.,31215.,29330.,31727.,31695.,11245.,27566.,14627.,27502.,31143.,31140.,23533.,4714.,23861.,18727.,31597.,27556.,27573.,14478.,29842.,23213.);   // 0-9 then sixteen letters, fifteen bits each, top row first
         float vbox(vec2 p,vec2 c,vec2 h,float e){ vec2 d=abs(p-c)-h; return 1.-smoothstep(-e,e,max(d.x,d.y)); }
         // what the paint and glass mirror: sky overhead, a soft band of facades above the horizon, the street below
         vec3 vehEnv(vec3 R){
@@ -432,6 +442,19 @@ export function makeVehicleMaterial() {
           vec3 c=vTint; sRough=0.30; sEmis=vec3(0.); sGloss=1.;
           float zf=vDA.x, zr=vDA.y, yH=vDA.z, yT=vDA.w, hw=vDB.x, clr=vDC.y, gr=vDC.z, yB=vDC.w;
           float ax=abs(vOp.x), fz=zf-vOp.z, rz=vOp.z-zr;
+          float wk=clamp(vDmg.x-1.,0.,1.);
+          // a burnt-out car has no glass left; a wreck that keeps being hit loses its bonnet, doors, boot lid and
+          // roof skin (the same pieces fly off as debris) and what stays is torn full of holes
+          if(part==1&&vDmg.y>0.97) discard;
+          if(wk>0.&&part!=2&&part!=3){
+            bool flankW=ax>0.80*hw&&vOp.y>clr+0.20&&vOp.y<yB+0.02;
+            if(wk>=0.12&&vOp.z>vDB.y+0.12&&fz>0.30&&ax<0.84*hw&&vOp.y>yH-0.04) discard;
+            if(flankW&&vOp.z<vDB.y&&vOp.z>vDB.z+0.04&&wk>=(vOp.x>0.?0.22:0.30)) discard;
+            if(wk>=0.42&&rz<0.10&&ax<0.82*hw&&vOp.y>clr+0.30) discard;
+            if(flankW&&wk>=0.50&&vOp.z<vDB.z-0.04&&vOp.z>vDB.w&&fract(vDmg.z*7.3)<0.75) discard;
+            if(wk>=0.62&&vOp.y>yB+0.06&&ax<0.74*hw) discard;
+            if(fbm(vOp.zy*1.5+vOp.x*1.1+vDmg.z*23.)<wk*0.42-0.06) discard;
+          }
           float e=0.002+0.7*max(fwidth(vOp.y),max(fwidth(vOp.z),fwidth(vOp.x)));
           if(part==1){
             // glass: a dark cabin seen through it, lighter where the far windows show, with the seats' headrests
@@ -519,26 +542,10 @@ export function makeVehicleMaterial() {
               float th=mix(0.028,0.072,smoothstep(0.40*hw,0.92*hw,ax));
               tl=(1.-smoothstep(th-e,th+e,abs(vOp.y-yT)))*smoothstep(0.40*hw-e,0.40*hw+e,ax)*(1.-smoothstep(0.30,0.34,rz));
             }
-            // number plates front and back: a pale plate with a row of dark characters
-            float py=truck?(kind==1?by:yT-0.36):van?yT-0.62:yT-0.21;
-            float plate=vbox(vec2(ax,vOp.y),vec2(0.,py),vec2(0.26,0.075),e)*(1.-smoothstep(0.10,0.16,rz));
-            float fpy=truck?by:(y0+y1)*0.5;
-            if(truck||y1>y0+0.03){ float fp=vbox(vec2(ax,vOp.y),vec2(0.,fpy),vec2(0.26,0.075),e)*nose; if(fp>plate){ plate=fp; py=fpy; } }
-            // three letters and four digits in a 3x5 dot font, read left to right from outside at either end; they blur
-            // to a grey bar with distance
-            float pxs=fz<rz?vOp.x:-vOp.x;
-            float pu=(pxs+0.21)/0.42*7., pw=fwidth(pu), pv=(vOp.y-py+0.042)/0.084*5.;
-            float slot=floor(pu), gcol=floor((fract(pu)-0.2)/0.2), grow=4.-floor(pv);
-            float pick=fract(sin(dot(vec2(slot,vDmg.z*91.7),vec2(12.9898,78.233)))*43758.5453);
-            int gi=slot<2.5?10+int(pick*15.99):int(pick*9.99);
-            float on=mod(floor(PLATE_GLYPH[gi]/exp2(14.-(grow*3.+clamp(gcol,0.,2.)))),2.);
-            float ch=on*step(0.2,fract(pu))*step(fract(pu),0.8)*step(0.,pu)*step(pu,7.)*step(0.,pv)*step(pv,5.);
-            ch=mix(ch,0.3*step(0.,pu)*step(pu,7.)*step(0.,pv)*step(pv,5.),smoothstep(0.08,0.25,pw));
-            vec3 plc=mix(S3(0.84,0.84,0.80),S3(0.10,0.11,0.16),ch);
             c=mix(c,S3(0.50,0.51,0.53),bmp);
-            c=mix(c,grc,max(gm,im)); c=mix(c,lamp,hl); c=mix(c,S3(0.46,0.025,0.02),tl); c=mix(c,plc,plate);
+            c=mix(c,grc,max(gm,im)); c=mix(c,lamp,hl); c=mix(c,S3(0.46,0.025,0.02),tl);
             float fit=max(max(gm,im),max(hl,tl));
-            sRough=mix(sRough,0.16,bmp*(1.-plate)); sGloss=mix(sGloss,1.5,bmp*(1.-plate));
+            sRough=mix(sRough,0.16,bmp); sGloss=mix(sGloss,1.5,bmp);
             sRough=mix(sRough,mix(0.5,0.10,max(hl,tl)),fit); sGloss=mix(sGloss,max(hl,tl)*1.7,fit);
             sEmis=S3(0.9,0.05,0.03)*tl*0.10*(1.-vDmg.y);
           }
@@ -547,12 +554,13 @@ export function makeVehicleMaterial() {
           // burnt-out shell: sooty grey steel with rust and ash, still lit by the sun so the wreck keeps its shape
           vec3 char_=mix(S3(0.13,0.12,0.115),S3(0.34,0.33,0.31),bn);
           char_=mix(char_,S3(0.40,0.20,0.10),smoothstep(0.50,0.72,fbm(vOp.zy*3.1+vDmg.z*7.))*0.6);
-          if(part==1) char_=S3(0.012,0.012,0.012);              // the glass is gone: dark openings
+          if(part==1) char_=S3(0.012,0.012,0.012);              // the glass is going: dark openings
           if(part==2) char_*=0.5;
           float bk=clamp(burn*1.3-bn*0.3,0.,1.);
           c=mix(c,char_,bk);
           sRough=mix(sRough,0.95,burn); sGloss*=1.-bk;
           sEmis+=S3(1.0,0.33,0.07)*vDmg.w*smoothstep(0.66,0.84,bn)*0.8;
+          if(!gl_FrontFacing){ c=S3(0.030,0.028,0.026)*(0.7+0.8*bn); sRough=1.; sGloss=0.; sEmis*=0.3; }   // inside of the shell
           diffuseColor.rgb=c;
         }`
       )
@@ -570,7 +578,7 @@ export function makeVehicleMaterial() {
         }`
       );
   };
-  mat.customProgramCacheKey = () => 'veh4';
+  mat.customProgramCacheKey = () => 'veh5';
   return mat;
 }
 

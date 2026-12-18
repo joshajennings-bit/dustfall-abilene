@@ -59,7 +59,7 @@ function doExplode(x, y, z, R, P, opts) {
   // a charge of any size going off on or just above the ground digs into it
   if (y < 1.3 && B >= 0.9) { const cr = B * 0.5 * (1 - y * 0.35); fx.crater(x, z, cr); spoil(x, z, cr); }
   blast(x, y, z, R, P, B);
-  vehicles.blast(x, y, z, R, P, B);
+  vehicles.blast(x, y, z, R, P, B, opts.noVeh);
   propsApi.blast(x, y, z, R, P, B);
   // sympathetic detonation of nearby satchel charges
   for (let i = W.charges.length - 1; i >= 0; i--) {

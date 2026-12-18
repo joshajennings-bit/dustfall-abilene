@@ -1288,6 +1288,16 @@ export function fallingHeavy(cb) {
   }
 }
 // Paving and sub-base thrown out of a crater of radius r: lumps of asphalt and clods of fill
+// A torn-off piece of a wrecked car (style 3: burnt sheet steel, or rubber when the tint is black). Big pieces are
+// real bodies that can be pushed about and picked up; the small ones just fly and settle.
+export function scrap(x, y, z, q, sx, sy, sz, tint, vx, vy, vz, solid) {
+  if (!solid && ghosts.length > 1500) return -1;
+  const c = allocChunk(T.CHUNKC, x, y, z, q || randQuat(rq), sx, sy, sz, tint, rnd(), 3);
+  const wx = rnd() * 10 - 5, wy = rnd() * 10 - 5, wz = rnd() * 10 - 5;
+  if (solid) makeDynamic(c, vx, vy, vz, wx, wy, wz); else { if (Math.max(sx, sy, sz) < 0.4) sBit[c] = 1; makeGhost(c, vx, vy, vz, wx, wy, wz); }
+  writeMatrix(c);
+  return c;
+}
 export function spoil(x, z, r) {
   if (ghosts.length > 1500) return;
   const n = Math.round((7 + r * 13) * (1 - 0.6 * loadK));

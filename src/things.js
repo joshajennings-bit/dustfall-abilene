@@ -7,7 +7,7 @@ import { rng, pointInPoly } from './util.js';
 import { city, onRoad, onRail, insideBuilding, nearIntersection, inContext, inPark } from './city.js';
 import { makeVehicleMaterial, makeContactShadowMaterial, makeFoliageMaterial } from './materials.js';
 import { treeGeo } from './trees.js';
-import { fallingHeavy } from './segs.js';
+import { fallingHeavy, scrap } from './segs.js';
 import { sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo } from './cars.js';
 
 const rnd = Math.random;
@@ -52,12 +52,13 @@ export function cullVehicles(camera) {
   under.count = 0;
   const cp = camera.position;
   for (const v of list) {
+    if (v.gone) continue;
     sph.center.set(v.x, v.y, v.z); sph.radius = 7 + v.y * 1.7;      // room for the shadow it throws
     if (cullOn && !frustum.intersectsSphere(sph)) continue;
     const dx = v.x - cp.x, dy = v.y - cp.y, dz = v.z - cp.z;
     const im = meshes[v.type][dx * dx + dy * dy + dz * dz < FAR * FAR ? 0 : 1], k = im.count++, g = im.geometry.attributes;
     im.instanceMatrix.array.set(v.mat, k * 16);
-    g.aDmg.setXYZW(k, v.dmg, v.burn, v.seed, v.heat);
+    g.aDmg.setXYZW(k, v.dmg + v.wreck, v.burn, v.seed, v.heat);
     g.aTint.setXYZ(k, v.lin[0], v.lin[1], v.lin[2]);
     // contact shadow while the car stands on its wheels
     const t = VT[v.type], q = v.q, upY = 1 - 2 * (q.x * q.x + q.z * q.z);
@@ -113,6 +114,81 @@ function wreckDrag(v) {
   const k = Math.min(1, Math.max(0, (v.dmg - 0.3) / 0.5));
   v.body.setLinearDamping(0.05 + 0.75 * k); v.body.setAngularDamping(0.35 + 1.0 * k);
 }
+// ---- what is left of a car that keeps being hit ----------------------------------------------------
+// A burnt-out car is not the end of it. Every further charge tears more off the shell: bonnet and doors go first,
+// then the wheels and the roof, the body settles onto the road, and in the end it is a patch of scorched scrap.
+// `wreck` runs 0..1 on top of full damage; the shader removes the same parts at the same values.
+const CHAR = [0, 0, 0], GREY = [0.10, 0.095, 0.09];
+const WHEEL_AT = (v, k) => 0.2 + 0.15 * ((k + Math.floor(v.seed * 4)) % 4);   // k = (x>0) + 2*(z>0)
+const sq = new THREE.Quaternion(), sv = new THREE.Vector3(), sqa = [0, 0, 0, 1];
+function throwPart(v, lx, ly, lz, sx, sy, sz, tint, bx, by, bz, sp) {
+  sv.set(lx, ly - VT[v.type].cy, lz).applyQuaternion(v.q);
+  const px = v.x + sv.x, py = Math.max(v.y + sv.y, 0.15), pz = v.z + sv.z;
+  let dx = px - bx, dy = py - by, dz = pz - bz; const l = Math.hypot(dx, dy, dz) || 1;
+  dx /= l; dy /= l; dz /= l;
+  sqa[0] = v.q.x; sqa[1] = v.q.y; sqa[2] = v.q.z; sqa[3] = v.q.w;
+  return scrap(px, py, pz, sqa, sx, sy, sz, tint, dx * sp + (rnd() - 0.5) * 3, Math.abs(dy) * sp * 0.6 + 3 + rnd() * 4, dz * sp + (rnd() - 0.5) * 3, true);
+}
+function vehShape(v) {
+  // the collision box follows the shell down as the roof goes and the body drops onto the road
+  if (!v.body) return;
+  const t = VT[v.type], k = Math.min(1, v.wreck), hy = t.hy * (1 - 0.55 * k * k * (3 - 2 * k));
+  if (v.shapeH && Math.abs(v.shapeH - hy) < 0.08) return;
+  v.shapeH = hy;
+  G.collMap.delete(v.col.handle); G.world.removeCollider(v.col, true);
+  const R = G.RAPIER;
+  v.col = G.world.createCollider(R.ColliderDesc.cuboid(t.hx, hy, t.hz).setTranslation(0, hy - t.hy, 0).setDensity(0.12 * (0.55 + 0.45 * hy / t.hy)).setFriction(0.8).setRestitution(0.1).setCollisionGroups(GRP_VEH), v.body);
+  G.collMap.set(v.col.handle, CODE_VEH + v.i);
+}
+function wreckMore(v, dw, bx, by, bz) {
+  if (v.gone || !(dw > 0)) return;
+  const t = VT[v.type], w0 = v.wreck, w1 = v.wreck = Math.min(1.2, w0 + dw);
+  const cross = (a) => w0 < a && w1 >= a;
+  const paint = v.lin, sp = 5 + dw * 14;
+  vehDynamic(v);
+  if (cross(0.12)) throwPart(v, 0, t.hy * 1.25, t.hz * 0.62, t.hx * 1.5, 0.05, t.hz * 0.5, paint, bx, by, bz, sp);                 // bonnet
+  if (cross(0.22)) throwPart(v, t.hx, t.hy * 0.95, 0.35, 0.06, t.hy * 0.8, 1.0, paint, bx, by, bz, sp);                              // a front door
+  if (cross(0.30)) throwPart(v, -t.hx, t.hy * 0.95, 0.35, 0.06, t.hy * 0.8, 1.0, paint, bx, by, bz, sp);
+  if (cross(0.42)) throwPart(v, 0, t.hy * 1.1, -t.hz * 0.97, t.hx * 1.6, t.hy * 0.6, 0.06, paint, bx, by, bz, sp);                   // boot lid or tailgate
+  if (cross(0.50)) throwPart(v, (rnd() < 0.5 ? -1 : 1) * t.hx, t.hy * 0.95, -0.65, 0.06, t.hy * 0.8, 0.9, paint, bx, by, bz, sp);    // a rear door
+  if (cross(0.62)) throwPart(v, 0, t.hy * 2, -0.1, t.hx * 1.4, 0.05, 1.3, paint, bx, by, bz, sp);                                    // the roof skin
+  for (let k = 0; k < 4; k++) if (cross(WHEEL_AT(v, k))) {
+    const r = t.hy < 0.8 ? 0.33 : 0.4;
+    throwPart(v, (k & 1 ? 1 : -1) * (t.hx - 0.1), r, (k & 2 ? 1 : -1) * t.hz * 0.6, 0.24, r * 1.7, r * 1.7, CHAR, bx, by, bz, sp * 0.8);
+  }
+  // torn metal and a fresh flare-up with every hit
+  const n = Math.round(2 + dw * 14);
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * 6.283, o = 2 + rnd() * 6;
+    scrap(v.x + Math.cos(a) * 0.6, v.y + rnd() * 0.5, v.z + Math.sin(a) * 0.6, null, 0.12 + rnd() * 0.4, 0.03 + rnd() * 0.04, 0.1 + rnd() * 0.3, rnd() < 0.5 ? paint : GREY, Math.cos(a) * o, 3 + rnd() * 7, Math.sin(a) * o, false);
+  }
+  v.after = Math.max(v.after, 4 + dw * 14); v.heat = 1;
+  if (G.fx) { G.fx.pebbles(v.x, v.y + 0.3, v.z, 8, 7, [0.25, 0.24, 0.23]); G.fx.smoke(v.x, v.y + 0.8, v.z, 1.4, true); }
+  if (w1 >= 1) return obliterate(v, bx, by, bz);
+  vehShape(v); wreckDrag(v);
+}
+// nothing left to call a car: the floor pan, the engine, an axle or two and torn panels strewn over a burnt patch
+function obliterate(v, bx, by, bz) {
+  const t = VT[v.type], paint = v.lin, grey = [0.10, 0.095, 0.09];
+  for (let k = 0; k < 4; k++) if (v.wreck - 0.21 < WHEEL_AT(v, k) || rnd() < 0.3) throwPart(v, (k & 1 ? 1 : -1) * (t.hx - 0.1), 0.35, (k & 2 ? 1 : -1) * t.hz * 0.6, 0.24, 0.62, 0.62, CHAR, bx, by, bz, 7);
+  throwPart(v, 0, 0.35, -0.3, t.hx * 1.3, 0.10, t.hz * 0.7, grey, bx, by - 2, bz, 2);        // floor pan
+  throwPart(v, 0, 0.55, t.hz * 0.6, 0.62, 0.5, 0.7, grey, bx, by - 1, bz, 3);                 // engine
+  throwPart(v, 0, 0.4, -t.hz * 0.6, t.hx * 1.7, 0.13, 0.13, grey, bx, by, bz, 5);             // rear axle
+  for (let i = 0; i < 9; i++) throwPart(v, (rnd() - 0.5) * 2 * t.hx, 0.4 + rnd() * t.hy, (rnd() - 0.5) * 2 * t.hz, 0.3 + rnd() * 0.8, 0.04 + rnd() * 0.03, 0.3 + rnd() * 0.7, rnd() < 0.6 ? paint : grey, bx, by, bz, 6 + rnd() * 7);
+  for (let i = 0; i < 16; i++) {
+    const a = rnd() * 6.283, o = 3 + rnd() * 9;
+    scrap(v.x + Math.cos(a) * 0.8, v.y + rnd() * 0.6, v.z + Math.sin(a) * 0.8, null, 0.1 + rnd() * 0.35, 0.03 + rnd() * 0.05, 0.08 + rnd() * 0.3, rnd() < 0.4 ? paint : grey, Math.cos(a) * o, 4 + rnd() * 9, Math.sin(a) * o, false);
+  }
+  if (G.fx) {
+    for (let i = 0; i < 6; i++) G.fx.fire(v.x + (rnd() - 0.5) * 2, v.y + 0.3 + rnd() * 0.6, v.z + (rnd() - 0.5) * 2.4, 0.9 + rnd() * 0.8);
+    G.fx.smoke(v.x, v.y + 1, v.z, 2, true); G.fx.dust(v.x, v.y + 0.4, v.z, 2.2, 0.9);
+  }
+  if (G.audio) G.audio.masonry(v.x, v.y, v.z, 1.2);
+  v.gone = true; v.after = 0; v.heat = 0; v.fuse = -1;
+  if (v.col) G.collMap.delete(v.col.handle);
+  if (v.body) G.world.removeRigidBody(v.body); else if (v.col) G.world.removeCollider(v.col, false);
+  v.body = null; v.col = null;
+}
 const tipV = new THREE.Vector3();
 export function buildVehicles(scene, spawn) {
   const R = rng(1957);
@@ -162,7 +238,7 @@ export function buildVehicles(scene, spawn) {
     spots.push(c[0], c[1]);
     // a Texas kerb: pickups first, then crossovers and saloons, a few big SUVs, work vans and small hatchbacks
     const tr = R(), t2 = (tr * 977) % 1, type = tr < 0.30 ? (t2 < 0.12 ? 4 : 1) : tr < 0.66 ? (t2 < 0.30 ? 3 : 2) : (t2 < 0.28 ? 5 : 0);
-    const v = { i: list.length, type, x: c[0], y: VT[type].cy, z: c[1], q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c[2]), dmg: 0, burn: 0, heat: 0, seed: R(), fuse: -1, exploded: false, after: 0, col: null, body: null, idx: 0, tint: PAINT[Math.floor(R() * (type === 4 ? 3 : PAINT.length))] };
+    const v = { i: list.length, type, x: c[0], y: VT[type].cy, z: c[1], q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c[2]), dmg: 0, burn: 0, heat: 0, seed: R(), fuse: -1, exploded: false, after: 0, wreck: 0, wst: 0, pend: 0, gone: false, col: null, body: null, idx: 0, tint: PAINT[Math.floor(R() * (type === 4 ? 3 : PAINT.length))] };
     list.push(v);
   }
   const mat = makeVehicleMaterial();
@@ -201,15 +277,24 @@ export const vehicles = {
   // bang carries: a rocket wrecks the car it hits, shoves it a metre or two and sets it alight; it dents and
   // unglazes the ones parked either side and leaves the rest of the street alone. Only a satchel charge has the
   // push to roll one over.
-  blast(x, y, z, R, P, B) {
+  blast(x, y, z, R, P, B, skip) {
     if (!(B > 0)) B = R * 0.1;
     const Rr = R * 0.9;
     for (const v of list) {
+      if (v === skip) continue;
       const dx = v.x - x, dy = v.y - y, dz = v.z - z;
       const d = Math.max(Math.hypot(dx, dy, dz) - 1.2, 0);
       if (d > Rr) continue;
-      const f = 1 - d / Rr;
-      v.dmg = Math.min(1, v.dmg + f * f * B * 0.8);
+      if (v.gone) continue;
+      const f = 1 - d / Rr, e = f * f * B * 0.8;
+      if (v.exploded) wreckMore(v, e * 0.55, x, y, z);
+      else {
+        // more than the car can take in one go: it goes up at once, and the rest of the charge goes into the wreck
+        const over = v.dmg + e - 1.25;
+        if (over > 0) { v.fuse = Math.min(v.fuse < 0 ? 1 : v.fuse, 0.05 + rnd() * 0.12); v.pend = Math.max(v.pend, over * 0.9); v.pb = [x, y, z]; }
+        v.dmg = Math.min(1, v.dmg + e);
+      }
+      if (v.gone) continue;
       // charges that go off together do not each give the car their whole shove: the nearest one sets it
       let kick = B * 3.4 * f * f * f;   // m/s
       if (v.kickT !== G.time) { v.kickT = G.time; v.kickV = 0; }
@@ -232,7 +317,8 @@ export const vehicles = {
   // a machine-gun round: holes the bodywork and the glass, and enough of them set the tank alight
   shoot(i, x, y, z, d, k) {
     const v = list[i];
-    if (!v || v.exploded) return;
+    if (!v || v.gone) return;
+    if (v.exploded) { wreckMore(v, 0.012 * k, x - d.x, y - d.y, z - d.z); return; }
     v.dmg = Math.min(1, v.dmg + 0.05 * k);
     if (v.body && !v.body.isSleeping()) v.body.applyImpulseAtPoint({ x: d.x * 90, y: d.y * 90, z: d.z * 90 }, { x, y, z }, true);
     if (y > v.y + 0.15 && G.fx && rnd() < 0.5) G.fx.glass(x, y, z, 0.5, 0.4, -d.x, -d.z, 0.35, 0.5, 0.55);
@@ -246,6 +332,7 @@ export const vehicles = {
       crushT = 0.1;
       fallingHeavy((x, y, z, vol) => {
         for (const v of list) {
+          if (v.gone) continue;
           const dx = v.x - x, dz = v.z - z;
           if (dx > 3 || dx < -3 || dz > 3 || dz < -3) continue;
           const t = VT[v.type];
@@ -253,7 +340,8 @@ export const vehicles = {
           // the piece in the car's own frame
           tipV.set(-dx, 0, -dz).applyQuaternion(tq.copy(v.q).invert());
           if (Math.abs(tipV.x) > t.hx + 0.2 || Math.abs(tipV.z) > t.hz + 0.2) continue;
-          v.dmg = Math.min(0.9, v.dmg + Math.min(0.3, 0.08 + vol * 0.5));
+          if (v.exploded) { if (v.wreck < 0.6) { v.wreck = Math.min(0.6, v.wreck + Math.min(0.12, 0.03 + vol * 0.2)); vehShape(v); } }
+          else v.dmg = Math.min(0.9, v.dmg + Math.min(0.3, 0.08 + vol * 0.5));
           v.crushT = G.time + 0.25;
           if (G.fx) { G.fx.glass(v.x, v.y + 0.4, v.z, 1.2, 0.5, 0, 1, 0.3, 0.5, 0.6); G.fx.dust(v.x, v.y + 0.5, v.z, 1.6, 0.8); }
           if (G.audio) G.audio.masonry(v.x, v.y, v.z, 0.8);
@@ -262,6 +350,7 @@ export const vehicles = {
       });
     }
     for (const v of list) {
+      if (v.gone) continue;
       let dirty = false;
       if (v.body) {
         if (!v.body.isSleeping()) {
@@ -308,6 +397,7 @@ export const vehicles = {
           v.body.applyImpulse({ x: (rnd() - 0.5) * 1.5 * m, y: (2.2 + rnd() * 1.6) * m, z: (rnd() - 0.5) * 1.5 * m }, true);
           v.body.applyTorqueImpulse({ x: (rnd() - 0.5) * 3 * m, y: (rnd() - 0.5) * 1.5 * m, z: (rnd() - 0.5) * 3 * m }, true);
           G.explode(v.x, v.y + 0.3, v.z, 6.5, 150, { noVeh: v, B: 0.45 });
+          if (v.pend > 0) { const b = v.pb || [v.x, v.y - 1, v.z]; wreckMore(v, v.pend, b[0], b[1], b[2]); v.pend = 0; }
         }
       } else if (v.after > 0) {
         v.after -= dt; v.heat = Math.min(1, v.after / 8); dirty = true;
@@ -321,7 +411,7 @@ export const vehicles = {
   },
   pose(i, outPos, outQuat) {
     const v = list[i];
-    if (!v) return false;
+    if (!v || v.gone) return false;
     outPos[0] = v.x; outPos[1] = v.y; outPos[2] = v.z;
     outQuat[0] = v.q.x; outQuat[1] = v.q.y; outQuat[2] = v.q.z; outQuat[3] = v.q.w;
     return true;
