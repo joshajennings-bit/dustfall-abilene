@@ -1,345 +1,440 @@
-// Car bodies. Each one is a single lofted shell: a rounded cross-section swept from tail to nose along a side profile,
-// smooth-shaded, with the glass, trim and wheel wells cut along the grid lines. Lamps, grille, door seams and spokes
-// are painted on by the vehicle shader, which gets the handful of measurements it needs from `geo.userData.dims`.
-// The pickups are built differently, with modelled faces: see trucks.js.
-import * as THREE from 'three';
+// The eight cars, SUVs and the van, built by carbody.js. No badges, no lettering.
+import { bodyGeo, pl, mix, sstep, BODY, GLASS, TRIM, LAMP, CHROME, GRILLE, TAIL, DRL, REFL } from './carbody.js';
 
-// part ids understood by the vehicle shader
-export const BODY = 0, GLASS = 1, TYRE = 2, ALLOY = 3, TRIM = 6;
+// Sizes are the makers' published ones for the model each follows: overall length, width, height, wheelbase, track,
+// tyre. s runs sideways across a face and on round the corner, y is height above the road, d is depth: minus is set
+// back. `i` gives heights where the tail joins the body: yb belt, g0/g1 bottom and top of the side glass, eY roof edge.
 
-// smooth curve through [z, value] control points (cubic Hermite, finite-difference tangents)
-export function curve(pts) {
-  const n = pts.length;
-  return (z) => {
-    if (z <= pts[0][0]) return pts[0][1];
-    if (z >= pts[n - 1][0]) return pts[n - 1][1];
-    let i = 0;
-    while (z > pts[i + 1][0]) i++;
-    const p1 = pts[i], p2 = pts[i + 1], p0 = pts[Math.max(i - 1, 0)], p3 = pts[Math.min(i + 2, n - 1)];
-    const h = p2[0] - p1[0], t = (z - p1[0]) / h, t2 = t * t, t3 = t2 * t;
-    const m1 = (p2[1] - p0[1]) / (p2[0] - p0[0]), m2 = (p3[1] - p1[1]) / (p3[0] - p1[0]);
-    return (2 * t3 - 3 * t2 + 1) * p1[1] + (t3 - 2 * t2 + t) * h * m1 + (-2 * t3 + 3 * t2) * p2[1] + (t3 - t2) * h * m2;
-  };
-}
-export const sstep = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
-export const mix = (a, b, t) => a + (b - a) * t;
-
-// ---- mesh accumulator --------------------------------------------------------------------------
-export function makeSink() {
-  return { pos: [], nrm: [], part: [], wh: [], idx: [] };
-}
-// A grid of points P[i][j] (closed in j when `closed`), smooth normals shared across the whole grid, but vertices
-// duplicated per quad so each quad carries one crisp part id. `groupOf` splits the smoothing: quads of different
-// groups do not share normals, which keeps the wall of a recess from rounding off the panel beside it.
-export function emitGrid(S, P, closed, partOf, whOf, caps, flip, groupOf) {
-  const ni = P.length, nj = P[0].length, jn = closed ? nj : nj - 1;
-  const NS = [];
-  const NG = (g) => NS[g] || (NS[g] = P.map((row) => row.map(() => new THREE.Vector3())));
-  const N = NG(0);
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  const tris = [];
-  const tri = (p, q, r, np, nq, nr, part, wp, wq, wr, g) => {
-    if (flip) { let t = q; q = r; r = t; t = nq; nq = nr; nr = t; t = wq; wq = wr; wr = t; }
-    a.subVectors(q, p); b.subVectors(r, p); c.crossVectors(a, b);
-    if (c.lengthSq() < 1e-12) return;
-    np.add(c); nq.add(c); nr.add(c);
-    tris.push([p, q, r, np, nq, nr, part, wp, wq, wr, g]);
-  };
-  for (let i = 0; i < ni - 1; i++) for (let j = 0; j < jn; j++) {
-    const j2 = (j + 1) % nj, part = partOf(i, j), g = groupOf ? groupOf(i, j) : 0, M = NG(g);
-    const w = whOf ? [whOf(i, j), whOf(i + 1, j), whOf(i + 1, j2), whOf(i, j2)] : [null, null, null, null];
-    tri(P[i][j], P[i + 1][j], P[i + 1][j2], M[i][j], M[i + 1][j], M[i + 1][j2], part, w[0], w[1], w[2], g);
-    tri(P[i][j], P[i + 1][j2], P[i][j2], M[i][j], M[i + 1][j2], M[i][j2], part, w[0], w[2], w[3], g);
-  }
-  for (const cap of caps || []) {
-    const row = P[cap.i], mid = new THREE.Vector3(), nm = new THREE.Vector3();
-    for (const p of row) mid.add(p);
-    mid.multiplyScalar(1 / nj);
-    for (let j = 0; j < nj; j++) {
-      const j2 = (j + 1) % nj;
-      if (cap.flip) tri(mid, row[j2], row[j], nm, N[cap.i][j2], N[cap.i][j], cap.part, null, null, null, 0);
-      else tri(mid, row[j], row[j2], nm, N[cap.i][j], N[cap.i][j2], cap.part, null, null, null, 0);
-    }
-  }
-  // one vertex per grid point, part and group: quads of the same kind share them, boundaries stay crisp
-  const seen = new Map();
-  for (const t of tris) {
-    for (let k = 0; k < 3; k++) {
-      const p = t[k], n = t[3 + k], w = t[7 + k], key = t[6] * 16 + t[10];
-      let per = seen.get(p);
-      if (!per) seen.set(p, (per = {}));
-      let id = per[key];
-      if (id === undefined) {
-        const l = n.length() || 1;
-        id = per[key] = S.pos.length / 3;
-        S.pos.push(p.x, p.y, p.z); S.nrm.push(n.x / l, n.y / l, n.z / l); S.part.push(t[6]);
-        S.wh.push(w ? w[0] : 0, w ? w[1] : 0);
-      }
-      S.idx.push(id);
-    }
-  }
-}
-export function finish(S, dims) {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(S.pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(S.nrm, 3));
-  g.setAttribute('aPart', new THREE.Float32BufferAttribute(S.part, 1));
-  g.setAttribute('aWh', new THREE.Float32BufferAttribute(S.wh, 2));
-  g.setIndex(S.idx);
-  g.userData.dims = dims;
-  return g;
-}
-
-// ---- wheels ------------------------------------------------------------------------------------
-export function addWheel(S, R, W, x, y, z, side, SEG, dish) {
-  const rim = R * 0.66, o = side * W / 2;
-  // (radius, offset along the axle); the outer face is a slightly dished alloy disc
-  const prof = [[0, -o * 0.9, TYRE], [R - 0.035, -o, TYRE], [R, -o * 0.72, TYRE], [R, o * 0.72, TYRE], [R - 0.035, o, TYRE], [rim, o, TYRE], [rim * 0.94, o * (0.80 - (dish || 0)), ALLOY], [0, o * (0.72 - (dish || 0) * 0.45), ALLOY]];
-  const P = prof.map(([r, ax]) => {
-    const row = [];
-    for (let j = 0; j < SEG; j++) { const t = (j / SEG) * Math.PI * 2; row.push(new THREE.Vector3(x + ax, y + Math.sin(t) * r, z + Math.cos(t) * r)); }
-    return row;
-  });
-  const wh = (i, j) => { const t = (j / SEG) * Math.PI * 2, r = prof[i][0] / rim; return [Math.cos(t) * r, Math.sin(t) * r]; };
-  emitGrid(S, P, true, (i) => prof[i + 1][2], wh, null, side < 0);
-}
-
-// a spare wheel carried on the tailgate: the same tyre, lying against the back of the car
-function addSpare(S, R, W, y, z, SEG) {
-  const rim = R * 0.66;
-  const prof = [[0, 0.02, TYRE], [R - 0.035, 0, TYRE], [R, -W * 0.25, TYRE], [R, -W * 0.75, TYRE], [R - 0.035, -W, TYRE], [rim, -W, TYRE], [rim * 0.95, -W * 0.85, ALLOY], [0, -W * 0.8, ALLOY]];
-  const P = prof.map(([r, az]) => {
-    const row = [];
-    for (let j = 0; j < SEG; j++) { const t = (j / SEG) * Math.PI * 2; row.push(new THREE.Vector3(Math.cos(t) * r, y + Math.sin(t) * r, z + az)); }
-    return row;
-  });
-  const wh = (i, j) => { const t = (j / SEG) * Math.PI * 2, r = prof[i][0] / rim; return [Math.cos(t) * r, Math.sin(t) * r]; };
-  emitGrid(S, P, true, (i) => prof[i + 1][2], wh, null, false);
-}
-
-// ---- the body ----------------------------------------------------------------------------------
-// half-ring segment labels, from the floor centre round to the roof centre
-const SEGS = ['floor', 'wellIn', 'wellTop', 'sill', 'side', 'side', 'beltTrim', 'win', 'rail', 'edge', 'top', 'top'];
-const SPLIT = [0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0];
-const SPLIT_FAR = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];   // which segments get a spline midpoint (roundness where it shows)
-
-// `far` builds the light version drawn beyond a few dozen metres: same shape and parts, a third of the triangles
-function carGeo(C, far) {
-  const split = far ? SPLIT_FAR : SPLIT;
-  const top = curve(C.top), belt = curve(C.belt);
-  const RC = 0.46, RCX = C.cornerX || 0.30, Ra = C.wr + 0.075;
-  const wheelZ = C.wheels;
-  const inArch = (z) => wheelZ.some((zw) => Math.abs(z - zw) < Ra);
-
-  // stations along the length: evenly spaced ones, plus the ones the shapes need
-  const need = [];            // [z, must keep]
-  const add = (z, must) => need.push([z, must ? 1 : 0]);
-  for (const p of C.top) add(p[0]);
-  for (const u of far ? [0.5, 0.88, 1] : [0.3, 0.55, 0.75, 0.9, 0.98, 1]) { add(C.zf - RC * (1 - u), u === 1); add(C.zr + RC * (1 - u), u === 1); }
-  for (const zw of wheelZ) for (const k of far ? [-1.06, -0.90, -0.45, 0.45, 0.90, 1.06] : [-1.06, -0.97, -0.86, -0.66, -0.36, 0, 0.36, 0.66, 0.86, 0.97, 1.06]) add(zw + k * Ra, Math.abs(k) > 1);
-  for (const z of [...C.windshield, ...C.rearGlass, ...C.sideGlass]) add(z, true);
-  for (const p of C.pillars) { add(p - (far ? 0.06 : 0.045), true); add(p + (far ? 0.06 : 0.045), true); }
-  if (C.bed) for (const z of [C.bed[0] - 0.05, C.bed[0], C.bed[1], C.bed[1] + 0.05]) add(z, true);
-  need.sort((a, b) => a[0] - b[0]);
-  const kept = [], gap = far ? 0.10 : 0.04;
-  for (const q of need) {
-    if (q[0] < C.zr - 1e-6 || q[0] > C.zf + 1e-6) continue;
-    const last = kept[kept.length - 1];
-    if (!last || q[0] - last[0] > gap) kept.push(q);
-    else if (q[1] && !last[1]) kept[kept.length - 1] = q;
-    else if (q[1] && last[1] && q[0] - last[0] > 0.02) kept.push(q);
-  }
-  const zs = kept.map((q) => q[0]);
-  if (!far) for (let z = C.zr + 0.24; z < C.zf - 0.12; z += 0.24) if (!zs.some((q) => Math.abs(q - z) < 0.14)) zs.push(z);
-  zs.sort((a, b) => a - b);
-  const inBed = (z) => !!C.bed && z > C.bed[0] - 1e-6 && z < C.bed[1] + 1e-6;
-
-  const ring = (z) => {
-    const de = Math.min(C.zf - z, z - C.zr), u = Math.min(Math.max(1 - de / RC, 0), 1);
-    const w = C.w * (1 - 0.045 * Math.pow(Math.abs(z) / C.zf, 2)) - RCX * (1 - Math.sqrt(1 - u * u));
-    const y0 = C.clear + 0.10 * u * u;
-    const yt = top(z), yb = Math.min(belt(z), yt - 0.035);
-    const g = sstep(0.03, 0.30, yt - yb);
-    const wr = mix(w - 0.11, Math.min(C.roofW, w - 0.11), g);
-    let ya = y0 + 0.07, wi = w * 0.82;
-    for (const zw of wheelZ) {
-      const dz = z - zw;
-      if (Math.abs(dz) < Ra) { ya = C.wr + Math.sqrt(Ra * Ra - dz * dz); wi = Math.min(C.track - C.ww / 2 - 0.06, w - 0.14); }
-    }
-    // the wings swell out over the wheels
-    let fl = 0;
-    for (const zw of wheelZ) fl = Math.max(fl, sstep(Ra + 0.34, Ra * 0.45, Math.abs(z - zw)));
-    fl *= C.flare || 0.02;
-    const sa = ya + 0.07, sb = y0 + 0.48 * (yb - y0), sk = Math.min(Math.max(0.5 + (sa - sb) / 0.2, 0), 1);
-    const ys = Math.min(mix(sb, sa, sk) + 0.05 * sk * (1 - sk), yb - 0.07);   // smooth max: the flank swells over the arch without a pinch
-    const B = [w * 0.95, yb], E = [wr, yt - 0.045 * g - 0.015];
-    const L = (t) => [mix(B[0], E[0], t), mix(B[1], E[1], t)];
-    const c = [[0, y0 + 0.03], [wi, y0], [wi, ya], [w * 0.99 + fl, ya], [w + fl, ys], [w * 0.985 + fl * 0.45, yb - 0.045], B, L(0.10), L(0.86), E,
-      [wr * 0.88, yt - 0.012 * g - 0.004], [wr * 0.45, yt], [0, yt]];
-    if (inBed(z)) { c[10] = [wr - 0.05, C.bed[2]]; c[11] = [wr * 0.45, C.bed[2]]; c[12] = [0, C.bed[2]]; }   // open load bed
-    // spline midpoints on the rounded stretches
-    const h = [], lab = [];
-    for (let k = 0; k < c.length - 1; k++) {
-      h.push(c[k]);
-      if (split[k]) {
-        const p0 = c[Math.max(k - 1, 0)], p1 = c[k], p2 = c[k + 1], p3 = c[Math.min(k + 2, c.length - 1)];
-        h.push([(-p0[0] + 9 * p1[0] + 9 * p2[0] - p3[0]) / 16, (-p0[1] + 9 * p1[1] + 9 * p2[1] - p3[1]) / 16]);
-        lab.push(SEGS[k]);
-      }
-      lab.push(SEGS[k] === 'sill' ? 'side' : SEGS[k]);
-    }
-    h.push(c[c.length - 1]);
-    return { h, lab };
-  };
-
-  const rings = zs.map(ring);
-  const lab = rings[0].lab, m = lab.length;           // m segments per half ring, 2m around
-  const P = rings.map((r, i) => {
-    const row = [];
-    for (let j = 0; j <= m; j++) row.push(new THREE.Vector3(r.h[j][0], r.h[j][1], zs[i]));
-    for (let j = m - 1; j >= 1; j--) row.push(new THREE.Vector3(-r.h[j][0], r.h[j][1], zs[i]));
-    return row;
-  });
-  const within = (r, z) => z > r[0] && z < r[1];
-  const partOf = (i, j) => {
-    const zm = (zs[i] + zs[i + 1]) / 2, l = lab[j < m ? j : 2 * m - 1 - j];
-    const sideZone = within(C.sideGlass, zm), pillar = C.pillars.some((p) => Math.abs(zm - p) < 0.045);
-    if (l === 'floor' || l === 'wellIn' || l === 'wellTop') return TRIM;
-    if (l === 'sill') return C.cladding ? TRIM : BODY;
-    if (l === 'beltTrim') return sideZone ? TRIM : BODY;
-    if (l === 'win') return sideZone ? (pillar ? TRIM : GLASS) : BODY;
-    if (C.bed && (l === 'top' || l === 'edge') && zm > C.bed[0] - 0.05 && zm < C.bed[1] + 0.05) return TRIM;   // bed liner
-    if (l === 'top') return within(C.windshield, zm) || within(C.rearGlass, zm) ? GLASS : BODY;
-    return BODY;
-  };
-  const S = makeSink();
-  emitGrid(S, P, true, partOf, null, [{ i: 0, flip: false, part: BODY }, { i: P.length - 1, flip: true, part: BODY }], true);
-
-  for (const zw of wheelZ) for (const sx of [-1, 1]) addWheel(S, C.wr, C.ww, sx * C.track, C.wr, zw, sx, far ? 10 : 20);
-
-  if (C.spare) addSpare(S, C.wr, C.ww, C.spare, C.zr + 0.015, far ? 10 : 20);
-
-  // door mirrors: two small pods at the base of the windscreen pillars
-  const mz = C.windshield[1] - 0.10, mb = Math.min(belt(mz), top(mz) - 0.035);
-  for (const sx of [-1, 1]) {
-    const sp = new THREE.SphereGeometry(1, far ? 5 : 7, far ? 3 : 4);
-    sp.scale(0.085, 0.062, 0.105); sp.translate(sx * (C.w * 0.95 + 0.075), mb + 0.075, mz);
-    const p = sp.attributes.position, n = sp.attributes.normal, ix = sp.index, base = S.pos.length / 3;
-    for (let k = 0; k < p.count; k++) {
-      S.pos.push(p.getX(k), p.getY(k), p.getZ(k));
-      const v = new THREE.Vector3(n.getX(k) / 0.085, n.getY(k) / 0.062, n.getZ(k) / 0.105).normalize();
-      S.nrm.push(v.x, v.y, v.z); S.part.push(BODY); S.wh.push(0, 0);
-    }
-    for (let k = 0; k < ix.count; k++) S.idx.push(base + ix.getX(k));
-  }
-
-  // roof rails: two dark bars standing just clear of the roof
-  if (C.rails) for (const sx of [-1, 1]) {
-    const n = far ? 3 : 7, P = [];
-    for (let i = 0; i <= n; i++) {
-      const z = mix(C.rails[0], C.rails[1], i / n), end = i === 0 || i === n ? 1 : 0;
-      const y = top(z) + (end ? -0.012 : 0.040), x = sx * C.roofW * 0.84, r = 0.020;
-      P.push([new THREE.Vector3(x - r, y - r, z), new THREE.Vector3(x + r, y - r, z), new THREE.Vector3(x + r, y + r, z), new THREE.Vector3(x - r, y + r, z)]);
-    }
-    emitGrid(S, P, true, () => TRIM, null, null, false);
-  }
-
-  const yHead = top(C.zf) - (C.headDrop || 0.10), yTail = Math.min(belt(C.zr + 0.05), top(C.zr + 0.05)) - (C.tailDrop || 0.11);
-  return finish(S, { A: [C.zf, C.zr, yHead, yTail], B: [C.w, C.doors[0], C.doors[1], C.doors[2]], C: [C.kind, C.clear, C.grille || 0.2, belt(C.beltAt === undefined ? 0.3 : C.beltAt)], D: [wheelZ[1], wheelZ[0], Ra, C.seam === undefined ? -99 : C.seam] });
-}
-
-// ---- the models --------------------------------------------------------------------------------
-// Each is drawn to the published size of its class: overall length, width and height, wheelbase, overhangs, track and
-// tyre diameter, with the bonnet, screen rake, roof and tail of a typical current model. z runs nose-forward from the
-// middle of the car, y up from the road, all in metres.
-
-// mid-size four-door saloon: 4.88 x 1.84 x 1.44 m on a 2.83 m wheelbase, long bonnet, fast rear screen, short boot
-export function sedanGeo(far) {
-  return carGeo({
-    kind: 0, zr: -2.44, zf: 2.44, w: 0.90, clear: 0.17, roofW: 0.64, cornerX: 0.26, flare: 0.022,
-    top: [[-2.44, 0.95], [-2.30, 1.03], [-1.78, 1.085], [-0.98, 1.385], [-0.25, 1.44], [0.22, 1.405], [0.98, 1.00], [1.85, 0.90], [2.30, 0.79], [2.44, 0.71]],
-    belt: [[-2.44, 0.93], [-1.70, 1.02], [1.00, 0.955], [2.44, 0.71]],
-    wheels: [-1.37, 1.46], wr: 0.335, ww: 0.235, track: 0.795,
-    windshield: [0.27, 0.93], rearGlass: [-1.71, -1.03], sideGlass: [-1.40, 0.90], pillars: [-0.10, -1.04],
-    doors: [0.97, -0.10, -1.10], grille: 0.16, headDrop: 0.09, tailDrop: 0.10,
-  }, far);
-}
-// compact crossover: 4.60 x 1.86 x 1.69 m on a 2.69 m wheelbase, black lower cladding and roof rails
-export function suvGeo(far) {
-  return carGeo({
-    kind: 2, cladding: true, zr: -2.30, zf: 2.30, w: 0.905, clear: 0.21, roofW: 0.70, cornerX: 0.20, flare: 0.028,
-    top: [[-2.30, 1.00], [-2.24, 1.22], [-1.92, 1.60], [-1.30, 1.68], [-0.30, 1.69], [0.36, 1.64], [1.05, 1.20], [1.90, 1.10], [2.20, 0.99], [2.30, 0.88]],
-    belt: [[-2.30, 1.00], [-1.95, 1.20], [1.10, 1.10], [2.30, 0.88]],
-    wheels: [-1.30, 1.39], wr: 0.365, ww: 0.24, track: 0.81,
-    windshield: [0.40, 1.01], rearGlass: [-2.21, -1.95], sideGlass: [-1.86, 0.96], pillars: [-0.05, -1.12],
-    doors: [1.00, -0.05, -1.04], grille: 0.24, headDrop: 0.11, rails: [-1.60, 0.20],
-  }, far);
-}
-// full-size body-on-frame SUV: 5.35 x 2.06 x 1.93 m on a 3.07 m wheelbase, an upright nose and a square tail
+// Full-size body-on-frame SUV: 5.35 x 2.06 x 1.93 m on a 3.07 m wheelbase. A tall square nose that is mostly grille
+// with bright bars, slim lamps at its top corners over running lamps that drop into the bumper, squared arches, an
+// upright tail with tall lamps on the corners.
 export function bigSuvGeo(far) {
-  return carGeo({
-    kind: 3, cladding: true, zr: -2.675, zf: 2.675, w: 0.995, clear: 0.31, roofW: 0.84, cornerX: 0.12, flare: 0.035,
-    top: [[-2.675, 1.10], [-2.645, 1.36], [-2.51, 1.86], [-1.80, 1.925], [0.00, 1.93], [0.55, 1.895], [1.20, 1.36], [2.20, 1.335], [2.59, 1.31], [2.675, 1.24]],
-    belt: [[-2.675, 1.10], [-2.53, 1.33], [1.20, 1.325], [2.675, 1.24]],
+  return bodyGeo({
+    kind: 3, grille: 1, zr: -2.675, zf: 2.675, zrBody: -2.625, zfBody: 2.625, w: 0.995, clear: 0.31, roofW: 0.85, roll: 0.035, tuck: 0.03, rocker: 0.13,
+    top: [[-2.625, 1.86], [-2.30, 1.885], [-1.50, 1.90], [-0.20, 1.905], [0.50, 1.87], [1.19, 1.395], [1.42, 1.385], [2.20, 1.365], [2.625, 1.345]],
+    belt: [[-2.625, 1.36], [-1.20, 1.35], [1.05, 1.33], [1.19, 1.355], [1.42, 1.345], [2.625, 1.31]],
+    side: [0.80, 1.02, 0.16], sec: () => [0, 0.004, 0.008, -0.008],
     wheels: [-1.35, 1.72], wr: 0.41, ww: 0.285, track: 0.87,
-    windshield: [0.59, 1.16], rearGlass: [-2.635, -2.53], sideGlass: [-2.44, 1.10], pillars: [0.05, -1.02, -1.86],
-    doors: [1.16, 0.05, -1.00], grille: 0.46, headDrop: 0.15, tailDrop: -0.16, rails: [-2.10, 0.30],
+    arch: { n: 4.0, rz: 0.50, top: 0.95, lip: 0.02, flare: 0.026, reach: 0.28 },
+    windshield: [0.55, 1.17], rearGlass: [], sideGlass: [-2.27, 1.04], pillars: [0.05, -1.02, -1.80],
+    doors: [1.16, 0.05, -1.00],
+    dome: { f2: 0.62, f3: 0.50, h: 0.028 },
+    cladding: false, blackFrame: true, mirror: BODY, handle: BODY, steps: [-0.95, 1.12], rails: [-2.05, 0.30, 0.74],
+    mir: [0.095, 0.11, 0.05, 0.13, 0.105, 0.20],
+    lampY: 1.34, tailY: 1.2,
+    nose: {
+      r: 0.16, rz: 0.20, bow: 0.04, yMin: 0.38, yMax: 1.37,
+      prof: [[0.38, -0.05], [0.50, 0.035], [0.71, 0.035], [0.775, 0], [1.33, -0.02]],     // the bumper swells out of the face
+      feats: [
+        { y0: 0, y1: 0.50, s0: 0, d: -0.02, part: TRIM },                                   // air dam
+        { y0: 0.535, y1: 0.675, s0: 0, s1: 0.56, d: -0.02, part: GRILLE },                   // lower intake
+        { y0: 0.745, y1: 1.315, s0: 0, s1: 0.665, d: 0.008, part: CHROME },                 // grille surround
+        { y0: 0.775, y1: 1.285, s0: 0, s1: 0.635, d: -0.04, part: GRILLE },                 // the opening
+        { y0: 0.875, y1: 0.915, s0: 0, s1: 0.635, d: -0.006, part: CHROME },                // bright bars
+        { y0: 1.005, y1: 1.075, s0: 0, s1: 0.635, d: -0.002, part: CHROME },
+        { y0: 1.165, y1: 1.205, s0: 0, s1: 0.635, d: -0.006, part: CHROME },
+        { y0: 1.135, y1: 1.305, s0: 0.665, s1: 1.12, d: -0.004, part: LAMP, soft: 1 },      // headlamps
+        { y0: 1.165, y1: 1.255, s0: 0.70, s1: 0.80, d: -0.004, part: REFL, soft: 1 },
+        { y0: 1.165, y1: 1.255, s0: 0.825, s1: 0.925, d: -0.004, part: REFL, soft: 1 },
+        { y0: 1.275, y1: 1.305, s0: 0.69, s1: 1.02, d: -0.004, part: DRL, soft: 1 },        // running lamp along the top
+        { y0: 0.775, y1: 1.135, s0: 0.80, s1: 0.955, d: -0.02, part: LAMP },                // and down into the bumper
+        { y0: 0.80, y1: 1.135, s0: 0.875, s1: 0.915, d: -0.02, part: DRL, soft: 1 },
+        { y0: 0.56, y1: 0.68, s0: 0.70, s1: 0.90, d: -0.018, part: TRIM },                    // fog lamp pockets
+        { y0: 0.595, y1: 0.645, s0: 0.74, s1: 0.86, d: -0.018, part: REFL, soft: 1 },
+        { y0: 1.315, y1: 9, s0: 0, d: 0.012, part: BODY },                                  // leading edge of the bonnet
+      ],
+    },
+    tail: {
+      len: 0.30, r: 0.10, rz: 0.12, bow: 0.02, yMin: 0.42,
+      rake: [[0.9, 0], [1.33, 0.015], [1.86, 0.12]],
+      prof: [[0.42, 0], [0.54, 0.04], [0.775, 0.04], [0.83, 0]],                            // the bumper
+      feats: (i) => [
+        { y0: 0, y1: 0.52, s0: 0, d: 0, part: TRIM, soft: 1 },                              // valance
+        { y0: 0.772, y1: 0.80, s0: 0, s1: 0.62, d: 0, part: TRIM, soft: 1, fine: 1 },       // step pad
+        { y0: 0.60, y1: 0.645, s0: 0.66, s1: 0.88, d: 0, part: TAIL, soft: 1, fine: 1 },    // reflectors
+        { y0: 0.80, y1: 0.83, s0: 0, s1: 1.0, d: -0.03, part: TRIM },                       // gap under the liftgate
+        { y0: 0.92, y1: 1.10, s0: 0, s1: 0.30, d: -0.022, part: BODY },                     // plate recess
+        { y0: 1.145, y1: 1.20, s0: 0, s1: 0.735, d: 0.008, part: CHROME },                  // bright bar between the lamps
+        { y0: 1.02, y1: i.g0 + 0.02, s0: 0.735, s1: 1.13, d: 0.006, part: TAIL },           // tall lamps
+        { y0: 1.07, y1: 1.15, s0: 0.77, s1: 0.87, d: 0.006, part: REFL, soft: 1 },
+        { y0: i.g0 + 0.03, y1: i.g1 - 0.03, s0: 0, s1: 0.80, d: -0.006, part: GLASS },      // liftgate glass
+        { y0: i.g1 + 0.02, y1: 9, s0: 0, s1: 0.86, d: 0.045, part: BODY },                  // spoiler over it
+        { y0: i.g1 + 0.035, y1: i.g1 + 0.06, s0: 0, s1: 0.22, d: 0.045, part: TAIL, soft: 1, fine: 1 },
+      ],
+    },
   }, far);
 }
-// low-roof cargo van: 5.59 x 2.03 x 2.08 m on a 3.30 m wheelbase, a short sloping bonnet and slab sides without glass
-export function vanGeo(far) {
-  return carGeo({
-    kind: 4, cladding: true, zr: -2.795, zf: 2.795, w: 0.995, clear: 0.25, roofW: 0.90, cornerX: 0.14, flare: 0.02,
-    top: [[-2.795, 0.96], [-2.775, 1.30], [-2.70, 2.02], [-2.30, 2.08], [0.60, 2.08], [1.25, 2.03], [1.95, 1.22], [2.55, 1.07], [2.795, 0.93]],
-    belt: [[-2.795, 0.96], [-2.70, 1.26], [1.95, 1.20], [2.795, 0.93]],
-    wheels: [-1.52, 1.78], wr: 0.37, ww: 0.25, track: 0.86,
-    windshield: [1.29, 1.91], rearGlass: [-2.768, -2.712], sideGlass: [1.00, 1.86], pillars: [],
-    doors: [1.86, 0.98, -0.36], grille: 0.26, headDrop: 0.05, tailDrop: -0.30, beltAt: 1.4,
+
+const CAR_MIR = [0.085, 0.062, 0.045, 0.118, 0.075, 0.16];
+
+// Compact crossover: 4.60 x 1.86 x 1.69 m on a 2.69 m wheelbase. A slim six-sided grille between slim angular lamps
+// over a big lower intake, black lower bumpers and arch mouldings, a glass line that kicks up at the back, lamps
+// across the tail joined by a dark strip.
+export function suvGeo(far) {
+  const gu = pl([[0.745, 0.34], [0.83, 0.44], [0.915, 0.38]]), gl = pl([[0.41, 0.64], [0.63, 0.46]]);
+  const hl = pl([[0.86, 0.56], [0.985, 0.44]]);
+  const lt = pl([[0.99, 0.46], [1.125, 0.38]]);          // inner edge of the tail lamps
+  return bodyGeo({
+    kind: 2, grille: 2, zr: -2.30, zf: 2.30, zrBody: -2.26, zfBody: 2.265, w: 0.905, clear: 0.21, roofW: 0.71, roll: 0.05, tuck: 0.035, rocker: 0.13,
+    top: [[-2.26, 1.61], [-1.85, 1.66], [-1.30, 1.68], [-0.30, 1.69], [0.36, 1.645], [1.03, 1.215], [1.22, 1.195], [1.865, 1.125], [2.265, 1.005]],
+    belt: [[-2.26, 1.21], [-1.70, 1.17], [-1.0, 1.10], [0.90, 1.07], [1.03, 1.17], [1.22, 1.155], [1.865, 1.09], [2.265, 0.975]],
+    side: [0.52, 0.80, 0.14], sec: () => [-0.006, 0.006, 0.0, -0.016],
+    wheels: [-1.30, 1.39], wr: 0.365, ww: 0.24, track: 0.81,
+    arch: { n: 3.0, rz: 0.44, top: 0.80, lip: 0.016, flare: 0.03, reach: 0.22, mould: 0.055 },
+    windshield: [0.38, 1.01], rearGlass: [], sideGlass: [-1.84, 0.92], pillars: [-0.05, -1.10],
+    doors: [1.00, -0.05, -1.04],
+    dome: { f2: 0.70, f3: 0.50, h: 0.018 },
+    cladding: true, blackFrame: true, mirror: BODY, handle: BODY, mir: CAR_MIR, rails: [-1.55, 0.20, 0.60],
+    lampY: 1.0, tailY: 1.05,
+    nose: {
+      r: 0.30, rz: 0.25, bow: 0.07, yMin: 0.25, yMax: 1.03, rake: [[0.68, 0], [1.0, 0.05]],
+      prof: [[0.25, -0.05], [0.40, 0], [0.66, 0], [0.75, -0.025], [1.0, -0.06]],
+      feats: [
+        { y0: 0, y1: 0.47, s0: 0, d: 0.0, part: TRIM },                                     // black lower bumper
+        { y0: 0.26, y1: 0.345, s0: 0, s1: 0.46, d: 0.008, part: CHROME, fine: 1 },          // skid plate
+        { y0: 0.41, y1: 0.63, s0: 0, s1: gl, d: -0.035, part: GRILLE },                     // lower intake
+        { y0: 0.47, y1: 0.62, s0: 0.70, s1: 0.90, d: -0.022, part: TRIM },                  // fog lamp pockets
+        { y0: 0.515, y1: 0.565, s0: 0.74, s1: 0.86, d: -0.022, part: REFL, soft: 1 },
+        { y0: 0.725, y1: 0.935, s0: 0, s1: (y) => gu(y) + 0.028, d: 0.004, part: TRIM },    // upper grille and its frame
+        { y0: 0.745, y1: 0.915, s0: 0, s1: gu, d: -0.03, part: GRILLE },
+        { y0: 0.86, y1: 0.985, s0: hl, s1: 1.12, d: -0.004, part: LAMP, soft: 1 },          // headlamps
+        { y0: 0.885, y1: 0.95, s0: 0.60, s1: 0.71, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.885, y1: 0.95, s0: 0.74, s1: 0.85, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.963, y1: 0.985, s0: 0.50, s1: 1.02, d: -0.004, part: DRL, soft: 1 },
+        { y0: 0.995, y1: 9, s0: 0, d: 0.010, part: BODY },                                  // leading edge of the bonnet
+      ],
+    },
+    tail: {
+      len: 0.36, r: 0.10, rz: 0.12, bow: 0.02, yMin: 0.30,
+      rake: [[0.8, 0], [1.05, 0.02], [1.20, 0.05], [1.62, 0.18]],
+      prof: [[0.30, 0], [0.44, 0.035], [0.72, 0.035], [0.775, 0]],                          // the bumper
+      feats: (i) => [
+        { y0: 0, y1: 0.56, s0: 0, d: 0, part: TRIM, soft: 1 },                              // black lower bumper
+        { y0: 0.31, y1: 0.39, s0: 0, s1: 0.42, d: 0.008, part: CHROME, fine: 1 },           // skid plate
+        { y0: 0.47, y1: 0.51, s0: 0.60, s1: 0.82, d: 0, part: TAIL, soft: 1, fine: 1 },     // reflectors
+        { y0: 0.76, y1: 0.785, s0: 0, s1: 0.92, d: -0.02, part: TRIM },                     // gap under the liftgate
+        { y0: 0.81, y1: 0.96, s0: 0, s1: 0.30, d: -0.02, part: BODY },                      // plate recess
+        { y0: 1.0, y1: 1.115, s0: 0, s1: lt, d: 0.008, part: TRIM },                        // dark strip between the lamps
+        { y0: 0.99, y1: 1.125, s0: lt, s1: 1.11, d: 0.008, part: TAIL },
+        { y0: 1.03, y1: 1.075, s0: 0.48, s1: 0.62, d: 0.008, part: REFL, soft: 1 },
+        { y0: i.g0 + 0.035, y1: i.g1 - 0.03, s0: 0, s1: 0.71, d: -0.006, part: GLASS },     // liftgate glass
+        { y0: i.g1 + 0.015, y1: 9, s0: 0, s1: 0.78, d: 0.06, part: BODY },                  // spoiler over it
+        { y0: i.g1 + 0.03, y1: i.g1 + 0.052, s0: 0, s1: 0.20, d: 0.06, part: TAIL, soft: 1, fine: 1 },
+      ],
+    },
   }, far);
 }
-// compact five-door hatchback: 4.28 x 1.79 x 1.46 m on a 2.64 m wheelbase
-export function hatchGeo(far) {
-  return carGeo({
-    kind: 5, zr: -2.14, zf: 2.14, w: 0.875, clear: 0.16, roofW: 0.64, cornerX: 0.24, flare: 0.022,
-    top: [[-2.14, 0.98], [-2.08, 1.16], [-1.72, 1.40], [-0.90, 1.455], [-0.20, 1.46], [0.30, 1.42], [1.00, 1.02], [1.75, 0.93], [2.05, 0.83], [2.14, 0.74]],
-    belt: [[-2.14, 0.98], [-1.80, 1.08], [1.02, 0.98], [2.14, 0.74]],
-    wheels: [-1.36, 1.28], wr: 0.32, ww: 0.22, track: 0.775,
-    windshield: [0.34, 0.96], rearGlass: [-2.05, -1.76], sideGlass: [-1.66, 0.92], pillars: [-0.12, -1.10],
-    doors: [0.96, -0.12, -1.06], grille: 0.14, headDrop: 0.09, tailDrop: 0.02,
+
+// Mid-size four-door saloon: 4.88 x 1.84 x 1.44 m on a 2.83 m wheelbase. Slim swept lamps either side of a thin slot,
+// a very wide slatted lower grille, a fast rear screen, a short boot with lamps across its corners.
+export function sedanGeo(far) {
+  const gl = pl([[0.265, 0.50], [0.40, 0.66], [0.555, 0.56]]);
+  const lt = pl([[0.80, 0.50], [0.935, 0.38]]);          // inner edge of the tail lamps
+  return bodyGeo({
+    kind: 0, grille: 1, zr: -2.44, zf: 2.44, zrBody: -2.41, zfBody: 2.415, w: 0.905, clear: 0.17, roofW: 0.63, roll: 0.06, tuck: 0.04, rocker: 0.055,
+    top: [[-2.41, 1.02], [-2.03, 1.068], [-1.76, 1.09], [-0.98, 1.385], [-0.25, 1.44], [0.22, 1.405], [0.96, 1.005], [1.16, 0.985], [1.895, 0.905], [2.415, 0.755]],
+    belt: [[-2.41, 0.99], [-1.70, 1.02], [0.86, 0.955], [0.96, 0.975], [1.16, 0.955], [1.895, 0.875], [2.415, 0.725]],
+    side: [0.47, 0.70, 0.13], sec: () => [-0.012, 0.004, 0.0, -0.02],
+    wheels: [-1.37, 1.46], wr: 0.335, ww: 0.235, track: 0.795,
+    arch: { n: 2.3, rz: 0.40, top: 0.715, lip: 0.014, flare: 0.022, reach: 0.22 },
+    windshield: [0.27, 0.94], rearGlass: [-1.70, -1.03], sideGlass: [-1.40, 0.88], pillars: [-0.10, -1.04],
+    doors: [0.97, -0.10, -1.10],
+    dome: { f2: 0.70, f3: 0.50, h: 0.012 },
+    cladding: true, blackFrame: true, mirror: BODY, handle: BODY, mir: CAR_MIR,
+    lampY: 0.74, tailY: 0.86,
+    nose: {
+      r: 0.34, rz: 0.33, bow: 0.10, yMin: 0.21, yMax: 0.80, rake: [[0.50, 0], [0.76, 0.06]],
+      prof: [[0.21, -0.05], [0.30, 0], [0.56, 0], [0.75, -0.05]],
+      feats: [
+        { y0: 0, y1: 0.245, s0: 0, d: -0.012, part: TRIM },                                 // chin
+        { y0: 0.265, y1: 0.555, s0: 0, s1: gl, d: -0.03, part: GRILLE },                    // the wide lower grille
+        { y0: 0.31, y1: 0.50, s0: 0.75, s1: 0.87, d: -0.025, part: TRIM },                  // upright vents at the corners
+        { y0: 0.622, y1: 0.652, s0: 0, s1: 0.40, d: -0.012, part: TRIM },                   // slot under the bonnet
+        { y0: 0.65, y1: 0.752, s0: pl([[0.65, 0.52], [0.752, 0.42]]), s1: pl([[0.65, 0.93], [0.752, 1.10]]), d: -0.004, part: LAMP, soft: 1 },
+        { y0: 0.672, y1: 0.722, s0: 0.56, s1: 0.67, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.672, y1: 0.722, s0: 0.70, s1: 0.81, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.734, y1: 0.752, s0: 0.47, s1: 1.03, d: -0.004, part: DRL, soft: 1 },
+      ],
+    },
+    tail: {
+      len: 0.38, r: 0.22, rz: 0.20, bow: 0.05, yMin: 0.24,
+      rake: [[0.5, 0], [1.0, 0.045]],
+      prof: [[0.24, 0], [0.37, 0.028], [0.60, 0.028], [0.655, 0]],                          // the bumper
+      feats: () => [
+        { y0: 0, y1: 0.37, s0: 0, s1: 0.66, d: 0, part: TRIM, soft: 1 },                    // black lower panel
+        { y0: 0.42, y1: 0.455, s0: 0.62, s1: 0.82, d: 0.0, part: TAIL, soft: 1, fine: 1 },  // reflectors
+        { y0: 0.63, y1: 0.648, s0: 0, s1: 0.98, d: -0.015, part: TRIM, fine: 1 },           // gap over the bumper
+        { y0: 0.69, y1: 0.84, s0: 0, s1: 0.30, d: -0.02, part: BODY },                      // plate recess
+        { y0: 0.80, y1: 0.935, s0: lt, s1: 1.16, d: 0.006, part: TAIL },
+        { y0: 0.842, y1: 0.888, s0: 0.52, s1: 0.64, d: 0.006, part: REFL, soft: 1 },
+        { y0: 0.89, y1: 0.912, s0: 0, s1: lt, d: 0.006, part: CHROME, fine: 1 },            // bright strip between the lamps
+        { y0: 0.965, y1: 9, s0: 0, d: 0.022, part: BODY },                                  // lip on the boot lid
+      ],
+    },
   }, far);
 }
-// Upright four-door off-roader with a removable top: 4.79 x 1.88 x 1.87 m on a 3.01 m wheelbase. Flat sides, a flat
-// screen, wide flat wings and the spare on the back.
-export function jeepGeo(far) {
-  return carGeo({
-    kind: 8, cladding: true, zr: -2.20, zf: 2.20, w: 0.90, clear: 0.28, roofW: 0.80, cornerX: 0.07, flare: 0.075,
-    top: [[-2.20, 1.15], [-2.18, 1.50], [-2.12, 1.83], [-1.60, 1.865], [0.30, 1.87], [0.62, 1.84], [0.90, 1.245], [2.02, 1.21], [2.14, 1.17], [2.20, 1.05]],
-    belt: [[-2.20, 1.15], [-2.12, 1.23], [0.90, 1.22], [2.20, 1.05]],
-    wheels: [-1.37, 1.64], wr: 0.42, ww: 0.29, track: 0.80,
-    windshield: [0.66, 0.86], rearGlass: [-2.17, -2.13], sideGlass: [-2.02, 0.60], pillars: [-0.28, -1.20],
-    doors: [0.74, -0.28, -1.20], grille: 0.26, headDrop: 0.12, tailDrop: 0.10, spare: 1.02,
-  }, far);
-}
-// Two-door fastback coupe: 4.81 x 1.92 x 1.40 m on a 2.72 m wheelbase. Long bonnet, the cabin set well back, a roof
-// that runs straight down into the tail.
-export function coupeGeo(far) {
-  return carGeo({
-    kind: 9, zr: -2.405, zf: 2.405, w: 0.94, clear: 0.15, roofW: 0.60, cornerX: 0.22, flare: 0.035,
-    top: [[-2.405, 0.92], [-2.31, 1.01], [-1.95, 1.07], [-1.05, 1.32], [-0.50, 1.395], [-0.08, 1.375], [0.60, 0.99], [1.70, 0.94], [2.26, 0.83], [2.405, 0.71]],
-    belt: [[-2.405, 0.92], [-1.85, 1.02], [0.62, 0.955], [2.405, 0.71]],
-    wheels: [-1.42, 1.30], wr: 0.345, ww: 0.26, track: 0.82,
-    windshield: [-0.03, 0.55], rearGlass: [-1.88, -1.10], sideGlass: [-1.22, 0.52], pillars: [-0.56],
-    doors: [0.60, -0.52, -0.52], grille: 0.20, headDrop: 0.09, tailDrop: 0.08,
-  }, far);
-}
-// Three-row mid-size SUV: 5.05 x 2.00 x 1.78 m on a 3.03 m wheelbase, a roof that falls a little towards the tail.
+
+// Three-row mid-size SUV: 5.05 x 2.00 x 1.78 m on a 3.03 m wheelbase. A wide mesh grille with slim lamps at its top
+// corners, black front and rear roof pillars with one in the body colour between, a roof that falls towards the tail,
+// glass that runs dark right round the back.
 export function midSuvGeo(far) {
-  return carGeo({
-    kind: 10, cladding: true, zr: -2.525, zf: 2.525, w: 0.975, clear: 0.22, roofW: 0.76, cornerX: 0.18, flare: 0.03,
-    top: [[-2.525, 1.04], [-2.47, 1.27], [-2.18, 1.655], [-1.50, 1.755], [-0.30, 1.78], [0.40, 1.735], [1.12, 1.25], [2.00, 1.16], [2.42, 1.05], [2.525, 0.93]],
-    belt: [[-2.525, 1.04], [-2.20, 1.25], [1.15, 1.16], [2.525, 0.93]],
+  const gO = pl([[0.69, 0.47], [1.01, 0.62]]);
+  const lt = pl([[1.07, 0.58], [1.20, 0.47]]);           // inner edge of the tail lamps
+  return bodyGeo({
+    kind: 10, grille: 0, zr: -2.525, zf: 2.525, zrBody: -2.49, zfBody: 2.49, w: 0.975, clear: 0.22, roofW: 0.77, roll: 0.05, tuck: 0.035, rocker: 0.13,
+    top: [[-2.49, 1.645], [-2.15, 1.695], [-1.50, 1.75], [-0.30, 1.775], [0.40, 1.735], [1.10, 1.265], [1.30, 1.245], [2.025, 1.175], [2.49, 1.07]],
+    belt: [[-2.49, 1.25], [-1.90, 1.225], [-1.0, 1.17], [0.98, 1.13], [1.10, 1.225], [1.30, 1.205], [2.025, 1.14], [2.49, 1.04]],
+    side: [0.55, 0.84, 0.15], sec: () => [-0.006, 0.006, 0.0, -0.016],
     wheels: [-1.50, 1.53], wr: 0.385, ww: 0.26, track: 0.86,
-    windshield: [0.44, 1.08], rearGlass: [-2.44, -2.21], sideGlass: [-2.10, 1.02], pillars: [0.0, -1.05, -1.72],
-    doors: [1.06, 0.0, -1.02], grille: 0.24, headDrop: 0.11, rails: [-1.80, 0.20],
+    arch: { n: 2.7, rz: 0.46, top: 0.845, lip: 0.016, flare: 0.03, reach: 0.24, mould: 0.035 },
+    windshield: [0.42, 1.08], rearGlass: [], sideGlass: [-9, 1.00], pillars: [0.0, -1.05], solid: [[-1.78, -1.60]],
+    doors: [1.06, 0.0, -1.02],
+    dome: { f2: 0.66, f3: 0.48, h: 0.022 },
+    cladding: true, blackFrame: true, mirror: BODY, handle: BODY, mir: [0.095, 0.075, 0.048, 0.125, 0.085, 0.17], rails: [-1.80, 0.20, 0.66],
+    lampY: 1.06, tailY: 1.13,
+    nose: {
+      r: 0.26, rz: 0.27, bow: 0.07, yMin: 0.27, yMax: 1.10, rake: [[0.70, 0], [1.04, 0.07]],
+      prof: [[0.27, -0.05], [0.42, 0], [0.70, 0], [1.03, -0.055]],
+      feats: [
+        { y0: 0, y1: 0.41, s0: 0, d: -0.01, part: TRIM },                                   // black lower edge
+        { y0: 0.43, y1: 0.60, s0: 0, s1: 0.58, d: -0.025, part: GRILLE },                   // lower intake
+        { y0: 0.47, y1: 0.69, s0: 0.72, s1: 0.90, d: -0.025, part: TRIM },                  // corner pockets and their lamps
+        { y0: 0.655, y1: 0.675, s0: 0.74, s1: 0.88, d: -0.025, part: DRL, soft: 1 },
+        { y0: 0.69, y1: 1.012, s0: 0, s1: gO, d: 0.006, part: CHROME },                     // grille surround
+        { y0: 0.715, y1: 0.987, s0: 0, s1: (y) => gO(y) - 0.028, d: -0.035, part: GRILLE },
+        { y0: 0.925, y1: 1.025, s0: gO, s1: 1.10, d: -0.004, part: LAMP, soft: 1 },         // headlamps
+        { y0: 0.948, y1: 1.0, s0: 0.67, s1: 0.78, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.948, y1: 1.0, s0: 0.81, s1: 0.92, d: -0.004, part: REFL, soft: 1 },
+        { y0: 1.006, y1: 1.025, s0: 0.64, s1: 1.02, d: -0.004, part: DRL, soft: 1 },
+        { y0: 1.035, y1: 9, s0: 0, d: 0.010, part: BODY },
+      ],
+    },
+    tail: {
+      len: 0.34, r: 0.10, rz: 0.12, bow: 0.02, yMin: 0.30,
+      rake: [[0.85, 0], [1.20, 0.035], [1.66, 0.16]],
+      prof: [[0.30, 0], [0.45, 0.04], [0.74, 0.04], [0.79, 0]],                             // the bumper
+      feats: (i) => [
+        { y0: 0, y1: 0.58, s0: 0, d: 0, part: TRIM, soft: 1 },                              // black lower bumper
+        { y0: 0.355, y1: 0.43, s0: 0.50, s1: 0.72, d: 0.006, part: CHROME, fine: 1 },       // tailpipe trims
+        { y0: 0.77, y1: 0.795, s0: 0, s1: 0.94, d: -0.02, part: TRIM },                     // gap under the liftgate
+        { y0: 0.87, y1: 1.02, s0: 0, s1: 0.30, d: -0.02, part: BODY },                      // plate recess
+        { y0: 1.07, y1: 1.20, s0: lt, s1: 1.13, d: 0.008, part: TAIL },
+        { y0: 1.105, y1: 1.15, s0: 0.60, s1: 0.74, d: 0.008, part: REFL, soft: 1 },
+        { y0: 1.118, y1: 1.152, s0: 0, s1: lt, d: 0.008, part: CHROME },                    // bright bar between the lamps
+        { y0: i.g0, y1: i.g1, s0: 0, s1: 99, d: 0, part: GLASS, soft: 1 },                  // glass right round the back
+        { y0: i.g1 + 0.015, y1: 9, s0: 0, s1: 0.84, d: 0.07, part: BODY },                  // spoiler
+        { y0: i.g1 + 0.03, y1: i.g1 + 0.052, s0: 0, s1: 0.22, d: 0.07, part: TAIL, soft: 1, fine: 1 },
+      ],
+    },
+  }, far);
+}
+
+// Upright four-door off-roader: 4.79 x 1.88 x 1.87 m on a 3.01 m wheelbase. A narrow flat bonnet behind seven upright
+// slots and two round lamps, wheels standing outside the body under flat black wings, a black hard top, flat glass,
+// the spare on the tailgate.
+export function jeepGeo(far) {
+  const zw = [-1.43, 1.58], at = 0.98, rz = 0.47;
+  const slot = (s0, s1) => ({ y0: 0.815, y1: 1.085, s0, s1, d: -0.035, part: TRIM });
+  return bodyGeo({
+    kind: 8, zr: -2.20, zf: 2.20, zrBody: -2.03, zfBody: 2.155, w: 0.80, clear: 0.28, roofW: 0.72, roll: 0.022, tuck: 0.0, rocker: 0.10,
+    plan: (z) => -0.10 * sstep(0.84, 1.10, z),
+    top: [[-2.03, 1.82], [-1.50, 1.86], [0.30, 1.87], [0.54, 1.85, 1], [0.86, 1.25, 1], [1.0, 1.235], [2.0, 1.20], [2.155, 1.185]],
+    belt: [[-2.03, 1.225], [0.80, 1.22], [0.86, 1.225], [1.0, 1.205], [2.155, 1.155]],
+    side: [0.62, 0.90, 0.10],
+    wheels: zw, wr: 0.42, ww: 0.29, track: 0.80,
+    arch: { n: 2.2, rz, top: at, lip: 0, flare: 0, reach: 0.10 },
+    windshield: [0.56, 0.845], rearGlass: [], sideGlass: [-1.86, 0.50], pillars: [-0.30, -1.22],
+    doors: [0.72, -0.30, -1.22], roofPart: [[-9, 0.50], TRIM],
+    dome: { f2: 0.72, f3: 0.60, h: 0.012 },
+    cladding: true, blackFrame: true, mirror: TRIM, handle: TRIM, mir: [0.07, 0.085, 0.04, 0.105, 0.10, 0.10], handleOut: 0.006,
+    spare: [0.385, 0.25, 1.11, -2.05], dish: 0.42,
+    lampY: 1.17, tailY: 1.0,
+    extras: [
+      { b: [0.80, at + 0.035, zw[1] + 0.005, 0.165, 0.04, rz + 0.095], part: TRIM, pw: 0.25, both: 1, seg: 12, up: 1, droop: [0.03, 0.24] },   // wings, flat on top, falling away behind the wheel
+      { b: [0.855, at + 0.035, zw[0], 0.115, 0.04, rz + 0.09], part: TRIM, pw: 0.25, both: 1, seg: 12, up: 1, droop: [0.22, 0.22] },
+      { b: [0.83, at + 0.002, zw[1] + rz + 0.092, 0.075, 0.012, 0.012], part: DRL, both: 1, fine: 1 },           // running lamps in their ends
+      { b: [0, 0.60, 2.165, 0.84, 0.075, 0.04], part: TRIM, pw: 0.22, seg: 8 },                                  // bumpers
+      { b: [0.50, 0.60, 2.20, 0.05, 0.035, 0.012], part: REFL, both: 1, fine: 1 },
+      { b: [0, 0.58, -2.085, 0.82, 0.07, 0.045], part: TRIM, pw: 0.22, seg: 8 },
+      { b: [0.78, 0.44, 0.07, 0.07, 0.022, 0.92], part: TRIM, pw: 0.3, both: 1, fine: 1 },                       // rock rails
+    ],
+    nose: {
+      r: 0.045, rz: 0.04, bow: 0.0, yMin: 0.66, yMax: 1.20, cornerN: 3, fill: 0.3,
+      feats: [
+        { y0: 0, y1: 0.70, s0: 0, d: -0.03, part: TRIM },
+        slot(0, 0.031), slot(0.088, 0.150), slot(0.207, 0.269), slot(0.326, 0.388),      // seven slots
+        { round: [0.545, 0.955, 0.10], d: -0.012, part: LAMP },                            // round lamps
+        { round: [0.545, 0.955, 0.074], d: -0.012, part: REFL, soft: 1 },
+      ],
+    },
+    tail: {
+      len: 0.10, r: 0.045, rz: 0.04, bow: 0.0, yMin: 0.52, cornerN: 3, fill: 0.3, lidPart: TRIM,
+      feats: (i) => [
+        { y0: 0, y1: 0.60, s0: 0, d: -0.02, part: TRIM },
+        { y0: 0.90, y1: 1.07, s0: 0.60, s1: 0.76, d: 0.03, part: TAIL },                    // square lamps standing proud
+        { y0: 0.955, y1: 1.015, s0: 0.65, s1: 0.71, d: 0.03, part: REFL, soft: 1, fine: 1 },
+        { y0: 0.66, y1: i.yb - 0.03, s0: 0.565, s1: 0.577, d: -0.012, part: TRIM, fine: 1 },   // tailgate shut line
+        { y0: i.yb + 0.012, y1: 9, s0: 0, s1: 99, d: 0, part: TRIM, soft: 1 },               // the hard top
+        { y0: i.g0 + 0.05, y1: i.g1 - 0.04, s0: 0, s1: 0.60, d: -0.008, part: GLASS },
+      ],
+    },
+  }, far);
+}
+
+// Two-door fastback coupe: 4.81 x 1.92 x 1.40 m on a 2.72 m wheelbase. A long bonnet behind a blunt nose with a big
+// six-sided mesh grille, lamps with three slashes of running light, wide hips over the back wheels, and three upright
+// bars a side for tail lamps on a black panel.
+export function coupeGeo(far) {
+  const gO = pl([[0.485, 0.40], [0.60, 0.51], [0.745, 0.53]]);
+  const bar = (s0) => ({ y0: 0.74, y1: 0.895, s0, s1: s0 + 0.07, d: 0.006, part: TAIL });
+  const slash = (s0) => ({ y0: 0.688, y1: 0.748, s0, s1: s0 + 0.02, d: -0.004, part: DRL, soft: 1 });
+  return bodyGeo({
+    kind: 9, grille: 2, zr: -2.405, zf: 2.405, zrBody: -2.375, zfBody: 2.38, w: 0.94, clear: 0.15, roofW: 0.60, roll: 0.06, tuck: 0.045, rocker: 0.055,
+    stations: [-0.50, -0.62, -0.74, -0.86, -0.98, -1.92, -2.0, 1.2, 1.5, 1.9],
+    plan: (z) => -0.035 * sstep(1.1, 2.2, z),
+    top: [[-2.375, 0.985], [-2.0, 1.055], [-1.05, 1.315], [-0.50, 1.395], [-0.08, 1.375], [0.56, 1.0], [0.78, 0.985], [1.745, 0.945], [2.38, 0.815]],
+    belt: [[-2.375, 0.955], [-1.85, 1.02], [-1.2, 1.0], [0.46, 0.955], [0.56, 0.97], [0.78, 0.955], [1.745, 0.91], [2.38, 0.785]],
+    side: [0.46, 0.70, 0.13],
+    sec: (z) => { const k = sstep(-0.55, -1.25, z) * sstep(-2.3, -1.8, z); return [-0.012 + 0.012 * k, 0.004 + 0.022 * k, 0.026 * k, -0.02 + 0.016 * k]; },
+    wheels: [-1.42, 1.30], wr: 0.345, ww: 0.26, track: 0.82,
+    arch: { n: 2.3, rz: 0.41, top: 0.735, lip: 0.014, flare: 0.03, reach: 0.24 },
+    windshield: [-0.03, 0.54], rearGlass: [-1.86, -1.10], sideGlass: [-1.20, 0.50], pillars: [-0.56],
+    doors: [0.60, -0.52, -0.52],
+    dome: { f2: 0.62, f3: 0.42, h: 0.03 },
+    cladding: true, blackFrame: true, mirror: BODY, handle: BODY, mir: CAR_MIR,
+    lampY: 0.79, tailY: 0.82,
+    nose: {
+      r: 0.32, rz: 0.36, bow: 0.10, yMin: 0.20, yMax: 0.86,
+      prof: [[0.20, -0.07], [0.30, -0.03], [0.48, 0], [0.80, 0.0]],
+      feats: [
+        { y0: 0, y1: 0.255, s0: 0, d: 0.02, part: TRIM },                                   // splitter
+        { y0: 0.275, y1: 0.42, s0: 0, s1: 0.52, d: -0.025, part: GRILLE },                  // lower intake
+        { y0: 0.30, y1: 0.47, s0: 0.68, s1: 0.86, d: -0.03, part: TRIM },                   // corner ducts
+        { y0: 0.465, y1: 0.765, s0: 0, s1: (y) => gO(y) + 0.026, d: 0.004, part: TRIM },    // grille and its frame
+        { y0: 0.485, y1: 0.745, s0: 0, s1: gO, d: -0.045, part: GRILLE },
+        { y0: 0.665, y1: 0.768, s0: pl([[0.665, 0.66], [0.768, 0.585]]), s1: 1.04, d: -0.004, part: LAMP, soft: 1 },
+        slash(0.635), slash(0.682), slash(0.729),
+        { y0: 0.69, y1: 0.745, s0: 0.80, s1: 0.94, d: -0.004, part: REFL, soft: 1 },
+      ],
+    },
+    tail: {
+      len: 0.36, r: 0.20, rz: 0.18, bow: 0.04, yMin: 0.23,
+      rake: [[0.5, 0], [0.95, 0.035]],
+      prof: [[0.23, 0], [0.40, 0.022], [0.64, 0.022], [0.70, 0]],                           // the bumper
+      feats: () => [
+        { y0: 0, y1: 0.40, s0: 0, s1: 0.74, d: 0, part: TRIM, soft: 1 },                    // diffuser
+        { y0: 0.255, y1: 0.335, s0: 0.40, s1: 0.48, d: 0.012, part: CHROME, fine: 1 },      // four tailpipes
+        { y0: 0.255, y1: 0.335, s0: 0.52, s1: 0.60, d: 0.012, part: CHROME, fine: 1 },
+        { y0: 0.46, y1: 0.60, s0: 0, s1: 0.28, d: -0.016, part: BODY },                     // plate recess
+        { y0: 0.72, y1: 0.915, s0: 0, s1: 0.86, d: -0.014, part: TRIM },                    // black panel across the tail
+        bar(0.50), bar(0.60), bar(0.70),                                                    // three bars a side
+        { y0: 0.945, y1: 9, s0: 0, d: 0.03, part: BODY },                                   // spoiler lip
+      ],
+    },
+  }, far);
+}
+
+// Low-roof cargo van: 5.59 x 2.03 x 2.08 m on a 3.30 m wheelbase. A short steep bonnet, a tall grille with heavy
+// bars between tall swept lamps, black bumpers, slab sides without glass, twin back doors with tall lamps on the
+// corner posts.
+export function vanGeo(far) {
+  const gO = pl([[0.67, 0.42], [1.0, 0.52]]);
+  return bodyGeo({
+    kind: 4, grille: 0, zr: -2.795, zf: 2.795, zrBody: -2.765, zfBody: 2.76, w: 0.995, clear: 0.25, roofW: 0.90, roll: 0.03, tuck: 0.03, rocker: 0.12,
+    top: [[-2.765, 2.045], [-2.30, 2.075], [0.60, 2.08], [1.25, 2.03], [1.93, 1.245], [2.08, 1.215], [2.265, 1.165], [2.76, 1.02]],
+    belt: [[-2.765, 1.27], [1.78, 1.215], [1.93, 1.215], [2.08, 1.185], [2.265, 1.135], [2.76, 0.99]],
+    side: [0.62, 0.95, 0.20], sec: () => [0, 0.004, 0.006, -0.006],
+    wheels: [-1.52, 1.78], wr: 0.37, ww: 0.25, track: 0.86,
+    arch: { n: 2.6, rz: 0.45, top: 0.855, lip: 0.016, flare: 0.022, reach: 0.22, mould: 0.04 },
+    windshield: [1.27, 1.905], rearGlass: [], sideGlass: [1.00, 1.84], pillars: [],
+    doors: [1.86, 0.98, -0.36],
+    dome: { f2: 0.70, f3: 0.50, h: 0.01 },
+    cladding: true, blackFrame: true, mirror: TRIM, handle: TRIM, mir: [0.085, 0.14, 0.05, 0.14, 0.10, 0.22], dish: 0.2,
+    lampY: 1.0, tailY: 1.25,
+    handles: [1.16, 0.80],
+    nose: {
+      r: 0.24, rz: 0.28, bow: 0.06, yMin: 0.29, yMax: 1.10,
+      prof: [[0.29, -0.03], [0.38, 0], [0.64, 0], [0.67, -0.03], [1.0, -0.07]],
+      feats: [
+        { y0: 0, y1: 0.645, s0: 0, s1: 'end', d: 0.03, part: TRIM },                        // black bumper
+        { y0: 0.37, y1: 0.53, s0: 0, s1: 0.56, d: 0.008, part: GRILLE },                    // intake in it
+        { y0: 0.42, y1: 0.50, s0: 0.70, s1: 0.86, d: 0.03, part: REFL, soft: 1, fine: 1 },  // fog lamps
+        { y0: 0.67, y1: 1.0, s0: 0, s1: gO, d: 0.006, part: TRIM },                         // grille surround
+        { y0: 0.695, y1: 0.975, s0: 0, s1: (y) => gO(y) - 0.03, d: -0.03, part: GRILLE },
+        { y0: 0.77, y1: 0.81, s0: 0, s1: (y) => gO(y) - 0.03, d: -0.004, part: CHROME },    // heavy bars
+        { y0: 0.865, y1: 0.905, s0: 0, s1: (y) => gO(y) - 0.03, d: -0.004, part: CHROME },
+        { y0: 0.80, y1: 1.045, s0: pl([[0.80, 0.52], [1.045, 0.60]]), s1: 1.07, d: -0.004, part: LAMP, soft: 1 },   // tall lamps
+        { y0: 0.84, y1: 0.93, s0: 0.60, s1: 0.72, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.84, y1: 0.93, s0: 0.75, s1: 0.87, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.955, y1: 0.98, s0: 0.60, s1: 1.0, d: -0.004, part: DRL, soft: 1 },
+      ],
+    },
+    tail: {
+      len: 0.18, r: 0.06, rz: 0.06, bow: 0.008, yMin: 0.36, cornerN: 3, fill: 0.4,
+      feats: (i) => [
+        { y0: 0, y1: 0.62, s0: 0, s1: 'end', d: 0.03, part: TRIM },                         // black bumper and step
+        { y0: 0.64, y1: i.g1 + 0.02, s0: 0, s1: 0.012, d: -0.014, part: TRIM, fine: 1 },    // where the doors meet
+        { y0: 0.64, y1: i.g1 + 0.02, s0: 0.86, s1: 0.872, d: -0.014, part: TRIM, fine: 1 }, // and where they hinge
+        { y0: 1.04, y1: 1.12, s0: 0.04, s1: 0.09, d: 0.012, part: TRIM, fine: 1 },          // handle
+        { y0: 0.595, y1: 0.62, s0: 0, s1: 0.70, d: 0.045, part: TRIM, fine: 1 },            // step on the bumper
+        { y0: 0.45, y1: 0.50, s0: 0.72, s1: 0.92, d: 0.03, part: TAIL, soft: 1, fine: 1 },  // reflectors
+        { y0: 0.86, y1: 1.02, s0: 0.14, s1: 0.66, d: -0.016, part: BODY },                  // plate recess
+        { y0: 1.37, y1: 1.80, s0: 0.07, s1: 0.76, d: -0.008, part: GLASS },                 // door windows
+        { y0: 0.95, y1: 1.56, s0: 0.905, s1: 1.07, d: 0.008, part: TAIL },                  // tall lamps on the posts
+        { y0: 1.02, y1: 1.12, s0: 0.925, s1: 1.0, d: 0.008, part: REFL, soft: 1 },
+        { y0: i.eY - 0.02, y1: i.eY + 0.012, s0: 0, s1: 0.20, d: 0.012, part: TAIL, fine: 1 },
+      ],
+    },
+  }, far);
+}
+
+// Compact five-door hatchback: 4.28 x 1.79 x 1.46 m on a 2.64 m wheelbase. A thin grille strip joining slim lamps, a
+// wide low intake, a thick rear pillar, lamps across the corners of an upright tail.
+export function hatchGeo(far) {
+  const gl = pl([[0.27, 0.66], [0.50, 0.52]]);
+  return bodyGeo({
+    kind: 5, grille: 1, zr: -2.14, zf: 2.14, zrBody: -2.11, zfBody: 2.115, w: 0.875, clear: 0.16, roofW: 0.64, roll: 0.055, tuck: 0.04, rocker: 0.055,
+    top: [[-2.11, 1.345], [-1.70, 1.42], [-0.90, 1.455], [-0.20, 1.46], [0.30, 1.42], [0.98, 1.025], [1.16, 1.005], [1.70, 0.945], [2.115, 0.805]],
+    belt: [[-2.11, 1.03], [-1.50, 1.01], [0.88, 0.97], [0.98, 0.995], [1.16, 0.975], [1.70, 0.915], [2.115, 0.775]],
+    side: [0.46, 0.70, 0.13], sec: () => [-0.012, 0.004, 0.0, -0.02],
+    wheels: [-1.36, 1.28], wr: 0.32, ww: 0.22, track: 0.775,
+    arch: { n: 2.3, rz: 0.385, top: 0.69, lip: 0.014, flare: 0.022, reach: 0.20 },
+    windshield: [0.34, 0.96], rearGlass: [], sideGlass: [-1.52, 0.90], pillars: [-0.12, -1.06],
+    doors: [0.96, -0.12, -1.06],
+    dome: { f2: 0.70, f3: 0.50, h: 0.012 },
+    cladding: true, blackFrame: true, mirror: BODY, handle: BODY, mir: CAR_MIR,
+    lampY: 0.79, tailY: 0.92,
+    nose: {
+      r: 0.30, rz: 0.26, bow: 0.07, yMin: 0.20, yMax: 0.85, rake: [[0.50, 0], [0.78, 0.055]],
+      prof: [[0.20, -0.05], [0.28, 0], [0.50, 0], [0.77, -0.05]],
+      feats: [
+        { y0: 0, y1: 0.245, s0: 0, d: -0.012, part: TRIM },                                 // chin
+        { y0: 0.27, y1: 0.50, s0: 0, s1: gl, d: -0.025, part: GRILLE },                     // wide low intake
+        { y0: 0.31, y1: 0.42, s0: 0.72, s1: 0.84, d: -0.02, part: LAMP, fine: 1 },          // fog lamps
+        { y0: 0.34, y1: 0.39, s0: 0.745, s1: 0.815, d: -0.02, part: REFL, soft: 1 },
+        { y0: 0.64, y1: 0.728, s0: 0, s1: 0.44, d: -0.018, part: GRILLE },                  // grille strip
+        { y0: 0.652, y1: 0.664, s0: 0, s1: 0.44, d: -0.006, part: CHROME, fine: 1 },
+        { y0: 0.636, y1: 0.75, s0: pl([[0.636, 0.48], [0.75, 0.44]]), s1: 1.0, d: -0.004, part: LAMP, soft: 1 },
+        { y0: 0.662, y1: 0.716, s0: 0.52, s1: 0.63, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.662, y1: 0.716, s0: 0.66, s1: 0.77, d: -0.004, part: REFL, soft: 1 },
+        { y0: 0.73, y1: 0.75, s0: 0.48, s1: 0.94, d: -0.004, part: DRL, soft: 1 },
+      ],
+    },
+    tail: {
+      len: 0.32, r: 0.085, rz: 0.085, bow: 0.015, yMin: 0.22,
+      rake: [[0.70, 0], [0.98, 0.035], [1.36, 0.20]],
+      prof: [[0.22, 0], [0.36, 0.025], [0.55, 0.025], [0.60, 0]],                           // the bumper
+      feats: (i) => [
+        { y0: 0, y1: 0.36, s0: 0, s1: 0.70, d: 0, part: TRIM, soft: 1 },                    // black lower panel
+        { y0: 0.40, y1: 0.435, s0: 0.60, s1: 0.80, d: 0.0, part: TAIL, soft: 1, fine: 1 },  // reflectors
+        { y0: 0.595, y1: 0.613, s0: 0, s1: 0.90, d: -0.015, part: TRIM, fine: 1 },          // gap under the hatch
+        { y0: 0.68, y1: 0.815, s0: 0, s1: 0.27, d: -0.016, part: BODY },                    // plate recess
+        { y0: 0.80, y1: 0.99, s0: pl([[0.80, 0.52], [0.99, 0.40]]), s1: 1.07, d: 0.006, part: TAIL },
+        { y0: 0.875, y1: 0.925, s0: 0.54, s1: 0.68, d: 0.006, part: REFL, soft: 1 },
+        { y0: i.yb - 0.005, y1: i.g1 - 0.025, s0: 0, s1: 0.70, d: -0.006, part: GLASS },    // hatch glass
+        { y0: i.g1 + 0.012, y1: 9, s0: 0, s1: 0.74, d: 0.06, part: BODY },                  // spoiler
+        { y0: i.g1 + 0.026, y1: i.g1 + 0.046, s0: 0, s1: 0.18, d: 0.06, part: TAIL, soft: 1, fine: 1 },
+      ],
+    },
   }, far);
 }

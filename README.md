@@ -126,25 +126,35 @@ and window displays. Everything else is procedural shading too: brick, stone, as
 in GLSL.
 
 There are eleven parked vehicles, drawn to the dimensions and the faces of what fills a Texas kerb today, with no
-maker's badges and no number plates. Eight of them (`src/cars.js`) are lofted shells: a rounded cross-section swept
-from tail to nose along each model's side profile, smooth-shaded, with glass, trim and wheel arches cut along the
-grid, and lamps, grille, door lines and wheel spokes painted on by the paint shader, which also mirrors the sky: a
-full-size SUV, a three-row mid-size SUV with a light bar across the tail, an upright off-roader with round lamps, a
-slotted grille and the spare on the back door, a compact crossover, a mid-size sedan, a fastback coupe with three-bar
-tail lamps, a hatchback and a white cargo van.
+maker's badges and no number plates. All of them are built the same way (`src/carbody.js`). A shell is lofted from
+just ahead of the tail to just ahead of the front wheels: a rounded cross-section swept along the model's side
+profile, smooth-shaded, with glass, pillars, sills, arch mouldings and wheel arches cut along the grid. The nose and
+the tail are then built as grids wrapped round the plan outline of the body, in which every lamp, grille opening, bar,
+bumper, pressing and shut line is a region set in or out by its real depth with its own material (lens, reflector,
+running-lamp strip, bright metal, grille mesh, red lens, glass), so the faces have relief and hold up from any angle.
+A tail can lean with height, which is how a liftgate and its glass are raked, and a region can be round, which is how
+the off-roader gets its lamps. Mirrors, door handles, roof rails, side steps, the off-roader's flat wings, bumpers and
+spare wheel are separate small pieces. The paint shader adds only the door shut lines, the dust and the sky's
+reflection.
 
-The three crew-cab pickups (`src/trucks.js`) are modelled further. The shell stops just ahead of the front wheels
-and just short of the tail, and a nose and a tail are built as grids wrapped round the plan outline of the truck, in
-which every lamp, grille opening, bar, bumper, tailgate pressing and shut line is a region set in or out by its real
-depth with its own material (lens, reflector, running-lamp strip, bright metal, grille mesh, red lens). So the faces
-have relief: one truck has bracket-shaped running lamps round stacked headlamps, a bright two-bar grille and bright
-bumpers under a domed bonnet, with a glass line that steps down at the front doors; one has a tall square nose that
-is nearly all black grille, crossed by a body-colour bar joining slim lamps whose running lamps turn down at the
-outer ends, squared-off wheel arches, a glass line that kicks up at the back doors and steps let into the corners of
-its rear bumper; one has a six-sided grille in a heavy dark frame that runs from the bonnet down into the bumper,
-slim lamps over an upright dark duct at each corner, blistered arches and a scoop along the bottom of its doors. They
-also carry upright door mirrors, door handles, a third brake lamp and (on the first) side steps. `node
-test/studio.mjs <dir> pickupGeo,pickupSGeo,pickupTGeo` renders any vehicle alone on a plain floor from fixed angles.
+The eight cars (`src/cars.js`): a full-size SUV with a tall barred grille, running lamps that drop into the bumper
+and tall lamps on the corners of an upright tail; a compact crossover with a six-sided grille over a big lower intake,
+black lower bumpers and arch mouldings; a mid-size sedan with swept lamps over a very wide slatted grille; a three-row
+SUV with a wide mesh grille, one roof pillar in the body colour between black ones and glass that runs dark right
+round the back; an upright off-roader with seven slots between round lamps, a narrow bonnet, wheels standing outside
+the body under flat black wings, a black hard top and the spare on the tailgate; a fastback coupe with a blunt nose,
+a big six-sided mesh grille, hips over the back wheels and three upright bars a side for tail lamps; a low-roof cargo
+van with a steep short bonnet, heavy grille bars, black bumpers and twin back doors; and a hatchback with a thin
+grille strip joining slim lamps.
+
+The three crew-cab pickups (`src/trucks.js`): one has bracket-shaped running lamps round stacked headlamps, a bright
+two-bar grille and bright bumpers under a domed bonnet, with a glass line that steps down at the front doors; one has
+a tall square nose that is nearly all black grille, crossed by a body-colour bar joining slim lamps whose running
+lamps turn down at the outer ends, squared-off wheel arches, a glass line that kicks up at the back doors and steps
+let into the corners of its rear bumper; one has a six-sided grille in a heavy dark frame that runs from the bonnet
+down into the bumper, slim lamps over an upright dark duct at each corner, blistered arches and a scoop along the
+bottom of its doors. Their tails go over the top of the tailgate and down into the bed. `node test/studio.mjs <dir>
+sedanGeo,pickupGeo` renders any vehicle alone on a plain floor from fixed angles.
 
 Each vehicle has a lighter model for distance, and only those whose body or shadow can be on screen are drawn. Hits
 push smooth dents into the panels; a burnt-out car keeps its shape as a crushed, sooty shell with the glass gone.
