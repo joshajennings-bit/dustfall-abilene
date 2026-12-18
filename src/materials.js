@@ -31,11 +31,12 @@ function injectSurface(shader, pars, call, opts = {}) {
 }
 
 // ---- unified destructible segment material ----------------------------------------------------
-export function makeSegMaterial(signTex) {
+export function makeSegMaterial(signTex, ghostTex) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0, flatShading: true });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = shared.uTime;
     shader.uniforms.uSignTex = { value: signTex };
+    shader.uniforms.uGhostTex = { value: ghostTex };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n' + SEG_VERT_PARS)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + SEG_VERT);

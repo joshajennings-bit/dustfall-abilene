@@ -399,6 +399,92 @@ function buildMarkings(scene) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// street iron and wear: manhole lids, kerb inlets and the darker strip traffic leaves down each lane. One instanced
+// decal mesh reading three tiles of a drawn atlas.
+// ---------------------------------------------------------------------------------------------------
+function buildStreetIron(scene) {
+  const R = rng(91), items = [];   // x, z, yaw, width, length, tile, shade
+  for (const r of city.streets) {
+    const lane = r.w >= 12 ? 1.75 : r.w / 4;
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i], b = r.pts[i + 1];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 6) continue;
+      const ex = (b[0] - a[0]) / L, ez = (b[1] - a[1]) / L, yaw = Math.atan2(ex, ez);
+      const ok = (x, z) => Math.abs(x) < 430 && Math.abs(z) < 430 && !onRail(x, z, 4.5);
+      // lane wear, in 8 m lengths that stop short of the junctions
+      const nW = Math.floor(L / 8), lw = L / Math.max(nW, 1);
+      for (let k = 0; k < nW; k++) for (const side of [-1, 1]) {
+        const t = (k + 0.5) * lw, x = a[0] + ex * t - ez * side * lane, z = a[1] + ez * t + ex * side * lane;
+        if (!ok(x, z) || nearIntersection(x, z, 10)) continue;
+        items.push(x, z, yaw, 1.7, lw, 2, 0.55 + R() * 0.45);
+      }
+      for (let t = 6 + R() * 24; t < L - 5; t += 32 + R() * 34) {
+        const off = (R() < 0.5 ? -1 : 1) * (0.5 + R() * Math.max(Math.min(r.w / 2 - 2.2, 2.4), 0.2));
+        const x = a[0] + ex * t - ez * off, z = a[1] + ez * t + ex * off;
+        if (ok(x, z)) items.push(x, z, R() * 6.283, 0.92, 0.92, 0, 0.8 + R() * 0.3);
+      }
+      for (const side of [-1, 1]) for (let t = 9 + R() * 16; t < L - 8; t += 44 + R() * 22) {
+        const off = side * (r.w / 2 - 0.62);
+        const x = a[0] + ex * t - ez * off, z = a[1] + ez * t + ex * off;
+        if (ok(x, z) && !nearIntersection(x, z, 10)) items.push(x, z, yaw + (side > 0 ? Math.PI : 0), 0.62, 1.05, 1, 0.8 + R() * 0.3);
+      }
+    }
+  }
+  const n = items.length / 7;
+  if (!n) return;
+  const T = 256, cv = document.createElement('canvas'); cv.width = T * 3; cv.height = T;
+  const c = cv.getContext('2d');
+  // manhole lid: a tar collar, the cast frame, then a lid with a raised stud pattern and two pick holes
+  c.save(); c.translate(T / 2, T / 2);
+  c.fillStyle = 'rgba(38,38,40,0.85)'; c.beginPath(); c.arc(0, 0, 118, 0, 6.3); c.fill();
+  c.fillStyle = '#6f6a63'; c.beginPath(); c.arc(0, 0, 104, 0, 6.3); c.fill();
+  c.fillStyle = '#1b1a19'; c.beginPath(); c.arc(0, 0, 92, 0, 6.3); c.fill();
+  c.fillStyle = '#7d776f'; c.beginPath(); c.arc(0, 0, 88, 0, 6.3); c.fill();
+  c.fillStyle = '#5b5650';
+  for (let y = -80; y <= 80; y += 16) for (let x = -80; x <= 80; x += 16) if (Math.hypot(x, y) < 76 && Math.hypot(x, y) > 22) c.fillRect(x - 5, y - 5, 10, 10);
+  c.strokeStyle = '#2c2a28'; c.lineWidth = 5; c.beginPath(); c.arc(0, 0, 20, 0, 6.3); c.stroke();
+  c.fillStyle = '#0c0c0c'; c.fillRect(-64, -5, 14, 10); c.fillRect(50, -5, 14, 10);
+  c.restore();
+  // kerb inlet: a cast frame with slots across it, and a damp apron on the street side
+  c.save(); c.translate(T + T / 2, T / 2);
+  c.fillStyle = 'rgba(30,30,32,0.55)'; c.fillRect(-112, -116, 224, 232);
+  c.fillStyle = '#716c65'; c.fillRect(-92, -108, 184, 216);
+  c.fillStyle = '#080808'; for (let y = -94; y < 90; y += 27) c.fillRect(-76, y, 152, 15);
+  c.fillStyle = '#716c65'; c.fillRect(-7, -108, 14, 216);
+  c.restore();
+  // lane wear: a soft dark band down the middle of the tile, mottled along its length (which repeats cleanly)
+  const img = c.getImageData(T * 2, 0, T, T), d = img.data;
+  for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+    const u = (x - T / 2) / (T / 2), g = Math.exp(-u * u * 4.5) * (1 - Math.pow(Math.abs(u), 6));
+    const m = 0.72 + 0.28 * Math.sin((y / T) * 6.283 * 3 + Math.sin((y / T) * 6.283 * 2 + x * 0.05) * 1.4);
+    const o = (y * T + x) * 4; d[o] = d[o + 1] = d[o + 2] = 14; d[o + 3] = Math.round(255 * 0.34 * g * m);
+  }
+  c.putImageData(img, T * 2, 0);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+  const g = new THREE.PlaneGeometry(1, 1);
+  g.rotateX(-Math.PI / 2);
+  const tiles = new Float32Array(n);
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, transparent: true, depthWrite: false });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aTile;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv=vec2((aTile+uv.x)/3.,uv.y);');
+  };
+  const im = new THREE.InstancedMesh(g, mat, n);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c3 = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    const o = i * 7;
+    q.setFromAxisAngle(up, items[o + 2]);
+    m4.compose(new THREE.Vector3(items[o], 0.008, items[o + 1]), q, new THREE.Vector3(items[o + 3], 1, items[o + 4]));
+    im.setMatrixAt(i, m4);
+    tiles[i] = items[o + 5];
+    c3.setScalar(items[o + 6]); im.setColorAt(i, c3);
+  }
+  g.setAttribute('aTile', new THREE.InstancedBufferAttribute(tiles, 1));
+  im.receiveShadow = true; im.frustumCulled = false; im.renderOrder = 0.5;
+  scene.add(im);
+}
+
+// ---------------------------------------------------------------------------------------------------
 // building styling
 // ---------------------------------------------------------------------------------------------------
 const RED = [[0.52, 0.21, 0.15], [0.45, 0.17, 0.12], [0.58, 0.26, 0.18], [0.41, 0.19, 0.14], [0.49, 0.25, 0.18], [0.37, 0.22, 0.16]];
@@ -663,6 +749,28 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
     if (arch === 0) trim(host, s, f, y0, cx - hw - 0.17, cx + hw + 0.17, yb + wh, yb + wh + 0.25, 0.07, headStone ? 1 : 2, headStone ? null : dark);
     else trim(host, s, f, y0, cx - 0.12, cx + 0.12, yb + wh - 0.05, yb + wh + 0.32, 0.11, 1);
   };
+  // faded painted signs on blind brick walls: at most one per party wall, kept inside a single bay so no pier cuts
+  // through the lettering, and above the ground floor where a lower neighbour leaves it in view
+  const ghost = new Map();   // edge -> [left edge in wall coordinates, foot, width, height, sign number]
+  if ((st.type === 0 || st.type === 3) && F >= 2 && !parent) {
+    for (let i = 0; i < n; i++) {
+      if (cls[i] !== 2 || hashInt(B.idx * 31 + i * 7) % 10 >= 7) continue;
+      let best = null, cur = null;
+      for (const s of slots) {
+        if (s.P || s.edge !== i) continue;
+        if (s.first) cur = { a: s.s - s.w / 2, b: 0 };
+        cur.b = s.s + s.w / 2;
+        if (s.last && (!best || cur.b - cur.a > best.b - best.a)) best = cur;
+      }
+      if (!best || best.b - best.a < 7.5) continue;
+      const lo = baseY + st.groundH + 0.35, hi = roofY - 0.45;
+      const H = Math.min(hi - lo, (best.b - best.a - 0.9) / 2), W = Math.min(best.b - best.a - 0.9, H * 2.3);
+      if (H < 2.4) continue;
+      ghost.set(i, [-((best.a + best.b) / 2 + W / 2), hi - H, W, H, 1 + (hashInt(B.idx * 57 + i * 13) % 8)]);
+      const e = E[i], sc = (best.a + best.b) / 2 - slots.find((s) => s.edge === i).s;
+      (B.ghostAt = B.ghostAt || []).push({ x: e.a[0] + e.ex * sc, z: e.a[1] + e.ez * sc, nx: e.nx, nz: e.nz, y: hi - H / 2, w: W });
+    }
+  }
   const topRing = [];
   const groundPanels = [];
   for (let f = 0; f < F; f++) {
@@ -697,7 +805,8 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
           else { const hw = clamp((s.w - 1.5) / 2, 0.42, s.w > 4.3 ? 0.95 : 0.74); win = [s.w / 2, 0.95, hw, Math.min(fh - 0.95 - 0.8, 2.25)]; flags |= 1 | archBits; }
         }
         if (st.belt && f >= 1) flags |= 32;
-        const id = add({ type: T.WALL, floor: f, x: s.x, y: y0 + h / 2, z: s.z, q: qYaw(s.yaw), sx: s.w, sy: h, sz: TH, style: st.type, flags, seed, u0: -s.s, y0, w0: srow, win, tint: st.tint });
+        const gs = (flags & 64) ? ghost.get(s.edge) : null;   // a blind wall has no window, so its window slot carries the sign's rectangle
+        const id = add({ type: T.WALL, floor: f, x: s.x, y: y0 + h / 2, z: s.z, q: qYaw(s.yaw), sx: s.w, sy: h, sz: TH, style: st.type, flags, seed, u0: -s.s, y0, w0: gs ? gs[4] : srow, win: win || gs, tint: st.tint });
         ring[j] = id;
         if (id >= 0) addTrims(id, s, f, y0, h, flags, win, top);
         if (win && id >= 0) {
@@ -964,7 +1073,46 @@ function makeSignTexture() {
   tex.anisotropy = 4;
   return tex;
 }
-export { makeSignTexture };
+// eight painted wall signs, two across and four down, lettering and border in white on black
+function makeGhostTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 1024; cv.height = 1024;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#000'; c.fillRect(0, 0, 1024, 1024);
+  c.fillStyle = '#fff'; c.strokeStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  const SL = '"Arial Black", Impact, "Helvetica Neue", Arial, sans-serif', SF = 'Georgia, "Times New Roman", serif';
+  const signs = [
+    [['GOLD STAR', 78, SL], ['FLOUR', 92, SL], ['BEST BY TEST', 30, SF]],
+    [['RANCH SUPPLY CO.', 58, SF], ['SADDLES \u00b7 HARNESS', 44, SL], ['FEED & SEED', 44, SL]],
+    [['HOTEL', 104, SL], ['ROOMS $1 UP', 48, SF], ['FIREPROOF', 30, SL]],
+    [['DRINK', 40, SF], ['PRAIRIE COLA', 76, SL], ['ICE COLD  5\u00a2', 44, SF]],
+    [['WEST TEXAS', 70, SL], ['FURNITURE CO.', 60, SF], ['EASY TERMS', 30, SL]],
+    [["CATTLEMEN'S", 72, SF], ['CUT PLUG', 78, SL], ['MILD & MELLOW', 30, SF]],
+    [['ABILENE', 84, SL], ['STORAGE &', 52, SF], ['TRANSFER', 62, SL]],
+    [['KEY CITY', 84, SL], ['COFFEE', 80, SF], ['ROASTED DAILY', 30, SL]],
+  ];
+  signs.forEach((lines, k) => {
+    const x0 = (k % 2) * 512, y0 = Math.floor(k / 2) * 256;
+    c.lineWidth = 8; c.strokeRect(x0 + 14, y0 + 14, 484, 228);
+    c.lineWidth = 2; c.strokeRect(x0 + 27, y0 + 27, 458, 202);
+    const raw = lines.reduce((a, l) => a + l[1] * 1.08, 0), fit = Math.min(1, 172 / raw), total = raw * fit;
+    let y = y0 + 128 - total / 2;
+    for (const [t, p0, fam] of lines) {
+      const px = Math.round(p0 * fit);
+      c.font = (fam === SF ? '700 ' : '900 ') + px + 'px ' + fam;
+      const w = c.measureText(t).width, sc = Math.min(1, 420 / w);
+      c.save(); c.translate(x0 + 256, y + px * 0.56); c.scale(sc, 1); c.fillText(t, 0, 0); c.restore();
+      y += px * 1.08;
+    }
+  });
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  return tex;
+}
+export { makeSignTexture, makeGhostTexture };
 
 // Inset a convex-ish quad footprint for a tower's stepped crown.
 function insetPoly(poly, d) {
@@ -1157,6 +1305,7 @@ export function buildCity(scene, map, renderer, onStatus) {
   onStatus('Paving streets…');
   buildGround(scene, map, renderer);
   buildRails(scene);
+  buildStreetIron(scene);
   buildMarkings(scene);
   onStatus('Raising ' + city.blds.length + ' buildings…');
   buildBuildings(scene);

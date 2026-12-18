@@ -4,7 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { G } from './ctx.js';
 import { clamp } from './util.js';
 import { loadMap } from './map.js';
-import { buildCity, city, makeSignTexture } from './city.js';
+import { buildCity, city, makeSignTexture, makeGhostTexture } from './city.js';
 import { finalize, setCulling, blast, update as segUpdate, counts, rubbleStats, buildings, sState, ST, demolish, activate } from './segs.js';
 import { makeSegMaterial, makeSky, shared, SUN_DIR, HAZE, FOG_DENSITY } from './materials.js';
 import { buildVehicles, buildProps, vehicles, propsApi, cullVehicles, setVehicleCulling } from './things.js';
@@ -279,7 +279,7 @@ async function boot() {
   buildCity(scene, map, renderer, setStatus);
   setStatus('Assembling structural segments…');
   await new Promise((r) => setTimeout(r, 0));
-  finalize(scene, makeSegMaterial(makeSignTexture()));
+  finalize(scene, makeSegMaterial(makeSignTexture(), makeGhostTexture()));
   const sp = findSpawn();
   buildVehicles(scene, sp);
   const pinfo = buildProps(scene);
@@ -333,7 +333,7 @@ async function boot() {
     landmarks: city.landmarks,
     props: pinfo,
     info: () => ({ source: map.source, buildings: city.blds.length, structures: buildings.length, vehicles: vehicles.list.length, context: city.contextCount, ties: city.tieCount, glass: G.glass.count, ...counts(), stats: G.stats, perf, draw, spawn: player.spawn }),
-    buildings: () => buildings.filter((b) => !b.parent).map((b) => ({ i: b.idx, name: b.name, x: b.cx, z: b.cz, h: b.totalHeight, F: b.F, rad: b.rad, type: b.style.type, lost: b.lost, segs: b.segs.length, collapsing: b.collapsing })),
+    buildings: () => buildings.filter((b) => !b.parent).map((b) => ({ i: b.idx, name: b.name, x: b.cx, z: b.cz, h: b.totalHeight, F: b.F, rad: b.rad, type: b.style.type, lost: b.lost, segs: b.segs.length, collapsing: b.collapsing, ghost: b.ghostAt })),
     setView(x, y, z, yaw, pitch) { player.fly = true; teleport(x, y - player.eye, z); player.yaw = yaw; player.pitch = pitch; },
     activate,
     culling(on) { setCulling(on); setVehicleCulling(on); },

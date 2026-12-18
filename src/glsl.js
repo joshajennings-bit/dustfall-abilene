@@ -93,6 +93,7 @@ export const SEG_FRAG_PARS = /* glsl */ `
 varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
 uniform float uTime;
 uniform sampler2D uSignTex;
+uniform sampler2D uGhostTex;
 vec3 sAlbedo; float sRough; float sBump; vec3 sEmis; float sAO;
 
 bool fb(float f,float bit){return mod(floor(f/bit+0.001),2.0)>0.5;}
@@ -241,9 +242,27 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
     // ---- historic commercial brick (0), depot (3), theatre (4)
     col=brickTex(g,vTint,seed,dt,bh); bump=bh;
     if(party){
-      // faded painted ghost sign on blank party walls
-      float gs=smoothstep(0.52,0.62,fbm(g*0.09+seed*40.))*step(0.5,fract(seed*3.3));
-      col=mix(col,mix(col,S3(0.80,0.76,0.66),0.42),gs*(0.6+0.4*vnoise(g*3.)));
+      float gi=floor(vUVo.w+0.5);
+      vec2 su=vec2((g.x-vWin.x)/max(vWin.z,0.01),(g.y-vWin.y)/max(vWin.w,0.01));
+      vec2 sgr=su*vec2(0.5,0.25);
+      if(gi>0.5&&vWin.z>0.5&&su.x>0.&&su.x<1.&&su.y>0.&&su.y<1.){
+        // a painted wall sign from the building's first years: a field of colour with a ruled border and lettering,
+        // worn through to the brick in patches and flaked along the courses
+        float gk=gi-1.;
+        vec2 tuv=vec2((mod(gk,2.)+su.x)*0.5,1.-(floor(gk*0.5)+1.-su.y)*0.25);
+        float ink=textureGrad(uGhostTex,tuv,dFdx(sgr),dFdy(sgr)).r;
+        float pk=fract(seed*5.3+gi*0.31);
+        vec3 field=pk<0.3?S3(0.86,0.82,0.70):pk<0.55?S3(0.10,0.10,0.11):pk<0.8?S3(0.46,0.13,0.10):S3(0.10,0.22,0.27);
+        vec3 inkc=pk<0.3?S3(0.12,0.11,0.10):pk<0.55?S3(0.88,0.84,0.72):pk<0.8?S3(0.90,0.84,0.66):S3(0.92,0.80,0.45);
+        vec3 pc=mix(field,inkc,ink)*clamp(dot(col,vec3(0.333))/max(dot(vTint,vec3(0.333)),0.02),0.55,1.25);
+        float wr=fbm(g*0.55+seed*17.);
+        float keep=(0.34+0.44*smoothstep(0.25,0.7,wr))*(0.72+0.28*step(0.3,vnoise(g*vec2(7.,13.)+seed*3.)));
+        col=mix(col,pc,keep);
+      } else {
+        // elsewhere, patches of old whitewash
+        float gs=smoothstep(0.52,0.62,fbm(g*0.09+seed*40.))*step(0.5,fract(seed*3.3));
+        col=mix(col,mix(col,S3(0.80,0.76,0.66),0.42),gs*(0.6+0.4*vnoise(g*3.)));
+      }
     }
     if(hasWin&&!store){
       float useStone=step(0.42,fract(seed*7.31));
