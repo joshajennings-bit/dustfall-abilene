@@ -473,19 +473,37 @@ void segSurface(){
     c=mix(c,S3(0.69,0.63,0.55),smoothstep(0.45,0.95,vSz.w)*(0.25+0.4*dust));   // dust settles on whatever faces up
     sAlbedo=c; sBump=h; sRough=0.95;
   } else if(kind==5){
-    // ---- concrete / plaster rubble chunk
+    // ---- concrete / plaster rubble chunk, or (style 2) a piece of timber floor
     vec2 q=abs(n.x)>0.5?lp.zy:(abs(n.y)>0.5?lp.xz:lp.xy);
     q+=seed*23.;
-    vec3 c=concreteTex(q*1.4);
-    float agg=step(0.88,hash21(floor(q*28.)))*detN(q,28.); c=mix(c,c*0.8,agg);
-    float bar=smoothstep(0.012,0.0,abs(fract(q.x/0.33)-0.5)*0.33)*step(0.6,fract(seed*7.))*(style==1?0.:1.); c=mix(c,S3(0.30,0.15,0.09),bar*0.7);
-    // style 1: stone / stucco in the facade colour on the two wall faces; the cut faces show the grey block core
-    bool cutf=style==1&&abs(n.z)<0.5;
-    if(cutf){ float cl=step(0.5,fract(q.y/0.2)); c*=0.62+0.10*cl; c=mix(c,c*0.55,smoothstep(0.55,0.75,fbm(q*3.+seed*5.))); }
-    else c*=mix(vec3(1.0),vTint*1.6,style==1?0.9:0.25);
     float ed=rubbleEdge(lp,sz,n); float chip=1.-smoothstep(0.0,0.02+0.07*vnoise(q*7.+seed*9.),ed);
     float rg=fbm(q*4.+seed*3.);
-    c*=0.86+0.26*rg; c=mix(c,S3(0.74,0.72,0.68),chip*0.5);
+    vec3 c;
+    if(style==2){
+      // floorboards on top, lath and plaster underneath, and pale splintered wood wherever it broke
+      float bi=floor(q.y/0.14), bf=fract(q.y/0.14);
+      if(n.y>0.5){
+        c=mix(S3(0.36,0.24,0.14),S3(0.52,0.38,0.24),hash11(bi+seed*50.));
+        c*=(0.82+0.3*vnoise(vec2(q.x*3.,q.y*46.)+seed*7.))*(0.78+0.22*smoothstep(0.,0.10,bf)*detN(q,7.));
+      } else if(n.y<-0.5){
+        float lath=mix(0.5,step(0.45,fract(q.x/0.05)),detN(q,20.));
+        float gone=smoothstep(0.42,0.52,fbm(q*1.3+seed*9.));
+        c=mix(S3(0.80,0.77,0.70)*(0.85+0.2*rg),mix(S3(0.28,0.20,0.13),S3(0.56,0.43,0.29),lath),gone);
+      } else {
+        float yy=lp.y/sz.y+0.5;
+        c=mix(S3(0.46,0.34,0.21),S3(0.74,0.60,0.41),step(0.55,yy))*(0.78+0.34*vnoise(vec2(q.x*26.,q.y*5.)+seed*3.));
+      }
+      c=mix(c,S3(0.80,0.68,0.48),chip*0.6);
+    } else {
+      c=concreteTex(q*1.4);
+      float agg=step(0.88,hash21(floor(q*28.)))*detN(q,28.); c=mix(c,c*0.8,agg);
+      float bar=smoothstep(0.012,0.0,abs(fract(q.x/0.33)-0.5)*0.33)*step(0.6,fract(seed*7.))*(style==1?0.:1.); c=mix(c,S3(0.30,0.15,0.09),bar*0.7);
+      // style 1: stone / stucco in the facade colour on the two wall faces; the cut faces show the grey block core
+      bool cutf=style==1&&abs(n.z)<0.5;
+      if(cutf){ float cl=step(0.5,fract(q.y/0.2)); c*=0.62+0.10*cl; c=mix(c,c*0.55,smoothstep(0.55,0.75,fbm(q*3.+seed*5.))); }
+      else c*=mix(vec3(1.0),vTint*1.6,style==1?0.9:0.25);
+      c*=0.86+0.26*rg; c=mix(c,S3(0.74,0.72,0.68),chip*0.5);
+    }
     c=mix(c,S3(0.70,0.66,0.60),smoothstep(0.45,0.95,vSz.w)*(0.2+0.4*fbm(q*2.3+seed*5.)));
     sAlbedo=c; sBump=0.02*(rg-0.5)-0.03*chip; sRough=0.95;
   } else if(kind==6){
@@ -632,15 +650,15 @@ void segSurface(){
       sBump-=0.03*sp;
       // cracks: a warped fracture net, only where the wall took the load, wide in places and hairline in others,
       // with a chipped lighter lip along each side
-      vec2 qw=q*1.05+seed*3.+(vec2(vnoise(q*2.1+seed*7.),vnoise(q*2.1+seed*7.+13.))-0.5)*0.7+(vec2(vnoise(q*11.+seed*3.),vnoise(q*11.+seed*3.+7.))-0.5)*0.09;
+      vec2 qw=q*1.05+seed*3.+(vec2(vnoise(q*2.1+seed*7.),vnoise(q*2.1+seed*7.+13.))-0.5)*0.7+(vec2(vnoise(q*11.+seed*3.),vnoise(q*11.+seed*3.+7.))-0.5)*0.13+(vec2(vnoise(q*31.+seed*5.),vnoise(q*31.+seed*5.+3.))-0.5)*0.05;   // kinked, not a drawn curve
       float cd=crackV(qw);
-      float wv=0.004+0.034*dmg*vnoise(q*1.3+seed*17.);
+      float wv=0.003+0.016*dmg*vnoise(q*1.3+seed*17.);
       float msk=smoothstep(0.50,0.66,vnoise(q*0.5+seed*5.)+dmg*0.42)*(1.-smoothstep(0.05,0.16,fwidth(cd)));
-      msk*=smoothstep(0.30,0.48,vnoise(q*1.9+seed*29.));   // cracks run a way and stop, they do not close into cells
+      msk*=smoothstep(0.36,0.52,vnoise(q*1.9+seed*29.));   // cracks run a way and stop, they do not close into cells
       float cr=smoothstep(wv,wv*0.4,cd)*msk;
       float chip=smoothstep(wv*4.,wv,cd)*msk*smoothstep(0.35,0.7,vnoise(q*7.+seed*23.));
       sAlbedo=mix(sAlbedo,core*1.15,chip*0.6);
-      sAlbedo=mix(sAlbedo,vec3(0.045,0.04,0.035),cr*0.85);
+      sAlbedo=mix(sAlbedo,vec3(0.07,0.06,0.05),cr*0.78);
       sBump-=0.035*cr+0.012*chip;
     }
     sEmis*=1.-dmg;

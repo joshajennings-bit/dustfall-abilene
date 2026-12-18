@@ -510,6 +510,7 @@ function flatQuat(q, sx, sy, sz, tiltMax) {
 // What a segment's rubble is made of: brick (CHUNK), or stone / concrete (CHUNKC; style 1 = it carries the facade
 // colour, for limestone and painted stucco walls). Fills `rub`.
 const LIME = [0.58, 0.5, 0.36];
+const WOOD = [0.17, 0.10, 0.05];
 const rub = { type: 0, style: 0, tint: [0, 0, 0] };
 function rubbleOf(id) {
   const t = sType[id], p = id * 3, st = sInfo[id * 4 + 1];
@@ -521,6 +522,10 @@ function rubbleOf(id) {
     // facade trim: dressed stone unless it is a painted or brick piece (flag 1 = stone)
     rub.type = T.CHUNKC; rub.style = 1;
     if (sInfo[id * 4 + 2] & 1) { tint[0] = LIME[0]; tint[1] = LIME[1]; tint[2] = LIME[2]; }
+  }
+  else if (t === T.SLAB && st !== 1 && !(sInfo[id * 4 + 2] & 16)) {
+    // the upper floors of the old blocks are timber: boards on joists with a plaster ceiling (towers and roofs are concrete)
+    rub.type = T.CHUNKC; rub.style = 2; tint[0] = WOOD[0]; tint[1] = WOOD[1]; tint[2] = WOOD[2];
   }
   else if (t === T.SLAB || t === T.CONTEXT || t === T.METAL || (t === T.PILLAR && (sInfo[id * 4 + 2] & 256))) rub.type = T.CHUNKC;
   else if ((t === T.WALL || t === T.PILLAR) && (st === 1 || st === 2)) {
