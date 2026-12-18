@@ -303,7 +303,7 @@ async function boot() {
   buildCity(scene, map, renderer, setStatus);
   setStatus('Assembling structural segments…');
   await new Promise((r) => setTimeout(r, 0));
-  finalize(scene, makeSegMaterial(makeSignTexture(), makeGhostTexture()));
+  finalize(scene, makeSegMaterial(makeSignTexture(renderer.capabilities.maxTextureSize), makeGhostTexture()));
   const sp = findSpawn();
   buildVehicles(scene, sp);
   const pinfo = buildProps(scene);

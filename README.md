@@ -189,6 +189,9 @@ Signs are made the way each one is made downtown, all as plain lettering in stoc
   addresses were looked up, not surveyed, and storey counts for the smaller buildings are guesses. Bible Hardware
   and The Arrangement (333 and 357 Walnut) are just past the edge of the built-in map.
 - A green dinosaur in a red cap stands on the roof of the NCCIL parking garage beside a small orange car.
+- All the lettering is drawn once onto one sheet (4096 px square on a desktop graphics card, 2048 otherwise). Pale
+  and gilt letters fixed to a wall have a dark edge and shadow so they read across striped brick; a name too long
+  for its bay goes on a board; hanging and blade signs keep the lettering in proportion.
 - Blind side walls carry faded painted signs. Two belong to their buildings: FULWILER MOTOR CO. on the side of
   the Fulwiler Building and ROBERTS STUDIO on the bookshop that was the Roberts Studio Building. The rest name a
   trade and no firm (HARDWARE, STORAGE & TRANSFER, GARAGE).

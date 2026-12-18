@@ -737,7 +737,7 @@ function rowSpan(r) {
   return [0.5 - w, 0.5 + w];
 }
 // how long a sign has to be for lettering `h` metres tall
-const signLen = (r, h) => { const sp = rowSpan(r); return (sp[1] - sp[0]) * 768 / 64 * h * 1.18; };
+const signLen = (r, h) => { const sp = rowSpan(r); return (sp[1] - sp[0]) * 768 / 64 * h * 1.04; };
 // board and awning colours a tenant picks from
 const AWN = [[0.16, 0.30, 0.20], [0.45, 0.10, 0.10], [0.10, 0.16, 0.30], [0.10, 0.10, 0.11], [0.62, 0.42, 0.14], [0.26, 0.36, 0.40], [0.50, 0.24, 0.12]].map((c) => lin(c[0], c[1], c[2]));
 function addGlass(host, x, y, z, yaw, w, h, type, seed) {
@@ -982,7 +982,7 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
           else if (whole && pl.blade !== undefined) { t.hang = 3; t.neon = true; }
           else if (m < 40) t.sv = 0;
           else if (m < 62) t.sv = 1;
-          else { t.sv = m < 88 ? 2 : 0; t.hang = F >= 2 && (h >> 8) % 3 === 0 ? 2 : 1; }
+          else { t.sv = m < 88 ? 2 : 0; t.hang = F >= 2 && (h >> 8) % 3 === 0 ? 2 : 1; if (F < 2 && t.sv === 0) t.hang = 0; }   // on one storey a hanging sign would hang in front of the board
           if (st.type === 0 && t.sv === 1) {
             // separate letters do not climb over a pier: a name too long for its bay goes on a board instead
             const a = slots[js[0]], b = slots[js[js.length - 1]], c = (a.s - a.w / 2 + b.s + b.w / 2) / 2;
@@ -1377,10 +1377,14 @@ function addDino(B) {
   city.landmarks.dino = { x: bx0, z: bz0, y: y0 + 3, nx: e.nx, nz: e.nz, bld: B.idx };
 }
 
-function makeSignTexture() {
+function makeSignTexture(maxSize = 4096) {
   const cv = document.createElement('canvas');
-  cv.width = 2048; cv.height = 2048;
+  // drawn on a 2048 grid and scaled: twice that where the graphics card is a desktop one, so lettering stays crisp
+  // from across the street
+  const S = maxSize >= 8192 ? 2 : 1;
+  cv.width = 2048 * S; cv.height = 2048 * S;
   const c = cv.getContext('2d');
+  c.scale(S, S);
   c.fillStyle = '#000'; c.fillRect(0, 0, 2048, 2048);
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
   // the theatre's vertical sign: one letter to a cell down the left-hand column
@@ -1400,9 +1404,11 @@ function makeSignTexture() {
   }
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.NoColorSpace;
+  tex.format = THREE.RGFormat;   // only the two channels the lettering is in
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
+  tex.onUpdate = () => { tex.onUpdate = null; cv.width = cv.height = 1; };   // the drawing is not needed once it is on the card
   return tex;
 }
 // eight painted wall signs, two across and four down, lettering and border in white on black

@@ -108,7 +108,7 @@ bool fb(float f,float bit){return mod(floor(f/bit+0.001),2.0)>0.5;}
 float signTxt(float row,float u,float v){
   float ch=step(63.5,row); row-=64.*ch;
   float c=step(31.5,row); float r=row-32.*c;
-  vec4 t=texture2D(uSignTex,vec2(0.125+c*0.375+clamp(u,0.,1.)*0.375,1.-(r+1.-clamp(v,0.03,0.97))*0.03125));
+  vec4 t=texture2D(uSignTex,vec2(0.125+c*0.375+clamp(u,0.,1.)*0.375,1.-(r+1.-clamp(v,0.03,0.97))*0.03125),-0.75);   // a sharper level than the default: thin strokes must not fade out across the street
   return mix(t.r,t.g,ch)*step(0.,u)*step(u,1.)*step(0.,v)*step(v,1.);
 }
 // the colours a shop paints its board in, by the row its name is on
@@ -119,7 +119,7 @@ void signPal(float row,out vec3 board,out vec3 ink){
   else if(k<3.){board=S3(0.42,0.08,0.07);ink=S3(0.94,0.90,0.80);}
   else if(k<4.){board=S3(0.07,0.07,0.08);ink=S3(0.90,0.78,0.40);}
   else if(k<5.){board=S3(0.09,0.15,0.30);ink=S3(0.92,0.92,0.88);}
-  else if(k<6.){board=S3(0.90,0.88,0.82);ink=S3(0.50,0.08,0.06);}
+  else if(k<6.){board=S3(0.90,0.88,0.82);ink=S3(0.40,0.04,0.04);}
   else if(k<7.){board=S3(0.30,0.20,0.12);ink=S3(0.93,0.86,0.66);}
   else {board=S3(0.16,0.28,0.30);ink=S3(0.94,0.92,0.84);}
 }
@@ -681,14 +681,19 @@ void segSurface(){
         if(n.x>0.) uv.x=1.-uv.x;
         float tu=style==1?uv.x:1.-uv.y, tv=style==1?uv.y:uv.x;
         vec2 pm=vec2(uv.x*sz.z,uv.y*sz.y); float edge=min(min(pm.x,sz.z-pm.x),min(pm.y,sz.y-pm.y));
-        tu=(tu-0.05)/0.90; tv=(tv-0.16)/0.68;
+        // the name is as large as fits inside the border, in the proportions it was cut in
+        float asp=max((vWin.y-vWin.x)*12.,0.5); float alo=style==1?sz.z:sz.y, acr=style==1?sz.y:sz.z;
+        float lh=min((alo-0.30)/asp*1.35,acr-0.30);   // a long name is condensed by up to a third, as a signwriter would
+        tu=(tu-0.5)*alo/min(asp*lh,alo-0.30)+0.5; tv=(tv-0.5)*acr/lh+0.5;
         float tx=signTxt(row,mix(vWin.x,vWin.y,tu),tv);
         vec3 board,ink; signPal(row,board,ink);
-        float rim=step(edge,0.045);
+        float lw=fwidth(edge)*0.7;   // no ruled line is drawn thinner than the screen can show
+        tx=smoothstep(0.08,0.6,tx);
+        float rim=step(edge,max(0.045,lw*1.4));
         if(fb(fl,1.)){
           // neon: dark sheet metal, the letters and a border tube alight
           vec3 neon=mod(row,3.)<1.?S3(1.0,0.20,0.12):mod(row,3.)<2.?S3(0.25,0.85,1.0):S3(1.0,0.62,0.15);
-          float tube=step(abs(edge-0.09),0.018);
+          float tube=step(abs(edge-0.09),max(0.018,lw));
           sAlbedo=mix(S3(0.07,0.07,0.08),neon*0.5,max(tx,tube));
           sEmis=neon*(tx*2.4+tube*1.6)*(0.93+0.07*sin(uTime*29.+seed*50.));
           sRough=0.4;
@@ -702,9 +707,18 @@ void segSurface(){
       if(abs(n.z)<0.5) discard;
       vec2 uv=vec2(lp.x/sz.x+0.5,lp.y/sz.y+0.5);
       if(n.z<0.) discard;
-      float tx=signTxt(row,mix(vWin.x,vWin.y,uv.x),uv.y);
-      if(tx<0.45) discard;
-      sAlbedo=vTint*(0.9+0.2*vnoise(lp.xy*9.)); sRough=0.35;
+      float su=mix(vWin.x,vWin.y,uv.x);
+      float tx=signTxt(row,su,uv.y);
+      // a dark edge round pale and gilt letters, heavier below and to the right where the shadow falls, so the
+      // name reads on striped brick as well as on plain
+      float rk=smoothstep(0.08,0.3,dot(vTint,vec3(0.3,0.5,0.2)));   // dark letters need none
+      rk*=1.-smoothstep(0.02,0.05,max(fwidth(uv.y),fwidth(uv.x)*sz.x/sz.y));   // nor does a name too far off, or too edge-on, to show one
+      float du=0.030*rk*sz.y/max(sz.x,0.1)*(vWin.y-vWin.x), dv=0.030*rk;
+      float rimL=max(max(signTxt(row,su+du,uv.y),signTxt(row,su-du,uv.y)),max(signTxt(row,su,uv.y+dv),signTxt(row,su,uv.y-dv)));
+      rimL=max(rimL,max(signTxt(row,su-du*1.9,uv.y+dv*1.9),signTxt(row,su-du*1.2,uv.y+dv*1.2)));
+      if(tx<0.38&&rimL<0.45) discard;
+      float face=step(0.38,tx);
+      sAlbedo=mix(S3(0.045,0.04,0.035),vTint*(0.9+0.2*vnoise(lp.xy*9.)),face); sRough=mix(0.8,0.35,face);
     } else if(style==5){
       // ---- a painted signboard over a shop: a ruled border and the name, in the shop's own colours
       vec2 uv=vec2(lp.x/sz.x+0.5,lp.y/sz.y+0.5);
@@ -713,7 +727,8 @@ void segSurface(){
       vec2 pm=vec2(uv.x*sz.x,uv.y*sz.y); float edge=min(min(pm.x,sz.x-pm.x),min(pm.y,sz.y-pm.y));
       float th=clamp(vWin.z,0.2,0.75);
       float tx=signTxt(row,mix(vWin.x,vWin.y,(uv.x-0.5)/max(vWin.w,0.05)+0.5),(uv.y-0.5)/th+0.5)*step(0.5,abs(n.z));
-      float rule=step(abs(edge-0.07),0.012)*step(0.5,abs(n.z));
+      float rule=step(abs(edge-0.085),max(0.02,fwidth(edge)*0.7))*step(0.5,abs(n.z));
+      tx=smoothstep(0.08,0.6,tx);
       vec3 c=mix(board,ink,max(tx,rule*0.8));
       c*=0.88+0.2*vnoise(pm*vec2(2.,26.)+seed*7.);   // brush marks along the boards
       sAlbedo=c; sRough=0.62; sBump=0.004*tx;
