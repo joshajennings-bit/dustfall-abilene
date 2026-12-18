@@ -65,7 +65,7 @@ attribute vec4 aInfo;   // kind, style, flags, seed
 attribute vec4 aUV;     // u offset along wall, base height, damage, spare
 attribute vec4 aWin;    // window: centre u, sill v, half width, height (panel-local metres)
 attribute vec3 aTint;
-varying vec3 vLp; varying vec3 vLn; varying vec3 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
+varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
 float segHash(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 `;
 export const SEG_VERT = /* glsl */ `
@@ -73,18 +73,19 @@ export const SEG_VERT = /* glsl */ `
   vec3 sz=max(vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz)),vec3(1e-5));
   int kd=int(aInfo.x+0.5);
   if(kd==4||kd==5){
-    // irregular rubble: jitter the 8 box corners per instance
+    // irregular rubble: jitter the 8 box corners per instance (texturing keeps the straight, unjittered frame)
     vec3 j=vec3(segHash(position*7.3+aInfo.w*19.),segHash(position*5.1+aInfo.w*31.+3.),segHash(position*9.7+aInfo.w*7.+5.))-0.5;
     transformed+=j*0.42;
   }
-  vSz=sz; vLp=transformed*sz; vLn=normal; vInfo=aInfo; vUVo=aUV; vWin=aWin; vTint=aTint;
+  vSz=vec4(sz,0.); vLp=((kd==4||kd==5)?position:transformed)*sz; vLn=normal; vInfo=aInfo; vUVo=aUV; vWin=aWin; vTint=aTint;
   mat3 Rm=mat3(instanceMatrix[0].xyz/sz.x,instanceMatrix[1].xyz/sz.y,instanceMatrix[2].xyz/sz.z);
   vCamL=(cameraPosition-instanceMatrix[3].xyz)*Rm;
+  vSz.w=dot(vec3(Rm[0].y,Rm[1].y,Rm[2].y),normal);   // how far this face points up in the world
 }
 `;
 
 export const SEG_FRAG_PARS = /* glsl */ `
-varying vec3 vLp; varying vec3 vLn; varying vec3 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
+varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; varying vec4 vInfo; varying vec4 vUVo; varying vec4 vWin; varying vec3 vTint; varying vec3 vCamL;
 uniform float uTime;
 uniform sampler2D uSignTex;
 vec3 sAlbedo; float sRough; float sBump; vec3 sEmis; float sAO;
@@ -193,10 +194,17 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
     if(hasWin&&!groundF){
       float sp=step(ax,hw)*step(uv.y,yb-0.06)*step(0.14,uv.y);
       float ch=mix(0.5,abs(fract((uv.y+ax*0.8)/0.30)-0.5)*2.,aaf((uv.y+ax*0.8)/0.30));
-      vec3 tc=mix(S3(0.47,0.23,0.15),S3(0.70,0.40,0.25),smoothstep(0.25,0.75,ch));
+      // spandrel panels differ from tower to tower: terracotta, verdigris copper, cast stone or dark bronze,
+      // with or without the medallion
+      float sv=fract(seed*13.7);
+      vec3 tA=S3(0.47,0.23,0.15), tB=S3(0.70,0.40,0.25), mC=S3(0.80,0.70,0.45);
+      if(sv<0.24){ tA=S3(0.19,0.30,0.27); tB=S3(0.35,0.48,0.42); mC=S3(0.62,0.66,0.52); }
+      else if(sv<0.44){ tA=S3(0.52,0.47,0.39); tB=S3(0.72,0.67,0.56); mC=S3(0.58,0.52,0.42); }
+      else if(sv<0.58){ tA=S3(0.15,0.14,0.14); tB=S3(0.30,0.27,0.24); mC=S3(0.62,0.50,0.30); }
+      vec3 tc=mix(tA,tB,smoothstep(0.25,0.75,ch));
       tc*=0.88+0.2*vnoise(uv*30.);
-      float med=smoothstep(0.24,0.20,length(vec2(ax,uv.y-yb*0.5)));
-      tc=mix(tc,S3(0.80,0.70,0.45),med*0.8);
+      float med=smoothstep(0.24,0.20,length(vec2(ax,uv.y-yb*0.5)))*step(0.35,fract(seed*7.9));
+      tc=mix(tc,mC,med*0.8);
       col=mix(col,tc,sp); bump=mix(bump,0.012*ch+0.02*med,sp);
       float lin=step(ax,hw+0.05)*step(yb+wh,uv.y)*step(uv.y,yb+wh+0.22);
       float sil=step(ax,hw+0.05)*step(yb-0.07,uv.y)*step(uv.y,yb);
@@ -204,7 +212,8 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
     }
     float pier=max(step(uv.x,0.46),step(w-0.46,uv.x));
     float flute=cos(uv.x*48.)*aaf(uv.x*7.64);
-    col=mix(col,trim*(0.93+0.07*flute),pier); bump=mix(bump,0.05+0.012*flute,pier);
+    float stonePier=step(0.28,fract(seed*5.3));                      // some towers carry their piers up in brick
+    col=mix(col,trim*(0.93+0.07*flute),pier*stonePier); bump=mix(bump,0.05+0.012*flute*stonePier,pier);
     if(top){
       float crown=step(t,1.5);
       float fin=mix(0.5,step(0.5,fract(g.x/0.62)),aaf(g.x/0.62));
@@ -268,7 +277,7 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
       vec3 ink=mix(S3(0.92,0.80,0.42),S3(0.10,0.09,0.08),step(0.55,fract(seed*9.7)));
       float sw=max(w-0.4,1.0); float sth=min(0.48,sw/7.4);
       float sx=(uv.x-0.5*(w-sw))/sw; float ty=(uv.y-(yb+wh+0.45-0.5*sth))/sth;
-      float pid=floor((g.x-uv.x)*2.+0.5);
+      float pid=floor((g.x-uv.x)/max(w,0.5)+0.5);   // bay index along the wall, so neighbouring shops never share a name
       float srow=mod(pid*5.+floor(seed*97.),14.);
       vec2 sgr=vec2(sx*0.75,ty*0.0625);
       float txt=textureGrad(uSignTex,vec2(0.25+clamp(sx,0.,1.)*0.75,1.-(srow+1.-clamp(ty,0.02,0.98))*0.0625),dFdx(sgr),dFdy(sgr)).r*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
@@ -326,9 +335,14 @@ void wallBack(vec2 uv,vec3 vdir){
   sAlbedo=pl; sAO=0.68; sRough=0.95;
 }
 
+// distance from a point on a rubble face to that face's nearest edge
+float rubbleEdge(vec3 lp,vec3 sz,vec3 n){
+  vec3 d=0.5*sz-abs(lp);
+  return abs(n.x)>0.5?min(d.y,d.z):(abs(n.y)>0.5?min(d.x,d.z):min(d.x,d.y));
+}
 void segSurface(){
   int kind=int(vInfo.x+0.5);
-  vec3 lp=vLp, sz=vSz, n=vLn;
+  vec3 lp=vLp, sz=vSz.xyz, n=vLn;
   vec3 vdir=normalize(vCamL-vLp);
   float seed=vInfo.w; float y0=vUVo.y; float dmg=vUVo.z; float fl=vInfo.z; int style=int(vInfo.y+0.5);
   sAlbedo=vec3(0.5); sRough=0.9; sBump=0.; sEmis=vec3(0.); sAO=1.;
@@ -419,6 +433,11 @@ void segSurface(){
     float h; vec3 c=brickTex(q,vTint,seed,det2(q),h);
     float dust=fbm(q*2.3+seed*5.);
     c=mix(c,S3(0.66,0.60,0.52),smoothstep(0.35,0.8,dust)*0.55);
+    // fracture faces (everything but the two wall faces) are rough mortar and broken brick, not neat courses
+    if(abs(n.z)<0.5){ float rg=fbm(q*5.+seed*3.); c=mix(c,mix(vTint*0.55,S3(0.70,0.64,0.56),rg),0.30+0.35*smoothstep(0.35,0.7,rg)); h=h*0.4+0.03*(rg-0.5); }
+    float ed=rubbleEdge(lp,sz,n); float chip=1.-smoothstep(0.0,0.02+0.07*vnoise(q*7.+seed*9.),ed);
+    c=mix(c,S3(0.72,0.66,0.57),chip*0.55); h-=0.03*chip;
+    c=mix(c,S3(0.69,0.63,0.55),smoothstep(0.45,0.95,vSz.w)*(0.25+0.4*dust));   // dust settles on whatever faces up
     sAlbedo=c; sBump=h; sRough=0.95;
   } else if(kind==5){
     // ---- concrete / plaster rubble chunk
@@ -427,7 +446,12 @@ void segSurface(){
     vec3 c=concreteTex(q*1.4);
     float agg=step(0.88,hash21(floor(q*28.)))*detN(q,28.); c=mix(c,c*0.8,agg);
     float bar=smoothstep(0.012,0.0,abs(fract(q.x/0.33)-0.5)*0.33)*step(0.6,fract(seed*7.))*(style==1?0.:1.); c=mix(c,S3(0.30,0.15,0.09),bar*0.7);
-    sAlbedo=c*mix(vec3(1.0),vTint*1.6,style==1?0.9:0.25); sRough=0.95;   // style 1: stone / stucco in the facade colour
+    c*=mix(vec3(1.0),vTint*1.6,style==1?0.9:0.25);   // style 1: stone / stucco in the facade colour
+    float ed=rubbleEdge(lp,sz,n); float chip=1.-smoothstep(0.0,0.02+0.07*vnoise(q*7.+seed*9.),ed);
+    float rg=fbm(q*4.+seed*3.);
+    c*=0.86+0.26*rg; c=mix(c,S3(0.74,0.72,0.68),chip*0.5);
+    c=mix(c,S3(0.70,0.66,0.60),smoothstep(0.45,0.95,vSz.w)*(0.2+0.4*fbm(q*2.3+seed*5.)));
+    sAlbedo=c; sBump=0.02*(rg-0.5)-0.03*chip; sRough=0.95;
   } else if(kind==6){
     // ---- terracotta barrel roof tile (Spanish Revival)
     if(n.y>0.5){
@@ -587,6 +611,8 @@ void segSurface(){
 export const GROUND_FRAG_PARS = /* glsl */ `
 varying vec3 vWp;
 uniform sampler2D uMask;
+uniform sampler2D uOcc;
+uniform float uOccExt;
 uniform float uExt;
 vec3 sAlbedo; float sRough; float sBump;
 void groundSurface(){
@@ -656,6 +682,9 @@ void groundSurface(){
   col=mix(col,S3(0.80,0.77,0.70)*(0.9+0.1*vnoise(p*9.)),kerb*0.85);
   float gut=smoothstep(0.10,0.24,m.g)*(1.-smoothstep(0.28,0.38,m.g))*step(0.3,m.r);
   col*=1.-0.45*gut;
+  // contact shade at the foot of the buildings
+  vec2 ouv=p/(2.*uOccExt)+0.5;
+  if(ouv.x>0.&&ouv.x<1.&&ouv.y>0.&&ouv.y<1.){ float oc=smoothstep(0.1,0.94,texture2D(uOcc,ouv).r); col*=1.-0.5*oc*sqrt(oc); }
   sAlbedo=col; sRough=rough; sBump=bump;
 }
 `;

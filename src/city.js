@@ -189,7 +189,22 @@ function buildGround(scene, map, renderer) {
   tex.generateMipmaps = true;
   const geo = new THREE.PlaneGeometry(9000, 9000, 1, 1);
   geo.rotateX(-Math.PI / 2);
-  const mesh = new THREE.Mesh(geo, makeGroundMaterial(tex, MAP_EXT));
+  // soft occlusion round every footprint: stacked outlines of decreasing width add up towards the wall, so the
+  // ground darkens over the last few metres and the buildings sit on it instead of meeting it on a hard line
+  const N2 = 2048, cv2 = document.createElement('canvas');
+  cv2.width = cv2.height = N2;
+  const OE = 420, c2 = cv2.getContext('2d'), s2 = N2 / (2 * OE);   // downtown only, for finer texels
+  c2.fillStyle = '#000'; c2.fillRect(0, 0, N2, N2);
+  c2.lineJoin = 'round'; c2.globalCompositeOperation = 'lighter';
+  for (const b of city.blds) {
+    c2.beginPath(); b.poly.forEach((p, i) => (i ? c2.lineTo((p[0] + OE) * s2, (p[1] + OE) * s2) : c2.moveTo((p[0] + OE) * s2, (p[1] + OE) * s2))); c2.closePath();
+    c2.strokeStyle = 'rgb(40,40,40)';
+    for (const k of [3.6, 2.8, 2.1, 1.5, 1.0, 0.6]) { c2.lineWidth = k * 2 * s2; c2.stroke(); }
+    c2.fillStyle = '#fff'; c2.fill();
+  }
+  const occ = new THREE.CanvasTexture(cv2);
+  occ.flipY = false; occ.colorSpace = THREE.NoColorSpace; occ.minFilter = THREE.LinearMipmapLinearFilter; occ.magFilter = THREE.LinearFilter; occ.generateMipmaps = true;
+  const mesh = new THREE.Mesh(geo, makeGroundMaterial(tex, MAP_EXT, occ, OE));
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   mesh.renderOrder = 3;   // after buildings and props: most of the ground is hidden behind them

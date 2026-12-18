@@ -46,10 +46,12 @@ export function makeSegMaterial(signTex) {
 }
 
 // ---- ground ------------------------------------------------------------------------------------
-export function makeGroundMaterial(maskTex, ext) {
+export function makeGroundMaterial(maskTex, ext, occTex, occExt) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uMask = { value: maskTex };
+    shader.uniforms.uOcc = { value: occTex };
+    shader.uniforms.uOccExt = { value: occExt };
     shader.uniforms.uExt = { value: ext };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n varying vec3 vWp;')
