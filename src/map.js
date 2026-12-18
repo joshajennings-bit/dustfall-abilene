@@ -19,6 +19,7 @@ export function overpassQuery() {
     `way["highway"]${far};` +
     `way["railway"~"^(rail|light_rail|disused|siding)$"]${far};` +
     `way["amenity"="parking"]${a};` +
+    `way["leisure"~"^(park|garden)$"]${a};` +
     `node["natural"="tree"]${a};` +
     `);out body geom;`
   );
@@ -69,7 +70,7 @@ export async function loadMap(onStatus, opts = {}) {
 }
 
 export function parseOSM(json) {
-  const out = { buildings: [], roads: [], rails: [], parking: [], trees: [] };
+  const out = { buildings: [], roads: [], rails: [], parking: [], trees: [], parks: [] };
   const closed = (g) => g.length > 3 && Math.abs(g[0].lat - g[g.length - 1].lat) < 1e-9 && Math.abs(g[0].lon - g[g.length - 1].lon) < 1e-9;
   for (const el of json.elements) {
     const t = el.tags || {};
@@ -87,6 +88,8 @@ export function parseOSM(json) {
         if (t.tunnel !== 'yes') out.rails.push({ pts, tags: t });
       } else if (t.amenity === 'parking') {
         if (closed(el.geometry) && t.parking !== 'multi-storey' && t.parking !== 'underground') out.parking.push({ pts });
+      } else if (t.leisure === 'park' || t.leisure === 'garden') {
+        if (closed(el.geometry)) out.parks.push({ pts, name: t.name || '' });
       }
     } else if (el.type === 'relation' && t.building && el.members) {
       let k = 0;
@@ -106,7 +109,7 @@ export function parseOSM(json) {
 // ---------------------------------------------------------------------------------------------
 export function fallbackLayout() {
   const R = rng(1881); // Abilene founded 1881
-  const out = { buildings: [], roads: [], rails: [], parking: [], trees: [] };
+  const out = { buildings: [], roads: [], rails: [], parking: [], trees: [], parks: [] };
   const EXT = 700;
   const NS = [
     { x: -620, n: 'Grape Street', s: 'Grape Street', cross: true, w: 13 },
@@ -228,6 +231,10 @@ export function fallbackLayout() {
   addB(rect(120, 27, 170, 46), { building: 'industrial', 'building:levels': '3' });
   out.parking.push({ pts: rect(-56, -21, 0, -9) });
   out.parking.push({ pts: rect(214, 28, 280, 46) });
+  // The two downtown greens: Everman Park on North 1st beside the depot, and Minter Park, the pocket park on Cypress
+  // between the hotel and the theatre. (The lots generated on that ground are dropped when the city is built.)
+  out.parks.push({ pts: rect(2, -23, 63, -1), name: 'Everman Park' });
+  out.parks.push({ pts: rect(-29.4, -326.2, 14.75, -301.4), name: 'Minter Park' });
   // keep only buildings inside the query radius (+ a little slack, as Overpass returns whole ways)
   out.buildings = out.buildings.filter((b) => {
     let cx = 0, cz = 0;

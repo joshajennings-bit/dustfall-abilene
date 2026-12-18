@@ -5,7 +5,7 @@ import { G, GRP_RAY, CODE_VEH } from './ctx.js';
 import { clamp } from './util.js';
 import { loadMap } from './map.js';
 import { buildCity, city, makeSignTexture, makeGhostTexture } from './city.js';
-import { finalize, setCulling, blast, update as segUpdate, counts, rubbleStats, buildings, sState, sPos, sType, sSize, ST, demolish, activate } from './segs.js';
+import { finalize, setCulling, blast, update as segUpdate, counts, rubbleStats, buildings, sState, sPos, sType, sSize, segGlass, ST, demolish, activate } from './segs.js';
 import { makeSegMaterial, makeSky, shared, SUN_DIR, HAZE, FOG_DENSITY } from './materials.js';
 import { buildVehicles, buildProps, vehicles, propsApi, cullVehicles, setVehicleCulling } from './things.js';
 import { initFX, fx } from './fx.js';
@@ -50,6 +50,8 @@ function updateSun() {
 
 // One explosion: visuals, sound, and blast damage to structure, vehicles, props, charges and the player.
 G.explode = (x, y, z, R, P, opts) => { pending.push([x, y, z, R, P, opts || {}]); };
+// a strike with no fireball: a bullet, or the precursor charge of a tandem warhead. Masonry only; the caller deals with whatever else it hit.
+G.hit = (x, y, z, R, P, B) => { blast(x, y, z, R, P, B); };
 function doExplode(x, y, z, R, P, opts) {
   fx.explosion(x, y, z, R);
   audio.explosion(x, y, z, clamp(R / 9, 0.5, 1.4));
@@ -311,11 +313,14 @@ async function boot() {
     if (code === 'Digit1') selectWeapon(0);
     else if (code === 'Digit2') selectWeapon(1);
     else if (code === 'Digit3') selectWeapon(2);
+    else if (code === 'Digit4') selectWeapon(3);
+    else if (code === 'Digit5') selectWeapon(4);
+    else if (code === 'Digit6') selectWeapon(5);
     else if (code === 'KeyF') { player.fly = !player.fly; if (player.fly) player.pos.y += 2; }
     else if (code === 'KeyH') setPhoto(!photo);
     else if (code === 'KeyR') { teleport(player.spawn[0], 1.5, player.spawn[1]); player.fly = false; }
   };
-  G.onWheel = (d) => selectWeapon((((W.next >= 0 ? W.next : W.cur) + d) % 3 + 3) % 3);
+  G.onWheel = (d) => selectWeapon((((W.next >= 0 ? W.next : W.cur) + d) % WEAPONS.length + WEAPONS.length) % WEAPONS.length);
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -349,7 +354,7 @@ async function boot() {
     select(i) { selectWeapon(i); },
     photo(on) { setPhoto(on); },
     fire() { fireOnce(); },
-    seg(id) { return id >= 0 && id < CODE_VEH ? { type: sType[id], state: sState[id], pos: [sPos[id * 3], sPos[id * 3 + 1], sPos[id * 3 + 2]], size: [sSize[id * 3], sSize[id * 3 + 1], sSize[id * 3 + 2]] } : { code: id }; },
+    seg(id) { return id >= 0 && id < CODE_VEH ? { glass: segGlass(id), type: sType[id], state: sState[id], pos: [sPos[id * 3], sPos[id * 3 + 1], sPos[id * 3 + 2]], size: [sSize[id * 3], sSize[id * 3 + 1], sSize[id * 3 + 2]] } : { code: id }; },
     GRP_RAY,
     alt() { altOnce(); },
     explode(x, y, z, R, P, B) { G.explode(x, y, z, R || 10, P || 260, { B }); },

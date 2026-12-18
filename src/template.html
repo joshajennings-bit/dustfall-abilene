@@ -45,6 +45,9 @@
   #reticle.r1 i.v1 { display:none; } #reticle.r1 i.v2 { height:22px; }
   #reticle.r2 i.h1, #reticle.r2 i.h2 { width:7px; } #reticle.r2 i.h1 { left:-14px; } #reticle.r2 i.h2 { left:7px; }
   #reticle.r2 i.v1, #reticle.r2 i.v2 { height:7px; } #reticle.r2 i.v1 { top:-14px; } #reticle.r2 i.v2 { top:7px; }
+  #reticle.r3 i.h1, #reticle.r3 i.h2 { width:6px; } #reticle.r3 i.h1 { left:-11px; } #reticle.r3 i.h2 { left:5px; }
+  #reticle.r3 i.v1 { display:none; } #reticle.r3 i.v2 { height:6px; top:5px; }
+  #reticle.r5 b { display:block; width:30px; height:30px; left:-15px; top:-15px; border-radius:0; transform:rotate(45deg); }
   #flash { position:fixed; inset:0; pointer-events:none; opacity:0; background:radial-gradient(ellipse at center, rgba(255,214,150,.55) 0%, rgba(255,120,40,.5) 55%, rgba(120,20,0,.75) 100%); }
   #overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; cursor:pointer;
     background:linear-gradient(180deg, rgba(26,19,13,.55) 0%, rgba(26,19,13,.82) 100%); }
@@ -76,9 +79,9 @@
     <tr><td class="lbl">BUILDINGS COLLAPSED</td><td class="mono" id="collapsed">0</td></tr>
   </table></div>
   <div id="mode"></div>
-  <div id="bl" class="panel lbl">WASD MOVE &middot; SPACE JUMP &middot; SHIFT SPRINT<br>1 / 2 / 3 OR WHEEL &mdash; WEAPON<br>F FREE-FLY &middot; R RESPAWN &middot; H HIDE HUD</div>
+  <div id="bl" class="panel lbl">WASD MOVE &middot; SPACE JUMP &middot; SHIFT SPRINT<br>1 &ndash; 6 OR WHEEL &mdash; WEAPON<br>F FREE-FLY &middot; R RESPAWN &middot; H HIDE HUD</div>
   <div id="br" class="panel">
-    <div id="slots"><span>1 RPG</span><span>2 MGL</span><span>3 C4</span></div>
+    <div id="slots"><span>1 RPG</span><span>2 MGL</span><span>3 C4</span><span>4 HMG</span><span>5 BKR</span><span>6 ARTY</span></div>
     <div id="wname">HEAVY ROCKET LAUNCHER</div><div id="whint">LMB FIRE</div>
     <div id="cd"><div id="cdbar"></div></div>
   </div>
@@ -94,7 +97,9 @@
     <kbd>W A S D</kbd><span>move</span><kbd>Mouse</kbd><span>look</span>
     <kbd>Space</kbd><span>jump</span><kbd>Shift</kbd><span>sprint</span>
     <kbd>1</kbd><span>heavy rocket launcher</span><kbd>2</kbd><span>auto grenade launcher</span>
-    <kbd>3</kbd><span>satchel charges · RMB detonates</span><kbd>Wheel</kbd><span>cycle weapons</span>
+    <kbd>3</kbd><span>satchel charges · RMB detonates</span><kbd>4</kbd><span>.50 heavy machine gun</span>
+    <kbd>5</kbd><span>bunker-buster rocket</span><kbd>6</kbd><span>artillery fire mission</span>
+    <kbd>Wheel</kbd><span>cycle weapons</span><kbd>R</kbd><span>respawn</span>
     <kbd>F</kbd><span>free-fly camera</span><kbd>H</kbd><span>hide HUD (photo)</span><kbd>Esc</kbd><span>pause</span>
   </div>
   <div id="status">Starting…</div>

@@ -641,6 +641,22 @@ void segSurface(){
       sEmis=panel*(1.-tx)*(1.-border)*0.45 + S3(1.0,0.2,0.1)*border*2.4*(0.85+0.15*sin(uTime*9.+a*40.));
       sRough=0.4;
     }
+  } else if(kind==13){
+    // ---- park masonry and woodwork: dressed limestone in courses, or painted boards
+    float a=abs(n.x)>0.5?lp.z:lp.x;
+    vec2 g=abs(n.y)>0.5?lp.xz+seed*17.:vec2(a+seed*13.,lp.y+sz.y*0.5);
+    vec3 c;
+    if(fb(fl,1.)){
+      c=limestone(g,seed);
+      if(abs(n.y)<0.5){ float row=floor(g.y/0.27); float jx=abs(fract(g.x/0.62+0.5*mod(row,2.))-0.5)*0.62, jy=abs(fract(g.y/0.27)-0.5)*0.27; c*=1.-0.22*smoothstep(0.012,0.003,min(jx,jy))*detN(g,5.); }
+      c*=mix(0.82,1.08,fbm(g*0.6+seed*20.));
+      sAlbedo=c; sRough=0.9;
+    } else {
+      float bd=abs(n.y)>0.5?lp.x:lp.y;
+      c=vTint*(0.90+0.12*vnoise(vec2(bd*2.,a*30.)+seed*7.));
+      c*=1.-0.18*smoothstep(0.012,0.003,abs(fract(bd/0.14)-0.5)*0.14)*detN(vec2(bd),9.);
+      sAlbedo=c; sRough=0.6;
+    }
   } else if(kind==12){
     // ---- projecting facade trim: sills, lintels, belt courses, tower piers
     float a=abs(n.x)>0.5?lp.z:lp.x;
@@ -738,6 +754,8 @@ void groundSurface(){
   if(muv.x>0.&&muv.x<1.&&muv.y>0.&&muv.y<1.) m=texture2D(uMask,muv).rgb;
   float dist=length(vWp-cameraPosition);
   float near=1.-smoothstep(30.,140.,dist);
+  vec2 ouv=p/(2.*uOccExt)+0.5; vec3 oc3=vec3(0.);
+  if(ouv.x>0.&&ouv.x<1.&&ouv.y>0.&&ouv.y<1.) oc3=texture2D(uOcc,ouv).rgb;
   // dry caliche dirt and scrub grass
   float n1=fbm(p*0.045), n2=fbm(p*0.9+31.);
   vec3 dirt=mix(S3(0.52,0.41,0.29),S3(0.66,0.56,0.42),n1);
@@ -749,6 +767,23 @@ void groundSurface(){
   dirt=mix(dirt,grass,gr*0.88);
   float bump=(n2-0.5)*0.01;
   vec3 col=dirt; float rough=0.97;
+  // parks: a watered lawn, mown in stripes, with brick-paved walks
+  float lawn=smoothstep(0.35,0.65,oc3.g), walk=smoothstep(0.35,0.65,oc3.b)*lawn;
+  if(lawn>0.001){
+    vec3 turf=mix(S3(0.17,0.27,0.09),S3(0.30,0.37,0.14),fbm(p*0.33+3.));
+    turf*=0.93+0.07*sin((p.x+p.y)*0.85);
+    turf*=0.80+0.36*vnoise(p*11.)*near+0.18*(1.-near);
+    turf=mix(turf,S3(0.42,0.40,0.20),smoothstep(0.62,0.85,fbm(p*0.5+77.))*0.5);
+    col=mix(col,turf,lawn); bump=mix(bump,0.012*vnoise(p*11.)*near,lawn); rough=mix(rough,0.95,lawn);
+    vec2 bq=p/vec2(0.21,0.105); bq.x+=0.5*mod(floor(bq.y),2.);
+    vec2 bf=fract(bq); vec2 bw=fwidth(bq);
+    float bm=smoothstep(0.,0.07+bw.x,bf.x)*smoothstep(0.,0.07+bw.x,1.-bf.x)*smoothstep(0.,0.13+bw.y,bf.y)*smoothstep(0.,0.13+bw.y,1.-bf.y);
+    float bk=1.-smoothstep(0.25,0.8,max(bw.x,bw.y));
+    vec3 pav=mix(S3(0.44,0.24,0.17),S3(0.60,0.36,0.26),hash21(floor(bq)))*(0.85+0.2*vnoise(p*19.));
+    pav=mix(S3(0.50,0.33,0.25),mix(S3(0.52,0.47,0.40),pav,bm),bk);
+    pav*=1.-0.14*smoothstep(0.5,0.8,fbm(p*0.4+5.));
+    col=mix(col,pav,walk); bump=mix(bump,0.004*bm*bk,walk); rough=mix(rough,0.86,walk);
+  }
   // gravel ballast
   float bal=smoothstep(0.38,0.62,m.b);
   // crushed stone: two octaves of fine noise, not a grid, so it never reads as square tiles
@@ -809,8 +844,7 @@ void groundSurface(){
     col=mix(col,S3(0.42,0.42,0.42)*(0.85+0.3*fbm(p*0.05)),rs); rough=mix(rough,0.9,rs);
   }
   // contact shade at the foot of the buildings
-  vec2 ouv=p/(2.*uOccExt)+0.5;
-  if(ouv.x>0.&&ouv.x<1.&&ouv.y>0.&&ouv.y<1.){ float oc=smoothstep(0.1,0.94,texture2D(uOcc,ouv).r); col*=1.-0.5*oc*sqrt(oc); }
+  { float oc=smoothstep(0.1,0.94,oc3.r); col*=1.-0.5*oc*sqrt(oc); }
   sAlbedo=col; sRough=rough; sBump=bump;
 }
 `;

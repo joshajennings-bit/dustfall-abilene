@@ -1,4 +1,4 @@
-// Car bodies. Each one is a single lofted shell: a rounded cross-section swept from tail to nose along a side profile,
+// Car bodies, six of them. Each one is a single lofted shell: a rounded cross-section swept from tail to nose along a side profile,
 // smooth-shaded, with the glass, trim and wheel wells cut along the grid lines. Lamps, grille, door seams and spokes
 // are painted on by the vehicle shader, which gets the handful of measurements it needs from `geo.userData.dims`.
 import * as THREE from 'three';
@@ -149,11 +149,15 @@ function carGeo(C, far) {
       const dz = z - zw;
       if (Math.abs(dz) < Ra) { ya = C.wr + Math.sqrt(Ra * Ra - dz * dz); wi = Math.min(C.track - C.ww / 2 - 0.06, w - 0.14); }
     }
+    // the wings swell out over the wheels
+    let fl = 0;
+    for (const zw of wheelZ) fl = Math.max(fl, sstep(Ra + 0.34, Ra * 0.45, Math.abs(z - zw)));
+    fl *= C.flare || 0.02;
     const sa = ya + 0.07, sb = y0 + 0.48 * (yb - y0), sk = Math.min(Math.max(0.5 + (sa - sb) / 0.2, 0), 1);
     const ys = Math.min(mix(sb, sa, sk) + 0.05 * sk * (1 - sk), yb - 0.07);   // smooth max: the flank swells over the arch without a pinch
     const B = [w * 0.95, yb], E = [wr, yt - 0.045 * g - 0.015];
     const L = (t) => [mix(B[0], E[0], t), mix(B[1], E[1], t)];
-    const c = [[0, y0 + 0.03], [wi, y0], [wi, ya], [w * 0.99, ya], [w, ys], [w * 0.985, yb - 0.045], B, L(0.10), L(0.86), E,
+    const c = [[0, y0 + 0.03], [wi, y0], [wi, ya], [w * 0.99 + fl, ya], [w + fl, ys], [w * 0.985 + fl * 0.45, yb - 0.045], B, L(0.10), L(0.86), E,
       [wr * 0.88, yt - 0.012 * g - 0.004], [wr * 0.45, yt], [0, yt]];
     if (inBed(z)) { c[10] = [wr - 0.05, C.bed[2]]; c[11] = [wr * 0.45, C.bed[2]]; c[12] = [0, C.bed[2]]; }   // open load bed
     // spline midpoints on the rounded stretches
@@ -210,39 +214,90 @@ function carGeo(C, far) {
     for (let k = 0; k < ix.count; k++) S.idx.push(base + ix.getX(k));
   }
 
+  // roof rails: two dark bars standing just clear of the roof
+  if (C.rails) for (const sx of [-1, 1]) {
+    const n = far ? 3 : 7, P = [];
+    for (let i = 0; i <= n; i++) {
+      const z = mix(C.rails[0], C.rails[1], i / n), end = i === 0 || i === n ? 1 : 0;
+      const y = top(z) + (end ? -0.012 : 0.040), x = sx * C.roofW * 0.84, r = 0.020;
+      P.push([new THREE.Vector3(x - r, y - r, z), new THREE.Vector3(x + r, y - r, z), new THREE.Vector3(x + r, y + r, z), new THREE.Vector3(x - r, y + r, z)]);
+    }
+    emitGrid(S, P, true, () => TRIM, null, null, false);
+  }
+
   const yHead = top(C.zf) - (C.headDrop || 0.10), yTail = Math.min(belt(C.zr + 0.05), top(C.zr + 0.05)) - (C.tailDrop || 0.11);
-  return finish(S, { A: [C.zf, C.zr, yHead, yTail], B: [C.w, C.doors[0], C.doors[1], C.doors[2]], C: [C.kind, C.clear, C.grille || 0.2, belt(0.3)] });
+  return finish(S, { A: [C.zf, C.zr, yHead, yTail], B: [C.w, C.doors[0], C.doors[1], C.doors[2]], C: [C.kind, C.clear, C.grille || 0.2, belt(C.beltAt === undefined ? 0.3 : C.beltAt)], D: [wheelZ[1], wheelZ[0], Ra, C.seam === undefined ? -99 : C.seam] });
 }
 
-// ---- the three models --------------------------------------------------------------------------
+// ---- the models --------------------------------------------------------------------------------
+// Each is drawn to the published size of its class: overall length, width and height, wheelbase, overhangs, track and
+// tyre diameter, with the bonnet, screen rake, roof and tail of a typical current model. z runs nose-forward from the
+// middle of the car, y up from the road, all in metres.
+
+// mid-size four-door saloon: 4.88 x 1.84 x 1.44 m on a 2.83 m wheelbase, long bonnet, fast rear screen, short boot
 export function sedanGeo(far) {
   return carGeo({
-    kind: 0, zr: -2.28, zf: 2.28, w: 0.91, clear: 0.18, roofW: 0.66, cornerX: 0.24,
-    top: [[-2.28, 0.97], [-1.80, 1.04], [-1.42, 1.07], [-0.72, 1.40], [-0.10, 1.44], [0.42, 1.40], [1.12, 1.00], [1.90, 0.91], [2.28, 0.79]],
-    belt: [[-2.28, 0.95], [-1.40, 0.99], [1.20, 0.94], [2.28, 0.79]],
-    wheels: [-1.38, 1.40], wr: 0.33, ww: 0.23, track: 0.80,
-    windshield: [0.46, 1.08], rearGlass: [-1.38, -0.76], sideGlass: [-1.00, 1.02], pillars: [-0.02],
-    doors: [1.00, -0.02, -0.92], grille: 0.20,
+    kind: 0, zr: -2.44, zf: 2.44, w: 0.90, clear: 0.17, roofW: 0.64, cornerX: 0.26, flare: 0.022,
+    top: [[-2.44, 0.95], [-2.30, 1.03], [-1.78, 1.085], [-0.98, 1.385], [-0.25, 1.44], [0.22, 1.405], [0.98, 1.00], [1.85, 0.90], [2.30, 0.79], [2.44, 0.71]],
+    belt: [[-2.44, 0.93], [-1.70, 1.02], [1.00, 0.955], [2.44, 0.71]],
+    wheels: [-1.37, 1.46], wr: 0.335, ww: 0.235, track: 0.795,
+    windshield: [0.27, 0.93], rearGlass: [-1.71, -1.03], sideGlass: [-1.40, 0.90], pillars: [-0.10, -1.04],
+    doors: [0.97, -0.10, -1.10], grille: 0.16, headDrop: 0.09, tailDrop: 0.10,
   }, far);
 }
+// full-size crew-cab pickup: 5.89 x 2.03 x 1.96 m on a 3.68 m wheelbase, a tall blunt nose, four doors and a 1.7 m bed
 export function pickupGeo(far) {
   return carGeo({
-    kind: 1, cladding: true, zr: -2.72, zf: 2.72, w: 0.99, clear: 0.33, roofW: 0.78, cornerX: 0.13,
-    top: [[-2.72, 1.33], [-0.74, 1.33], [-0.62, 1.84], [-0.20, 1.90], [0.55, 1.88], [0.78, 1.83], [1.36, 1.36], [2.30, 1.32], [2.72, 1.25]],
-    belt: [[-2.72, 1.31], [-0.70, 1.31], [1.36, 1.29], [2.72, 1.23]],
-    wheels: [-1.72, 1.78], wr: 0.43, ww: 0.29, track: 0.86,
-    windshield: [0.82, 1.32], rearGlass: [-0.75, -0.61], sideGlass: [-0.50, 1.24], pillars: [0.12],
-    doors: [1.22, 0.12, -0.56], grille: 0.46, headDrop: 0.13, tailDrop: 0.16,
-    bed: [-2.58, -0.84, 0.90],
+    kind: 1, cladding: true, zr: -2.945, zf: 2.945, w: 0.985, clear: 0.36, roofW: 0.80, cornerX: 0.11, flare: 0.035,
+    top: [[-2.945, 1.42], [-1.17, 1.42], [-1.07, 1.90], [-0.60, 1.955], [0.10, 1.96], [0.62, 1.925], [1.25, 1.42], [2.40, 1.39], [2.86, 1.365], [2.945, 1.31]],
+    belt: [[-2.945, 1.40], [-1.12, 1.40], [1.25, 1.385], [2.945, 1.31]],
+    wheels: [-1.75, 1.93], wr: 0.415, ww: 0.29, track: 0.865,
+    windshield: [0.66, 1.21], rearGlass: [-1.15, -1.08], sideGlass: [-0.98, 1.12], pillars: [0.02],
+    doors: [1.20, 0.02, -1.02], grille: 0.50, headDrop: 0.15, tailDrop: 0.20,
+    bed: [-2.86, -1.24, 0.92], seam: -1.14, beltAt: 0.3,
   }, far);
 }
+// compact crossover: 4.60 x 1.86 x 1.69 m on a 2.69 m wheelbase, black lower cladding and roof rails
 export function suvGeo(far) {
   return carGeo({
-    kind: 2, cladding: true, zr: -2.30, zf: 2.30, w: 0.93, clear: 0.25, roofW: 0.72, cornerX: 0.19,
-    top: [[-2.30, 1.06], [-2.22, 1.24], [-1.80, 1.63], [-1.20, 1.70], [-0.30, 1.71], [0.38, 1.66], [1.10, 1.21], [1.95, 1.15], [2.30, 1.03]],
-    belt: [[-2.30, 1.06], [-1.90, 1.18], [1.15, 1.13], [2.30, 1.01]],
-    wheels: [-1.36, 1.42], wr: 0.38, ww: 0.26, track: 0.82,
-    windshield: [0.42, 1.06], rearGlass: [-2.19, -1.82], sideGlass: [-1.78, 1.00], pillars: [-1.10, -0.02],
-    doors: [1.00, -0.02, -1.00], grille: 0.28, headDrop: 0.12,
+    kind: 2, cladding: true, zr: -2.30, zf: 2.30, w: 0.905, clear: 0.21, roofW: 0.70, cornerX: 0.20, flare: 0.028,
+    top: [[-2.30, 1.00], [-2.24, 1.22], [-1.92, 1.60], [-1.30, 1.68], [-0.30, 1.69], [0.36, 1.64], [1.05, 1.20], [1.90, 1.10], [2.20, 0.99], [2.30, 0.88]],
+    belt: [[-2.30, 1.00], [-1.95, 1.20], [1.10, 1.10], [2.30, 0.88]],
+    wheels: [-1.30, 1.39], wr: 0.365, ww: 0.24, track: 0.81,
+    windshield: [0.40, 1.01], rearGlass: [-2.21, -1.95], sideGlass: [-1.86, 0.96], pillars: [-0.05, -1.12],
+    doors: [1.00, -0.05, -1.04], grille: 0.24, headDrop: 0.11, rails: [-1.60, 0.20],
+  }, far);
+}
+// full-size body-on-frame SUV: 5.35 x 2.06 x 1.93 m on a 3.07 m wheelbase, an upright nose and a square tail
+export function bigSuvGeo(far) {
+  return carGeo({
+    kind: 3, cladding: true, zr: -2.675, zf: 2.675, w: 0.995, clear: 0.31, roofW: 0.84, cornerX: 0.12, flare: 0.035,
+    top: [[-2.675, 1.10], [-2.645, 1.36], [-2.51, 1.86], [-1.80, 1.925], [0.00, 1.93], [0.55, 1.895], [1.20, 1.36], [2.20, 1.335], [2.59, 1.31], [2.675, 1.24]],
+    belt: [[-2.675, 1.10], [-2.53, 1.33], [1.20, 1.325], [2.675, 1.24]],
+    wheels: [-1.35, 1.72], wr: 0.41, ww: 0.285, track: 0.87,
+    windshield: [0.59, 1.16], rearGlass: [-2.635, -2.53], sideGlass: [-2.44, 1.10], pillars: [0.05, -1.02, -1.86],
+    doors: [1.16, 0.05, -1.00], grille: 0.46, headDrop: 0.15, tailDrop: -0.16, rails: [-2.10, 0.30],
+  }, far);
+}
+// low-roof cargo van: 5.59 x 2.03 x 2.08 m on a 3.30 m wheelbase, a short sloping bonnet and slab sides without glass
+export function vanGeo(far) {
+  return carGeo({
+    kind: 4, cladding: true, zr: -2.795, zf: 2.795, w: 0.995, clear: 0.25, roofW: 0.90, cornerX: 0.14, flare: 0.02,
+    top: [[-2.795, 0.96], [-2.775, 1.30], [-2.70, 2.02], [-2.30, 2.08], [0.60, 2.08], [1.25, 2.03], [1.95, 1.22], [2.55, 1.07], [2.795, 0.93]],
+    belt: [[-2.795, 0.96], [-2.70, 1.26], [1.95, 1.20], [2.795, 0.93]],
+    wheels: [-1.52, 1.78], wr: 0.37, ww: 0.25, track: 0.86,
+    windshield: [1.29, 1.91], rearGlass: [-2.768, -2.712], sideGlass: [1.00, 1.86], pillars: [],
+    doors: [1.86, 0.98, -0.36], grille: 0.26, headDrop: 0.05, tailDrop: -0.30, beltAt: 1.4,
+  }, far);
+}
+// compact five-door hatchback: 4.28 x 1.79 x 1.46 m on a 2.64 m wheelbase
+export function hatchGeo(far) {
+  return carGeo({
+    kind: 5, zr: -2.14, zf: 2.14, w: 0.875, clear: 0.16, roofW: 0.64, cornerX: 0.24, flare: 0.022,
+    top: [[-2.14, 0.98], [-2.08, 1.16], [-1.72, 1.40], [-0.90, 1.455], [-0.20, 1.46], [0.30, 1.42], [1.00, 1.02], [1.75, 0.93], [2.05, 0.83], [2.14, 0.74]],
+    belt: [[-2.14, 0.98], [-1.80, 1.08], [1.02, 0.98], [2.14, 0.74]],
+    wheels: [-1.36, 1.28], wr: 0.32, ww: 0.22, track: 0.775,
+    windshield: [0.34, 0.96], rearGlass: [-2.05, -1.76], sideGlass: [-1.66, 0.92], pillars: [-0.12, -1.10],
+    doors: [0.96, -0.12, -1.06], grille: 0.14, headDrop: 0.09, tailDrop: 0.02,
   }, far);
 }

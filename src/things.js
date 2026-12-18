@@ -4,20 +4,24 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { G, CODE_VEH, CODE_PROP, GRP_WORLD, GRP_VEH, GRP_DEBRIS } from './ctx.js';
 import { rng, pointInPoly } from './util.js';
-import { city, onRoad, onRail, insideBuilding, nearIntersection, inContext } from './city.js';
+import { city, onRoad, onRail, insideBuilding, nearIntersection, inContext, inPark } from './city.js';
 import { makeVehicleMaterial, makeContactShadowMaterial, makeFoliageMaterial } from './materials.js';
 import { treeGeo } from './trees.js';
-import { sedanGeo, pickupGeo, suvGeo } from './cars.js';
+import { sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo } from './cars.js';
 
 const rnd = Math.random;
 const srgb = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
 // ------------------------------------------------------------------------------------------------
 // vehicles
 // ------------------------------------------------------------------------------------------------
+// collision boxes: saloon, crew-cab pickup, compact crossover, full-size SUV, cargo van, hatchback
 const VT = [
-  { hx: 0.92, hy: 0.70, hz: 2.28, cy: 0.72 },
-  { hx: 0.99, hy: 0.94, hz: 2.72, cy: 0.96 },
-  { hx: 0.94, hy: 0.85, hz: 2.30, cy: 0.87 },
+  { hx: 0.92, hy: 0.70, hz: 2.44, cy: 0.72 },
+  { hx: 1.01, hy: 0.96, hz: 2.94, cy: 0.98 },
+  { hx: 0.93, hy: 0.83, hz: 2.30, cy: 0.85 },
+  { hx: 1.03, hy: 0.95, hz: 2.67, cy: 0.97 },
+  { hx: 1.01, hy: 1.02, hz: 2.79, cy: 1.04 },
+  { hx: 0.89, hy: 0.71, hz: 2.14, cy: 0.73 },
 ];
 const PAINT = [[0.90, 0.90, 0.88], [0.86, 0.86, 0.84], [0.62, 0.64, 0.66], [0.50, 0.52, 0.54], [0.24, 0.25, 0.27], [0.05, 0.05, 0.06], [0.05, 0.05, 0.06], [0.50, 0.06, 0.06], [0.08, 0.17, 0.36], [0.30, 0.38, 0.46], [0.16, 0.22, 0.19], [0.56, 0.50, 0.42]];
 const list = [];
@@ -154,8 +158,9 @@ export function buildVehicles(scene, spawn) {
     if (list.length >= 240) break;
     if (!free(c[0], c[1])) continue;
     spots.push(c[0], c[1]);
-    const tr = R(), type = tr < 0.30 ? 1 : tr < 0.66 ? 2 : 0;
-    const v = { i: list.length, type, x: c[0], y: VT[type].cy, z: c[1], q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c[2]), dmg: 0, burn: 0, heat: 0, seed: R(), fuse: -1, exploded: false, after: 0, col: null, body: null, idx: 0, tint: PAINT[Math.floor(R() * PAINT.length)] };
+    // a Texas kerb: pickups first, then crossovers and saloons, a few big SUVs, work vans and small hatchbacks
+    const tr = R(), t2 = (tr * 977) % 1, type = tr < 0.30 ? (t2 < 0.12 ? 4 : 1) : tr < 0.66 ? (t2 < 0.30 ? 3 : 2) : (t2 < 0.28 ? 5 : 0);
+    const v = { i: list.length, type, x: c[0], y: VT[type].cy, z: c[1], q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c[2]), dmg: 0, burn: 0, heat: 0, seed: R(), fuse: -1, exploded: false, after: 0, col: null, body: null, idx: 0, tint: PAINT[Math.floor(R() * (type === 4 ? 3 : PAINT.length))] };
     list.push(v);
   }
   const mat = makeVehicleMaterial();
@@ -164,14 +169,14 @@ export function buildVehicles(scene, spawn) {
   under = new THREE.InstancedMesh(ug, makeContactShadowMaterial(), Math.max(list.length, 1));
   under.count = 0; under.frustumCulled = false; under.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(under);
-  [sedanGeo, pickupGeo, suvGeo].forEach((make, type) => {
+  [sedanGeo, pickupGeo, suvGeo, bigSuvGeo, vanGeo, hatchGeo].forEach((make, type) => {
     const n = Math.max(list.filter((v) => v.type === type).length, 1);
     meshes[type] = [false, true].map((far) => {
       const geo = make(far);
       geo.setAttribute('aDmg', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage));
       geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
       // the measurements the paint shader needs to place lamps, grille and door seams (same for every car of a model)
-      for (const k of ['A', 'B', 'C']) {
+      for (const k of ['A', 'B', 'C', 'D']) {
         const d = new Float32Array(n * 4);
         for (let q = 0; q < n; q++) d.set(geo.userData.dims[k], q * 4);
         geo.setAttribute('aDim' + k, new THREE.InstancedBufferAttribute(d, 4));
@@ -221,6 +226,16 @@ export const vehicles = {
       if (v.dmg > 0.42 && v.fuse < 0 && !v.exploded) v.fuse = 1.4 + rnd() * 3.2;
       vehAttr(v);
     }
+  },
+  // a machine-gun round: holes the bodywork and the glass, and enough of them set the tank alight
+  shoot(i, x, y, z, d, k) {
+    const v = list[i];
+    if (!v || v.exploded) return;
+    v.dmg = Math.min(1, v.dmg + 0.05 * k);
+    if (v.body && !v.body.isSleeping()) v.body.applyImpulseAtPoint({ x: d.x * 90, y: d.y * 90, z: d.z * 90 }, { x, y, z }, true);
+    if (y > v.y + 0.15 && G.fx && rnd() < 0.5) G.fx.glass(x, y, z, 0.5, 0.4, -d.x, -d.z, 0.35, 0.5, 0.55);
+    if (v.dmg > 0.42 && v.fuse < 0) v.fuse = 1.4 + rnd() * 3.2;
+    vehAttr(v);
   },
   update(dt) {
     for (const v of list) {
@@ -571,8 +586,11 @@ export function buildProps(scene) {
     const x = Math.cos(an) * rr, z = Math.sin(an) * rr;
     if (okSpot(x, z, 3) && !inContext(x, z, 3)) trees.push({ x, z });
   }
+  // park trees stand where the park was planted; a street tree that would crowd one gives way
+  const parkTrees = [];
+  for (const P of city.parks || []) for (const t of P.trees) parkTrees.push({ x: t[0], z: t[1], park: true });
   const tfilt = [];
-  for (const t of trees) { if (tfilt.some((o) => Math.hypot(o.x - t.x, o.z - t.z) < 5) || lamps.some((o) => Math.hypot(o.x - t.x, o.z - t.z) < 2.5)) continue; tfilt.push(t); }
+  for (const t of trees) { if (parkTrees.some((o) => Math.hypot(o.x - t.x, o.z - t.z) < 5) || inPark(t.x, t.z) || tfilt.some((o) => Math.hypot(o.x - t.x, o.z - t.z) < 5) || lamps.some((o) => Math.hypot(o.x - t.x, o.z - t.z) < 2.5)) continue; tfilt.push(t); }
 
   // small furniture along the downtown kerbs. Its own random stream, so adding to it never reshuffles the trees.
   const R2 = rng(4242), small = [[], [], [], []];   // hydrants, meters, bins, benches
@@ -613,6 +631,14 @@ export function buildProps(scene) {
         }
       }
     }
+  }
+
+  // the parks' own trees, lamps, benches and bins (added last, so nothing above is reshuffled by them)
+  for (const t of parkTrees) tfilt.push(t);
+  for (const P of city.parks || []) {
+    for (const l of P.lamps) lamps.push(l);
+    for (const o of P.benches) small[3].push(o);
+    for (const o of P.bins) small[2].push(o);
   }
 
   const mk = (geo, mat, n) => { const im = new THREE.InstancedMesh(geo, mat, Math.max(n, 1)); im.count = n; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; scene.add(im); return im; };
@@ -706,12 +732,21 @@ function dropStrand(si) {
 }
 
 let dynProps = 0;
+const SHOTS = [5, 6, 7, 3, 1, 1, 2];   // per prop kind: .50 rounds to bring it down
 const PREACH = [2.0, 1.8, 1.3, 1.3, 3.0, 4.0, 3.2];   // per prop kind: how many breach radii away a charge still uproots it
 const geysers = [];
 export const propsApi = {
   list: props,
   // Street furniture: the bang rattles all of it, but only what stands inside a few breach radii is torn off its
   // footing: light things (bins, meters, benches) from further out than cast-iron posts, trunks and hydrants.
+  // machine-gun rounds: a bin or a meter goes over at once, a post or a trunk takes a burst to cut through
+  shoot(i, x, y, z) {
+    const p = props[i];
+    if (!p || p.st === 2) return;
+    p.hits = (p.hits || 0) + 1;
+    if (p.st === 0 && p.hits < SHOTS[p.kind]) return;
+    propsApi.blast(p.x, y, p.z, 1.1, p.st === 0 ? 30 : 12, 0.3);
+  },
   blast(x, y, z, R, P, B) {
     if (!(B > 0)) B = R * 0.1;
     const Rr = R * 0.85, pk = Math.sqrt(P / 260);

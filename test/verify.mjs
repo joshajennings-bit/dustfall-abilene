@@ -163,6 +163,10 @@ if (RUN(1)) {
     __game.G.onWheel(1); __game.step(40); r.wheel1 = __game.W.cur;
     __game.G.onWheel(-1); __game.step(40); r.wheel0 = __game.W.cur;
     __game.G.onKey('Digit3'); __game.step(40); r.key3 = __game.W.cur;
+    __game.G.onKey('Digit5'); __game.step(40); r.key5 = __game.W.cur;
+    __game.G.onKey('Digit6'); __game.step(40); r.key6 = __game.W.cur;
+    __game.G.onWheel(1); __game.step(40); r.wrap = __game.W.cur;
+    __game.G.onKey('Digit4'); __game.step(40); r.key4 = __game.W.cur;
     __game.G.onKey('Digit1'); __game.step(40); r.key1 = __game.W.cur;
     __game.walkTo(-47.5, -300); __game.step(5);
     return r;
@@ -170,7 +174,7 @@ if (RUN(1)) {
   ok(moves.sprint > moved * 1.4, `Shift sprints (${moves.sprint.toFixed(1)} m in 1 s vs ${moved.toFixed(1)} m walking)`);
   ok(moves.jump > 0.8 && moves.landed, `Space jumps ${moves.jump.toFixed(2)} m and lands again`);
   ok(moves.strafe > 1.5, `strafing works (${moves.strafe.toFixed(1)} m)`);
-  ok(moves.wheel1 === 1 && moves.wheel0 === 0 && moves.key3 === 2 && moves.key1 === 0, `weapon switching via scroll wheel and keys 1-3 (${JSON.stringify(moves)})`);
+  ok(moves.wheel1 === 1 && moves.wheel0 === 0 && moves.key3 === 2 && moves.key4 === 3 && moves.key5 === 4 && moves.key6 === 5 && moves.wrap === 0 && moves.key1 === 0, `weapon switching via scroll wheel and keys 1-6 (${JSON.stringify(moves)})`);
 
   // (b2) the brick storefront row that is about to be demolished
   await page.evaluate(() => { __game.walkTo(-47.5, -196); __game.step(30); __game.lookAt(-29, 6, -195); __game.step(3); __game.render(); });
@@ -300,6 +304,91 @@ if (RUN(1)) {
   ok(veh.n > 40, `${veh.n} instanced vehicles parked`);
   ok(carState.dmg > 0.3 && carState.exploded, `rocketed car deforms, burns and explodes (${JSON.stringify(carState)}); ${veh.hit} vehicles damaged overall`);
   ok(carState.moved > 0.25 && carState.moved < 12, `the hit shoved the car ${carState.moved} m (shoved, not launched)`);
+  // ---- machine gun, bunker buster and fire mission, on a block nothing has touched yet ----
+  const nw = await page.evaluate(() => {
+    const g = __game, R = g.G.RAPIER, cam = g.G.camera, r = {};
+    const ray = (n) => { cam.updateMatrixWorld(); const e = cam.matrixWorld.elements; const h = g.G.world.castRay(new R.Ray(cam.position, { x: -e[8], y: -e[9], z: -e[10] }), n, true, undefined, g.GRP_RAY); return h ? { t: h.timeOfImpact, code: g.G.collMap.get(h.collider.handle) } : null; };
+    g.walkTo(-47.5, -90); g.step(20);
+    const T = g.buildings().filter((b) => b.x > g.player.pos.x && Math.abs(b.z + 90) < 6).sort((a, c) => a.x - c.x)[0];
+    r.i = T.i;
+    // a place to stand with nothing between the gun and the facade, and a few aim points on its wall panels
+    let sz = T.z; const spots = [];
+    scan: for (const dz of [0, 2, -2, 4, -4, 6, -6]) {
+      g.walkTo(-41, T.z + dz); g.step(8);
+      for (const dy of [0, 1.2, -1.2, 2.6]) for (const da of [0, 1.4, -1.4, 2.8, -2.8]) {
+        g.lookAt(-21, 6.2 + dy, T.z + dz + da); g.step(1);
+        const h = ray(40);
+        if (h && h.t > 8 && h.code >= 0 && h.code < 2000000 && g.seg(h.code).type === 0) { sz = T.z + dz; spots.push([-21, 6.2 + dy, T.z + dz + da]); r.facade = cam.position.x - cam.matrixWorld.elements[8] * h.t; if (spots.length >= 5) break scan; }
+      }
+      if (spots.length) break;
+    }
+    r.sz = sz; r.spots = spots;
+    return r;
+  });
+  const nwState = () => page.evaluate((i) => { const b = __game.buildings().find((b) => b.i === i), s = __game.info().stats; return { lost: b.lost, collapsing: b.collapsing, breaches: s.breaches | 0, glass: s.glass | 0 }; }, nw.i);
+  const h0 = await nwState();
+  await page.evaluate((a) => { __game.select(3); __game.step(40); __game.lookAt(a[0], a[1], a[2]); for (let i = 0; i < 4; i++) { __game.fire(); __game.step(6); } __game.step(20); }, nw.spots[0]);
+  const h1 = await nwState();
+  // keep the gun on one spot; a window opening gives nothing to cut, so move along the wall until it is on brick
+  let h2 = h1, rounds = 4, tried = 0;
+  for (const a of nw.spots) {
+    tried++;
+    rounds += await page.evaluate((a) => { const g = __game, b0 = g.info().stats.breaches | 0; g.lookAt(a[0], a[1], a[2]); let n = 0; for (; n < 16 && (g.info().stats.breaches | 0) === b0; n++) { g.fire(); g.step(6); } g.step(30); g.render(); return n; }, a);
+    h2 = await nwState();
+    if (h2.breaches > h1.breaches) break;
+  }
+  await shot(page, 'i1_machine_gun_wall');
+  ok(nw.spots.length > 0 && h1.breaches === h0.breaches && h1.lost - h0.lost <= 2, `a short .50 burst only chips the brickwork (${h1.breaches - h0.breaches} holes, ${h1.lost - h0.lost} segments, ${h1.glass - h0.glass} panes)`);
+  ok(h2.breaches > h1.breaches && h2.lost - h0.lost < 10 && !h2.collapsing, `a long burst on one spot saws a hole through the wall (${h2.breaches - h1.breaches} breach after ${rounds} rounds at ${tried} aim point(s), ${h2.lost - h0.lost} whole segments lost)`);
+  // machine gun on a parked car
+  const mgCar = await page.evaluate(() => {
+    const g = __game, L = g.G.vehicles.list; let ci = -1, bd = 1e9;
+    for (let i = 0; i < L.length; i++) { const v = L[i], d = Math.hypot(v.x + 38.5, v.z + 60); if (!v.exploded && v.dmg === 0 && Math.abs(v.x + 38.5) < 9 && d < bd) { bd = d; ci = i; } }
+    const v = L[ci]; g.walkTo(-38.5, v.z + 8); g.step(20); g.lookAt(v.x, v.y, v.z); g.step(2);
+    for (let i = 0; i < 4; i++) { g.fire(); g.step(6); }
+    const few = v.dmg, fuseFew = v.fuse;
+    for (let i = 0; i < 10; i++) { g.fire(); g.step(6); }
+    g.render();
+    return { i: ci, few: +few.toFixed(2), fuseFew, dmg: +v.dmg.toFixed(2), fuse: +v.fuse.toFixed(1) };
+  });
+  await shot(page, 'i2_machine_gun_car');
+  let mgBoom = false;
+  for (let k = 0; k < 40 && !mgBoom; k++) { await run(15); mgBoom = await page.evaluate((i) => __game.G.vehicles.list[i].exploded, mgCar.i); }
+  ok(mgCar.few > 0.05 && mgCar.few < 0.42 && mgCar.fuseFew < 0 && mgCar.dmg > 0.42 && mgBoom, `a few rounds only hole a car, a long burst sets it alight and it blows (${JSON.stringify(mgCar)})`);
+  // bunker buster: holes the wall, bursts inside
+  const bb0 = await nwState();
+  const bb = await page.evaluate((n) => {
+    const g = __game, orig = g.G.explode, bangs = [];
+    g.G.explode = (x, y, z, R, P, o) => { bangs.push([+x.toFixed(1), +y.toFixed(1), +z.toFixed(1), R]); return orig(x, y, z, R, P, o); };
+    g.__bangs = bangs;
+    g.walkTo(-41, n.sz); g.step(20); g.select(4); g.step(40); g.lookAt(-21, 8.2, n.sz + 5); g.step(2); g.fire(); g.step(20); g.render();
+    return bangs.slice();
+  }, nw);
+  await shot(page, 'i3_bunker_buster_inside');
+  maxDyn = Math.max(maxDyn, await run(70));
+  const bb1 = await nwState();
+  const burst = (await page.evaluate(() => __game.__bangs.slice())).find((b) => b[3] === 12);
+  ok(burst && burst[0] - nw.facade > 1.2 && bb1.lost > bb0.lost && !bb1.collapsing, `bunker buster went through the wall and burst ${burst ? (burst[0] - nw.facade).toFixed(1) : '?'} m inside (${bb1.lost - bb0.lost} segments, ${bb1.glass - bb0.glass} panes blown out)`);
+  // fire mission: mark the top of the facade, four shells arrive after a delay
+  const fm = await page.evaluate((n) => {
+    const g = __game; g.__bangs.length = 0;
+    g.walkTo(-47, n.sz + 3); g.step(20); g.select(5); g.step(40); g.lookAt(-21, 11, n.sz - 4); g.step(2); g.fire();
+    const r = { missions: g.W.missions.length, early: 0 };
+    g.step(150); r.early = g.__bangs.filter((b) => b[3] === 15).length;
+    return r;
+  }, nw);
+  let fmDyn = 0;
+  for (let k = 0; k < 6; k++) { fmDyn = Math.max(fmDyn, await run(15)); if ((await page.evaluate(() => __game.__bangs.filter((b) => b[3] === 15).length)) >= 2) break; }
+  await page.evaluate(() => { __game.step(4); __game.render(); });
+  await shot(page, 'i4_fire_mission');
+  fmDyn = Math.max(fmDyn, await run(330));
+  maxDyn = Math.max(maxDyn, fmDyn);
+  const fm1 = await nwState();
+  const shells = await page.evaluate(() => ({ n: __game.__bangs.filter((b) => b[3] === 15).length, left: __game.W.shells.length + __game.W.missions.length, ms: __game.simMs(30) }));
+  await page.evaluate(() => { __game.render(); });
+  await shot(page, 'i5_after_fire_mission');
+  ok(fm.missions === 1 && fm.early === 0 && shells.n === 4 && shells.left === 0, `fire mission: nothing lands for the first 2.5 s, then ${shells.n} shells, and the mission ends`);
+  ok(fm1.lost - bb1.lost > 15, `the shelling tore ${fm1.lost - bb1.lost} more segments out of the block (${fm1.breaches - bb1.breaches} wall breaches; peak ${fmDyn} live bodies, tick ${shells.ms.toFixed(2)} ms afterwards)`);
   ok(maxDyn <= 800, `active dynamic fragments stayed within the 800 cap (peak ${maxDyn})`);
   // simulation cost (CPU side only; SwiftShader render time is not representative of a GPU)
   await page.evaluate(() => { __game.walkTo(190, 150); __game.step(400); });

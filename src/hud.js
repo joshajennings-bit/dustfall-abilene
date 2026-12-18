@@ -2,7 +2,7 @@
 import { G } from './ctx.js';
 import { WEAPONS, W } from './weapons.js';
 import { player } from './player.js';
-import { nearestRoad } from './city.js';
+import { nearestRoad, inPark } from './city.js';
 import { MAX_DYN, counts } from './segs.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,13 +41,16 @@ export function updateHUD(dt, rawDt) {
   el.destroyed.textContent = G.stats.segsDestroyed.toLocaleString('en-US');
   el.collapsed.textContent = G.stats.collapsed;
   const r = nearestRoad(player.pos.x, player.pos.z, true);
-  el.street.textContent = r && r.d < 40 && r.s.name ? r.s.name.toUpperCase() : 'DOWNTOWN ABILENE';
+  const pk = inPark(player.pos.x, player.pos.z);
+  el.street.textContent = pk && pk.name ? pk.name.toUpperCase() : r && r.d < 40 && r.s.name ? r.s.name.toUpperCase() : 'DOWNTOWN ABILENE';
   let hdg = ((-player.yaw * 180) / Math.PI) % 360;
   if (hdg < 0) hdg += 360;
   el.compass.textContent = CARD[Math.round(hdg / 45) % 8] + ' ' + String(Math.round(hdg)).padStart(3, '0') + '\u00b0';
   el.wname.textContent = w.name;
-  el.whint.textContent = W.cur === 2 ? `CHARGES SET ${W.charges.length}/12 \u00b7 LMB THROW \u00b7 RMB DETONATE` : W.cur === 1 ? 'HOLD LMB \u00b7 1.25 s FUSE' : 'LMB FIRE';
-  el.reticle.className = 'r' + W.cur;
+  el.whint.textContent = W.cur === 2 ? `CHARGES SET ${W.charges.length}/12 \u00b7 LMB THROW \u00b7 RMB DETONATE` : W.cur === 1 ? 'HOLD LMB \u00b7 1.25 s FUSE'
+    : W.cur === 3 ? 'HOLD LMB \u00b7 KEEP IT ON ONE SPOT TO CUT THROUGH' : W.cur === 4 ? 'LMB FIRE \u00b7 BURSTS INSIDE THE BUILDING'
+    : W.cur === 5 ? (W.missions.length ? 'SHOT, OVER \u00b7 ROUNDS IN THE AIR' : W.cd > 0 ? `BATTERY RELOADING ${Math.ceil(W.cd)} s` : 'LMB MARK TARGET \u00b7 4 SHELLS \u00b7 STAND WELL BACK') : 'LMB FIRE';
+  el.reticle.className = 'r' + [0, 1, 2, 3, 0, 5][W.cur];
   el.mode.textContent = player.fly ? 'FREE-FLY CAMERA' : '';
   const s = el.slots.children;
   for (let i = 0; i < s.length; i++) s[i].classList.toggle('on', i === W.cur);

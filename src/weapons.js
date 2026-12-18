@@ -1,18 +1,26 @@
-// Weapons: rocket launcher, automatic grenade launcher, remote satchel charges; procedural viewmodels.
+// Weapons: rocket launcher, automatic grenade launcher, remote satchel charges, heavy machine gun, bunker-buster
+// rocket and an artillery fire mission; procedural viewmodels.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { G, GRP_RAY, GRP_GREN, CODE_VEH, CODE_PROP } from './ctx.js';
 import { qRot, clamp } from './util.js';
 import { player, input } from './player.js';
-import { segPose, inBreach, segRoot } from './segs.js';
+import { segPose, inBreach, segRoot, segKind } from './segs.js';
 import { SUN_DIR } from './materials.js';
 
 export const WEAPONS = [
   { name: 'HEAVY ROCKET LAUNCHER', short: 'RPG', cd: 0.85, R: 10.5, P: 265, B: 1.05 },
   { name: 'AUTO GRENADE LAUNCHER', short: 'MGL', cd: 0.2, R: 6.5, P: 170, B: 0.5 },
   { name: 'REMOTE SATCHEL CHARGE', short: 'C4', cd: 0.42, R: 9, P: 430, B: 2.3 },
+  // .50 calibre: no blast to speak of. It chips masonry, goes through brick, glass and cars, and saws its way
+  // through a wall only with a long burst on one spot.
+  { name: '.50 HEAVY MACHINE GUN', short: 'HMG', cd: 0.105, R: 0.35, P: 40, B: 0.14 },
+  // tandem warhead: a small charge holes the outer wall, the main charge goes off a few metres inside
+  { name: 'BUNKER-BUSTER ROCKET', short: 'BKR', cd: 1.7, R: 12, P: 380, B: 1.5 },
+  // four 155 mm shells on the marked spot, from above
+  { name: 'ARTILLERY FIRE MISSION', short: 'ARTY', cd: 11, R: 15, P: 520, B: 2.6 },
 ];
-export const W = { cur: 0, next: -1, sw: 0, cd: 0, recoil: 0, charges: [], rockets: [], grenades: [], shots: 0, swayX: 0, swayY: 0, flash: 0, drum: 0, press: 0 };
+export const W = { cur: 0, next: -1, sw: 0, cd: 0, recoil: 0, charges: [], rockets: [], grenades: [], bullets: [], shells: [], missions: [], shots: 0, swayX: 0, swayY: 0, flash: 0, drum: 0, press: 0, cds: [0, 0, 0, 0, 0, 0] };
 
 let vmScene, vmCam, vmGroups = [], vmLight, flashMesh, ledMat;
 const mats = {};
@@ -201,7 +209,85 @@ function buildViewmodels() {
   c4.userData.base = new THREE.Vector3(0.24, -0.19, -0.48);
   c4.userData.muzzle = new THREE.Vector3(0, 0, -0.1);
 
-  vmGroups = [rl, gl, c4];
+  // ---- 4: .50 heavy machine gun, carried at the hip ----
+  const mg = new THREE.Group();
+  M(mg, rbox(0.085, 0.105, 0.46, 0.012), mats.black, 0, 0, 0.02);                                                                     // receiver
+  M(mg, rbox(0.07, 0.02, 0.36, 0.006), mats.steel, 0, 0.062, 0.0);                                                                    // top cover
+  M(mg, cyl(0.034, 0.034, 0.30, 18), mats.black, 0, 0.005, -0.36, H);                                                                 // barrel support
+  for (let k = 0; k < 4; k++) for (let j = 0; j < 6; j++) { const a = (j / 6) * Math.PI * 2; M(mg, cyl(0.0085, 0.0085, 0.012, 8), mats.rubber, Math.cos(a) * 0.031, 0.005 + Math.sin(a) * 0.031, -0.26 - k * 0.06, H * (Math.abs(Math.cos(a)) > 0.5 ? 0 : 1), 0, a); }
+  M(mg, cyl(0.019, 0.021, 0.62, 16), mats.steel, 0, 0.005, -0.78, H);                                                                 // barrel
+  M(mg, turned([[0.019, 0.0], [0.03, 0.01], [0.03, 0.07], [0.022, 0.08], [0.012, 0.08]], 16), mats.black, 0, 0.005, -1.09);           // muzzle brake
+  M(mg, rbox(0.012, 0.03, 0.2, 0.004), mats.black, 0, 0.09, -0.34);                                                                   // carry handle
+  M(mg, cyl(0.011, 0.011, 0.06, 8), mats.black, 0, 0.065, -0.26); M(mg, cyl(0.011, 0.011, 0.06, 8), mats.black, 0, 0.065, -0.42);
+  // ammunition box on the left, the belt running up into the feed tray
+  M(mg, rbox(0.11, 0.15, 0.2, 0.008), mats.oliveD, -0.105, -0.07, 0.0);
+  M(mg, rbox(0.114, 0.012, 0.204, 0.004), mats.olive, -0.105, 0.008, 0.0);
+  const belt = new THREE.Group(); mg.add(belt); belt.position.set(-0.062, 0.03, 0.0);
+  for (let k = 0; k < 5; k++) {
+    M(belt, cyl(0.0085, 0.0085, 0.062, 8), mats.brass, -k * 0.019 + 0.02, 0.012 - k * k * 0.0035, 0, H);
+    M(belt, new THREE.ConeGeometry(0.0085, 0.03, 8), mats.steel, -k * 0.019 + 0.02, 0.012 - k * k * 0.0035, -0.046, -H);
+  }
+  mg.userData.belt = belt;
+  M(mg, rbox(0.03, 0.036, 0.05, 0.006), mats.steel, 0.058, 0.0, 0.07);                                                                // charging handle
+  M(mg, rbox(0.036, 0.12, 0.05, 0.012), mats.black, 0, -0.105, 0.2, 0.28);                                                            // pistol grip
+  M(mg, new THREE.TorusGeometry(0.03, 0.0042, 6, 16, Math.PI), mats.steel, 0, -0.058, 0.135, Math.PI, H, 0);
+  M(mg, rbox(0.05, 0.075, 0.2, 0.012), mats.black, 0, -0.03, 0.34);                                                                   // butt
+  M(mg, rbox(0.058, 0.12, 0.03, 0.01), mats.rubber, 0, -0.02, 0.45);
+  M(mg, rbox(0.034, 0.11, 0.045, 0.012), mats.black, 0, -0.085, -0.3, -0.12);                                                         // fore grip
+  hand(mg, 0.004, -0.118, 0.216, -1, [0.07, -0.2, 0.34], 0.24);
+  hand(mg, 0, -0.1, -0.294, 1, [-0.24, -0.2, 0.2], -0.12);
+  mg.userData.base = new THREE.Vector3(0.26, -0.25, -0.6);
+  mg.userData.muzzle = new THREE.Vector3(0, 0.005, -1.2);
+
+  // ---- 5: bunker-buster launcher: a heavier tube with a long steel-nosed round ----
+  const bb = new THREE.Group();
+  M(bb, cyl(0.066, 0.066, 1.08, 28), mats.tan, 0, 0, 0.02, H);
+  M(bb, turned([[0.066, 0.5], [0.074, 0.52], [0.078, 0.56], [0.078, 0.60], [0.07, 0.615], [0.06, 0.615]]), mats.black);
+  M(bb, turned([[0.066, -0.5], [0.072, -0.52], [0.108, -0.66], [0.112, -0.68], [0.106, -0.686], [0.062, -0.53]]), mats.black);
+  for (const f of [-0.3, -0.05, 0.3]) M(bb, cyl(0.0695, 0.0695, 0.03, 28), mats.black, 0, 0, -f, H);
+  M(bb, rbox(0.03, 0.02, 0.5, 0.005), mats.black, 0, 0.074, -0.05);                                                                   // rail
+  const head2 = new THREE.Group(); bb.add(head2); head2.position.set(0, 0, -0.63);
+  M(head2, turned([[0.05, -0.1], [0.058, -0.08], [0.058, 0.10], [0.05, 0.13], [0.05, 0.24], [0.04, 0.30], [0.018, 0.36], [0.0, 0.37]], 24), mats.steel);
+  M(head2, cyl(0.0586, 0.0586, 0.03, 24), new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.5 }), 0, 0, -0.02, H);
+  M(head2, cyl(0.0586, 0.0586, 0.012, 24), mats.black, 0, 0, 0.05, H);
+  bb.userData.head = head2;
+  M(bb, rbox(0.036, 0.135, 0.052, 0.012), mats.black, 0, -0.128, -0.02, 0.25);
+  M(bb, new THREE.TorusGeometry(0.03, 0.0042, 6, 16, Math.PI), mats.steel, 0, -0.068, -0.082, Math.PI, H, 0);
+  M(bb, rbox(0.034, 0.118, 0.048, 0.012), mats.black, 0, -0.118, -0.27, -0.1);
+  // squat reflex sight on the rail
+  M(bb, rbox(0.04, 0.05, 0.075, 0.006), mats.black, 0, 0.11, -0.1);
+  M(bb, new THREE.PlaneGeometry(0.028, 0.032), new THREE.MeshStandardMaterial({ color: 0x9fd8c4, roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.3, side: THREE.DoubleSide }), 0, 0.112, -0.139);
+  hand(bb, 0.004, -0.138, 0.004, -1, [0.07, -0.19, 0.34], 0.2);
+  hand(bb, 0, -0.132, -0.262, 1, [-0.24, -0.2, 0.2], -0.1);
+  bb.userData.base = new THREE.Vector3(0.34, -0.28, -0.9);
+  bb.userData.muzzle = new THREE.Vector3(0, 0, -0.74);
+
+  // ---- 6: target designator for the fire mission, and the radio handset that calls it in ----
+  const td = new THREE.Group();
+  const unit = new THREE.Group(); td.add(unit); unit.rotation.set(0.05, 0.12, 0);
+  M(unit, rbox(0.17, 0.085, 0.2, 0.014), mats.oliveD, 0, 0, 0);
+  for (const sx of [-0.045, 0.045]) {
+    M(unit, cyl(0.03, 0.03, 0.06, 18), mats.black, sx, 0.0, -0.12, H);
+    M(unit, new THREE.CircleGeometry(0.026, 18), mats.lens, sx, 0.0, -0.151);
+    M(unit, cyl(0.02, 0.024, 0.03, 14), mats.rubber, sx, 0.0, 0.112, H);
+  }
+  M(unit, cyl(0.012, 0.012, 0.04, 12), mats.black, 0, 0.03, -0.1, H);
+  M(unit, new THREE.SphereGeometry(0.007, 8, 6), ledMat, 0.06, 0.046, 0.06);
+  M(unit, rbox(0.05, 0.012, 0.03, 0.003), mats.steel, -0.03, 0.045, 0.05);
+  M(unit, cyl(0.004, 0.004, 0.16, 6), mats.steel, 0.07, 0.12, 0.08);
+  hand(unit, 0.07, -0.07, 0.02, -1, [0.09, -0.3, 0.26], 0.1);
+  const radio = new THREE.Group(); td.add(radio); radio.position.set(-0.42, -0.02, 0.05); radio.rotation.set(-0.3, -0.4, 0.15);
+  M(radio, rbox(0.055, 0.15, 0.04, 0.012), mats.black, 0, 0, 0);
+  M(radio, rbox(0.04, 0.03, 0.006, 0.002), mats.steel, 0, 0.04, 0.021);
+  M(radio, rbox(0.014, 0.04, 0.008, 0.003), mats.red, -0.03, 0.01, 0.0);
+  between(radio, [0.01, -0.07, 0], [0.06, -0.2, 0.1], 0.004, 0.004, mats.rubber, 6);
+  hand(radio, 0, -0.03, -0.004, 1, [-0.03, -0.3, 0.18]);
+  td.userData.radio = radio;
+  unit.scale.setScalar(0.8);
+  td.userData.base = new THREE.Vector3(0.2, -0.2, -0.56);
+  td.userData.muzzle = new THREE.Vector3(0, 0, -0.2);
+
+  vmGroups = [rl, gl, c4, mg, bb, td];
   for (const g of vmGroups) { g.visible = false; vmScene.add(g); }
   // muzzle flash sprite
   const cv = document.createElement('canvas'); cv.width = cv.height = 128;
@@ -217,7 +303,7 @@ function buildViewmodels() {
 }
 
 // ---- world-space projectile meshes -------------------------------------------------------------
-let rocketPool = [], grenPool = [], chargePool = [];
+let rocketPool = [], grenPool = [], chargePool = [], busterPool = [], tracerPool = [], shellPool = [], flareMesh = null;
 function buildProjectiles(scene) {
   const rm = new THREE.MeshStandardMaterial({ color: 0x4d5433, roughness: 0.6 });
   const rk = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, roughness: 0.5, metalness: 0.4 });
@@ -230,6 +316,24 @@ function buildProjectiles(scene) {
     M(g, new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 3.5, 1.2) }), 0, 0, 0.42);
     g.visible = false; scene.add(g); rocketPool.push(g);
   }
+  // bunker busters: a longer round with a steel nose
+  const sm = new THREE.MeshStandardMaterial({ color: 0x7a7e84, roughness: 0.35, metalness: 0.85 });
+  for (let i = 0; i < 3; i++) {
+    const g = new THREE.Group();
+    M(g, cyl(0.055, 0.055, 0.62, 10), rk, 0, 0, 0.12, H);
+    M(g, new THREE.ConeGeometry(0.058, 0.34, 10), sm, 0, 0, -0.36, -H);
+    for (let k = 0; k < 4; k++) M(g, box(0.004, 0.14, 0.14), rk, 0, 0, 0.4, 0, 0, (k / 4) * Math.PI);
+    M(g, new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 3.5, 1.2) }), 0, 0, 0.5);
+    g.visible = false; scene.add(g); busterPool.push(g);
+  }
+  // tracers: every round shows as a short bright streak
+  const tg = new THREE.BoxGeometry(0.035, 0.035, 2.6), tm = new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 3.4, 0.9) });
+  for (let i = 0; i < 14; i++) { const m = new THREE.Mesh(tg, tm); m.visible = false; m.frustumCulled = false; scene.add(m); tracerPool.push(m); }
+  // artillery shells, and the flare that marks the target
+  const shg = new THREE.CapsuleGeometry(0.08, 0.5, 4, 8); shg.rotateX(H);
+  for (let i = 0; i < 5; i++) { const m = new THREE.Mesh(shg, rk); m.visible = false; m.frustumCulled = false; scene.add(m); shellPool.push(m); }
+  flareMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(8, 0.6, 0.3) }));
+  flareMesh.visible = false; scene.add(flareMesh);
   const gg = new THREE.CapsuleGeometry(0.05, 0.08, 4, 8);
   for (let i = 0; i < 28; i++) { const m = new THREE.Mesh(gg, gm); m.visible = false; m.castShadow = true; scene.add(m); grenPool.push(m); }
   const cm = new THREE.MeshStandardMaterial({ color: 0xa08a5e, roughness: 0.85 }), cs = new THREE.MeshStandardMaterial({ color: 0x343a25, roughness: 0.8 });
@@ -314,33 +418,111 @@ function detonate() {
   for (const c of cs) { c.mesh.visible = false; G.explode(c.p.x, c.p.y, c.p.z, wp.R, wp.P, { c4: true, B: wp.B }); }
 }
 
+function fireBullet() {
+  aim(0.013);
+  const mesh = tracerPool.find((m) => !m.visible) || null;
+  if (mesh) { mesh.visible = true; mesh.position.copy(muz); mesh.lookAt(tmp.copy(muz).add(dir)); }
+  W.bullets.push({ p: muz.clone(), d: dir.clone(), left: 260, mesh, pen: 1, skip: -1 });
+  G.fx.muzzle(muz.x, muz.y, muz.z, dir.x, dir.y, dir.z, false);
+  G.audio.mg();
+  W.recoil = Math.min(1, W.recoil + 0.34); W.flash = 0.04; W.drum += 1; G.shake = Math.min(0.5, G.shake + 0.06);
+}
+function fireBuster() {
+  aim(0);
+  const mesh = busterPool.find((m) => !m.visible);
+  if (!mesh) return;
+  mesh.visible = true;
+  W.rockets.push({ p: muz.clone(), d: dir.clone(), life: 6, mesh, acc: 0, buster: true, fuse: -1, skip: -1 });
+  mesh.position.copy(muz); mesh.lookAt(tmp.copy(muz).add(dir)); mesh.rotateY(Math.PI);
+  G.fx.muzzle(muz.x, muz.y, muz.z, dir.x, dir.y, dir.z, true);
+  G.audio.rocket();
+  W.recoil = 1; W.flash = 0.08; G.shake += 0.45;
+}
+// Mark a spot; a few seconds later four shells come in over the player's shoulder, steeply, and land round it.
+function callFire() {
+  const cam = G.camera, R = G.RAPIER;
+  cam.updateMatrixWorld();
+  const e = cam.matrixWorld.elements;
+  fwd.set(-e[8], -e[9], -e[10]);
+  for (let t = 20; t < 320; t += 22) G.activate(cam.position.x + fwd.x * t, cam.position.z + fwd.z * t, 16, true);
+  const hit = G.world.castRay(new R.Ray(cam.position, fwd), 320, true, undefined, GRP_RAY);
+  if (!hit || hit.timeOfImpact < 12) { G.audio.beep(300, 0.12, 0.06); return false; }   // nothing marked, or far too close
+  const T = new THREE.Vector3().copy(cam.position).addScaledVector(fwd, hit.timeOfImpact - 0.15);
+  let hx = -fwd.x, hz = -fwd.z; const hl = Math.hypot(hx, hz) || 1; hx /= hl; hz /= hl;
+  W.missions.push({ T, hx, hz, t: 0, next: 3.2, left: 4, smoke: 0 });
+  flareMesh.visible = true; flareMesh.position.copy(T);
+  G.audio.beep(1250, 0.09, 0.09); G.audio.beep(1650, 0.16, 0.07);
+  W.press = 1;
+  return true;
+}
+
+// ---- what a .50 round does where it lands --------------------------------------------------------
+const chew = new Map();   // wall panel -> { n, x, y, z, t }: rounds landed close together lately
+function bulletHit(b, hit, code) {
+  const x = b.p.x + b.d.x * hit.timeOfImpact, y = b.p.y + b.d.y * hit.timeOfImpact, z = b.p.z + b.d.z * hit.timeOfImpact;
+  const w = WEAPONS[3], weak = b.pen ? 1 : 0.6;
+  let through = false;
+  if (code !== undefined && code >= CODE_PROP) { G.props.shoot(code - CODE_PROP, x, y, z); G.fx.pebbles(x, y, z, 3, 4, [2.2, 1.6, 0.8]); }
+  else if (code !== undefined && code >= CODE_VEH) {
+    G.vehicles.shoot(code - CODE_VEH, x, y, z, b.d, weak);
+    G.fx.pebbles(x, y, z, 4, 5, [2.6, 1.9, 0.9]);
+    through = true;
+  } else {
+    // masonry, the ground, rubble
+    const wall = code !== undefined && code >= 0 && segKind(code) === 0;
+    let B = w.B * weak, R = w.R;
+    if (wall) {
+      const root = segRoot(code);
+      let c = chew.get(root);
+      if (!c || G.time - c.t > 2.5 || Math.hypot(x - c.x, y - c.y, z - c.z) > 0.9) { c = { n: 0, x, y, z, t: G.time }; chew.set(root, c); if (chew.size > 60) chew.delete(chew.keys().next().value); }
+      c.n++; c.t = G.time; c.x += (x - c.x) / c.n; c.y += (y - c.y) / c.n; c.z += (z - c.z) / c.n;
+      // enough rounds in one place and the brickwork gives: a ragged hole a man could put his shoulders through
+      const had = G.stats.breaches | 0;
+      if (c.n >= 7) { B = 0.5; R = 1.0; G.fx.dust(x, y, z, 1.6, 1); }
+      G.hit(x - b.d.x * 0.05, y - b.d.y * 0.05, z - b.d.z * 0.05, R, w.P, B);
+      // if the brickwork held (the rounds were landing on a sill, or on the rim of a hole), a couple more will do it
+      if (c.n >= 7) { if ((G.stats.breaches | 0) > had) chew.delete(root); else c.n = 5; }
+      through = true;
+    } else G.hit(x - b.d.x * 0.05, y - b.d.y * 0.05, z - b.d.z * 0.05, R, w.P, B);
+    G.fx.dust(x, y, z, 0.5 + rnd() * 0.4, 0.9);
+    if (rnd() < 0.6) G.fx.pebbles(x, y, z, 2 + ((rnd() * 3) | 0), 4, [0.55, 0.48, 0.4]);
+    G.audio.ricochet(x, y, z);
+  }
+  return through;
+}
+
 export function selectWeapon(i) {
-  if (i < 0 || i > 2 || i === (W.next >= 0 ? W.next : W.cur)) return;
+  if (i < 0 || i >= WEAPONS.length || i === (W.next >= 0 ? W.next : W.cur)) return;
   if (i === W.cur) { W.next = -1; W.sw = 2 - W.sw; } // changed their mind mid-swap: raise the current weapon again
   else { W.next = i; W.sw = W.sw >= 1 ? 2 - W.sw : Math.max(W.sw, 0.0001); }
   G.audio.click();
 }
 export function fireOnce() {
-  if (W.cur === 0) fireRocket(); else if (W.cur === 1) fireGrenade(); else throwCharge();
+  let ok = true;
+  if (W.cur === 0) fireRocket(); else if (W.cur === 1) fireGrenade(); else if (W.cur === 2) throwCharge();
+  else if (W.cur === 3) fireBullet(); else if (W.cur === 4) fireBuster(); else ok = callFire();
   W.shots++;
+  return ok;
 }
 export function altOnce() { if (W.cur === 2) detonate(); }
 
 const cp = [0, 0, 0], cq = [0, 0, 0, 1], cv3 = [0, 0, 0];
 export function updateWeapons(dt) {
   const R = G.RAPIER, world = G.world;
-  W.cd -= dt;
+  // each weapon keeps its own reload clock, so swapping away from a spent launcher does not reload it
+  for (let i = 0; i < W.cds.length; i++) W.cds[i] -= dt;
   if (W.sw > 0) {
     W.sw += dt / 0.17;
     if (W.sw >= 1 && W.next >= 0) { vmGroups[W.cur].visible = false; W.cur = W.next; W.next = -1; vmGroups[W.cur].visible = true; }
     if (W.sw >= 2) W.sw = 0;
   } else if (input.locked || G.testFire) {
     const w = WEAPONS[W.cur];
-    if (W.cur === 2) {
-      if (input.firePressed && W.cd <= 0) { fireOnce(); W.cd = w.cd; }
-      if (input.altPressed) detonate();
-    } else if (input.fire && W.cd <= 0) { fireOnce(); W.cd = w.cd; }
+    if (W.cur === 2 || W.cur === 5) {
+      if (input.firePressed && W.cds[W.cur] <= 0) { if (fireOnce()) W.cds[W.cur] = w.cd; }
+      if (input.altPressed && W.cur === 2) detonate();
+    } else if (input.fire && W.cds[W.cur] <= 0) { fireOnce(); W.cds[W.cur] = w.cd; }
   }
+  W.cd = W.cds[W.cur];
   input.firePressed = input.altPressed = false;
 
   // rockets: swept ray per frame
@@ -352,17 +534,95 @@ export function updateWeapons(dt) {
     // a rocket flies on through a hole already blown in a wall
     if (hit && inBreach(G.collMap.get(hit.collider.handle), r.p.x + r.d.x * hit.timeOfImpact, r.p.y + r.d.y * hit.timeOfImpact, r.p.z + r.d.z * hit.timeOfImpact)) hit = null;
     r.life -= dt;
-    if (hit || r.life <= 0 || r.p.y < 0.05) {
+    if (r.buster && hit) {
+      const code = G.collMap.get(hit.collider.handle);
+      const k = code !== undefined && code >= 0 && code < CODE_VEH ? segKind(code) : -1;
+      if (r.fuse >= 0) { if (k >= 0) hit = null; }        // the fuse is running: it goes through partitions and floors until it bursts
+      else if (k === 0 || k === 2) {
+        // wall or roof: the precursor charge knocks a hole in it and the main charge carries on inside on a short fuse
+        const hx = r.p.x + r.d.x * hit.timeOfImpact, hy = r.p.y + r.d.y * hit.timeOfImpact, hz = r.p.z + r.d.z * hit.timeOfImpact;
+        G.hit(hx, hy, hz, 4, 120, 0.62);
+        G.fx.dust(hx, hy, hz, 2.2, 1); G.fx.pebbles(hx, hy, hz, 8, 6, [0.6, 0.5, 0.42]);
+        G.audio.explosion(hx, hy, hz, 0.45);
+        r.fuse = 3.6 + step; hit = null;
+      }
+    }
+    if (r.fuse >= 0) r.fuse -= step;
+    if (hit || r.life <= 0 || r.p.y < 0.05 || (r.buster && r.fuse >= 0 && r.fuse <= step)) {
       const t = hit ? Math.max(hit.timeOfImpact - 0.2, 0) : 0;
       r.p.addScaledVector(r.d, t);
       r.mesh.visible = false; W.rockets.splice(i, 1);
-      G.explode(r.p.x, Math.max(r.p.y, 0.3), r.p.z, WEAPONS[0].R, WEAPONS[0].P, { B: WEAPONS[0].B });
+      const w = WEAPONS[r.buster ? 4 : 0];
+      G.explode(r.p.x, Math.max(r.p.y, 0.3), r.p.z, w.R, w.P, { B: w.B });
       continue;
     }
     r.acc += step;
     while (r.acc > 0.7) { r.acc -= 0.7; G.fx.trail(r.p.x - r.d.x * r.acc, r.p.y - r.d.y * r.acc, r.p.z - r.d.z * r.acc); }
     r.p.addScaledVector(r.d, step);
     r.mesh.position.copy(r.p);
+  }
+  // machine-gun rounds: fast swept rays; a round that meets a wall, a pane or a car goes on through it once
+  for (let i = W.bullets.length - 1; i >= 0; i--) {
+    const b = W.bullets[i];
+    let step = Math.min(430 * dt, b.left), done = false;
+    G.activate(b.p.x + b.d.x * (step + 8), b.p.z + b.d.z * (step + 8), 14, true);
+    for (let guard = 0; guard < 3 && step > 0.01; guard++) {
+      const hit = world.castRay(new R.Ray(b.p, b.d), step, true, undefined, GRP_RAY);
+      if (!hit) break;
+      const code = G.collMap.get(hit.collider.handle), root = code !== undefined && code >= 0 && code < CODE_VEH ? segRoot(code) : code;
+      const adv = hit.timeOfImpact + 0.45;
+      if (root !== b.skip && !inBreach(code, b.p.x + b.d.x * hit.timeOfImpact, b.p.y + b.d.y * hit.timeOfImpact, b.p.z + b.d.z * hit.timeOfImpact)) {
+        const through = bulletHit(b, hit, code);
+        if (!through || !b.pen) { done = true; break; }
+        b.pen = 0; b.left = Math.min(b.left, 16 + adv);
+      }
+      b.skip = root;
+      b.p.addScaledVector(b.d, adv); step -= adv; b.left -= adv;
+    }
+    if (!done && step > 0) { b.p.addScaledVector(b.d, step); b.left -= step; }
+    if (done || b.left <= 0.01 || b.p.y < 0) { if (b.mesh) b.mesh.visible = false; W.bullets.splice(i, 1); continue; }
+    if (b.mesh) b.mesh.position.copy(b.p);
+  }
+  // fire missions: the flare burns on the mark, then the shells arrive one after another
+  for (let i = W.missions.length - 1; i >= 0; i--) {
+    const m = W.missions[i];
+    m.t += dt; m.smoke -= dt;
+    G.activate(m.T.x, m.T.z, 22, false);
+    if (m.smoke <= 0) { m.smoke = 0.07; G.fx.fire(m.T.x, m.T.y + 0.2, m.T.z, 0.5); if (rnd() < 0.5) G.fx.smoke(m.T.x, m.T.y + 0.4, m.T.z, 0.7, false); }
+    if (flareMesh) flareMesh.scale.setScalar(0.8 + 0.4 * Math.sin(G.time * 30));
+    if (m.left > 0 && m.t >= m.next - 1.25 && !m.called) { m.called = true; G.audio.incoming(); }
+    if (m.left > 0 && m.t >= m.next) {
+      m.left--; m.next += 0.55 + rnd() * 0.45; m.called = false;
+      const mesh = shellPool.find((q) => !q.visible);
+      // each shell falls somewhere within about eight metres of the mark, steeply, from behind the observer
+      const an = rnd() * 6.283, rr = (m.left === 3 ? 2 : 3 + rnd() * 6);
+      const tx = m.T.x + Math.cos(an) * rr, tz = m.T.z + Math.sin(an) * rr;
+      const d = new THREE.Vector3(-m.hx * 0.34, -0.94, -m.hz * 0.34).normalize();
+      const p = new THREE.Vector3(tx, m.T.y, tz).addScaledVector(d, -230);
+      if (mesh) { mesh.visible = true; mesh.position.copy(p); mesh.lookAt(tmp.copy(p).add(d)); }
+      W.shells.push({ p, d, mesh, life: 3 });
+    }
+    if (m.left <= 0 && m.t > m.next + 1.5) { W.missions.splice(i, 1); if (!W.missions.length && flareMesh) flareMesh.visible = false; }
+  }
+  for (let i = W.shells.length - 1; i >= 0; i--) {
+    const sh = W.shells[i];
+    const step = 250 * dt;
+    G.activate(sh.p.x + sh.d.x * 20, sh.p.z + sh.d.z * 20, 18, true);
+    const hit = world.castRay(new R.Ray(sh.p, sh.d), step, true, undefined, GRP_RAY);
+    sh.life -= dt;
+    if (hit || sh.life <= 0 || sh.p.y < 0.1) {
+      sh.p.addScaledVector(sh.d, hit ? Math.max(hit.timeOfImpact - 0.1, 0) : 0);
+      // a delay fuse: the shell is through the roof before it bursts
+      const deep = hit && sh.p.y > 4 ? 1.6 : 0;
+      sh.p.addScaledVector(sh.d, deep);
+      if (sh.mesh) sh.mesh.visible = false;
+      W.shells.splice(i, 1);
+      const w = WEAPONS[5];
+      G.explode(sh.p.x, Math.max(sh.p.y, 0.4), sh.p.z, w.R, w.P, { B: w.B });
+      continue;
+    }
+    sh.p.addScaledVector(sh.d, step);
+    if (sh.mesh) sh.mesh.position.copy(sh.p);
   }
   // grenades: rigid bodies on a short fuse
   for (let i = W.grenades.length - 1; i >= 0; i--) {
@@ -439,15 +699,17 @@ export function updateWeapons(dt) {
   const rc = W.recoil * W.recoil;
   g.position.set(b.x + W.swayX + Math.cos(ph) * 0.008 * bob, b.y + W.swayY - sw * 0.42 + Math.sin(ph * 2) * 0.007 * bob - rc * 0.015, b.z + rc * 0.13);
   g.rotation.set(rc * 0.16 - sw * 0.7 + W.swayY * 0.8, 0.045 + W.swayX * 1.2, sw * 0.25 - W.swayX * 0.6);
-  if (W.cur === 0) g.userData.head.visible = W.cd < 0.3;
+  if (W.cur === 0 || W.cur === 4) g.userData.head.visible = W.cd < 0.3;
+  if (W.cur === 3) { const bl = g.userData.belt; bl.position.x = -0.062 + ((W.drum % 1) + (W.recoil > 0.3 ? 0.5 : 0)) * 0.019 % 0.019; g.position.x += (rnd() - 0.5) * 0.004 * W.recoil; g.position.y += (rnd() - 0.5) * 0.004 * W.recoil; }
+  if (W.cur === 5) { const rd = g.userData.radio; rd.position.y = -0.02 + W.press * 0.03; ledMat.color.setRGB(W.missions.length ? (blink ? 2.4 : 0.3) : W.cd > 0 ? 0.25 : 0.2, W.missions.length || W.cd > 0 ? 0.08 : 1.6, 0.04); }
   if (W.cur === 1) { const d = g.userData.drum; d.rotation.z += (W.drum - d.rotation.z) * Math.min(dt * 18, 1); }
   if (W.cur === 2) { g.userData.det.position.y = 0.01 - W.press * 0.02; g.userData.det.rotation.x = -0.35 + W.press * 0.25; ledMat.color.setRGB(blink || W.press > 0 ? 2.4 : 0.25, 0.08, 0.04); }
-  if (W.flash > 0 && W.cur < 2) {
+  if (W.flash > 0 && (W.cur < 2 || W.cur === 3 || W.cur === 4)) {
     flashMesh.visible = true;
     tmp.copy(g.userData.muzzle).applyEuler(g.rotation).add(g.position);
     flashMesh.position.copy(tmp);
     flashMesh.rotation.z = rnd() * 6.283;
-    flashMesh.scale.setScalar(W.cur === 0 ? 1.5 : 0.8);
+    flashMesh.scale.setScalar(W.cur === 0 || W.cur === 4 ? 1.5 : W.cur === 3 ? 0.65 + rnd() * 0.3 : 0.8);
   } else flashMesh.visible = false;
   // light the viewmodel with the world sun, expressed in camera space
   tmp.copy(SUN_DIR).applyQuaternion(G.camera.quaternion.clone().invert());

@@ -9,8 +9,10 @@ Open `index.html` in a desktop browser and click to deploy.
 |---|---|
 | WASD / mouse | move / look |
 | Space, Shift | jump, sprint |
-| 1 / 2 / 3 or wheel | rocket launcher, grenade launcher, satchel charges |
-| Left click | fire / throw a charge |
+| 1 / 2 / 3 | rocket launcher, grenade launcher, satchel charges |
+| 4 / 5 / 6 | .50 heavy machine gun, bunker-buster rocket, artillery fire mission |
+| Wheel | cycle weapons |
+| Left click | fire / throw a charge / mark the target for the guns |
 | Right click | detonate all charges |
 | F, H, R | free-fly camera, hide HUD, respawn |
 
@@ -33,6 +35,15 @@ shoot those out and the block goes. Nothing large falls in one piece: wall panel
 brick-stepped edges, piers and cornices into two or three lengths, and nearly all of it shatters where it lands, into
 irregular lumps of every size from slabs down to fist-sized grit, in the material of the wall it came from (brick,
 limestone, painted stucco, concrete, timber floors).
+
+The other three weapons work differently. A .50 round has no blast worth the name: it breaks the pane it hits,
+pocks brickwork, and goes on through a wall or a car once before it stops. A short burst only marks a wall; a
+dozen rounds kept on one spot saw a hole through it, and a long burst into a pier or a post cuts that down too. A
+few rounds hole a car, a burst sets it alight. The bunker buster carries a small charge in front of the main one:
+the first knocks a hole in the outer wall or the roof, and the main charge goes off a few metres inside, where the
+posts are, blowing the windows outward. The fire mission marks a spot for a battery out of sight: after about three
+seconds four heavy shells come in steeply from behind you, a second apart, scattered up to nine metres round the
+mark and fused to burst after they are through the roof. Stand well back.
 
 Parked cars and street furniture answer to the size of the charge as well: a rocket wrecks the car it hits, shoves
 it a metre or so and sets it alight, and leaves the rest of the street dented and unglazed; only a satchel charge
@@ -74,8 +85,11 @@ in GLSL.
 
 The parked cars (`src/cars.js`) are lofted shells: a rounded cross-section swept from tail to nose along each model's
 side profile, smooth-shaded, with glass, trim and wheel arches cut along the grid. Lamps, grille, door lines and wheel
-spokes are painted on by the paint shader, which also mirrors the sky. Sedan, pickup and SUV each have a lighter model
-for distance, and only cars whose body or shadow can be on screen are drawn. Hits push smooth dents into the panels;
+spokes are painted on by the paint shader, which also mirrors the sky. There are six of them, drawn to the
+dimensions of the classes that fill a Texas kerb today: a mid-size sedan, a crew-cab pickup with a bed, a compact
+crossover with roof rails, a full-size SUV, a white cargo van and a hatchback, with no maker's badges. Trucks have
+tall stacked lamps, a barred grille and steel bumpers; cars have slim lamps that wrap round the corners. Each has a
+lighter model for distance, and only cars whose body or shadow can be on screen are drawn. Hits push smooth dents into the panels;
 a burnt-out car keeps its shape as a crushed, sooty shell.
 
 The street trees (`src/trees.js`) are a branching trunk of tapered tubes under a crown of small leaf cards. The
@@ -95,6 +109,11 @@ valances, each storefront bay has its own name (thirty of them, placed so the sa
 name the cross street, kerb bays downtown are filled with parked cars, and the streets cross the railway on timber
 grade crossings. Beyond the destructible core stand a water tower with the town's name on the tank and a concrete
 grain elevator beside the tracks, with flat-topped mesas along the horizon.
+
+Two blocks are parks, as they are downtown: Everman Park in front of the depot, with a bandstand, and a pocket
+park with a fountain between the Paramount and the hotel. Both have a watered lawn, brick walks, shade trees,
+benches and lamps, and the bandstand and the fountain come apart like everything else. With live map data, any
+`leisure=park` or `garden` area in range is laid out the same way.
 
 The streets carry manhole lids, kerb drains and worn lanes, and along the kerbs stand parking meters, litter bins,
 benches and fire hydrants, all of which a blast throws loose (a sheared hydrant runs for a while). Blind brick side

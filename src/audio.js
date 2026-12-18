@@ -134,6 +134,44 @@ export const audio = {
     const o = ctx.createOscillator(), og = ctx.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.18);
     env(og.gain, t, 0.6, 0.002, 0.22); o.connect(og); og.connect(master); o.start(t); o.stop(t + 0.3);
   },
+  // .50 cal: a hard crack, a short low thump under it and the report rolling off the buildings
+  mg() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const s = src(white, t, 0.2, 1), hp = filt('highpass', 900, 0.5), g = ctx.createGain();
+    env(g.gain, t, 0.55, 0.001, 0.09); s.connect(hp); hp.connect(g); g.connect(master); g.connect(wet);
+    const o = ctx.createOscillator(), og = ctx.createGain(); o.type = 'triangle';
+    o.frequency.setValueAtTime(210 + Math.random() * 20, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.09);
+    env(og.gain, t, 0.75, 0.001, 0.12); o.connect(og); og.connect(master); o.start(t); o.stop(t + 0.2);
+    const s2 = src(brown, t, 0.25, 1.2), g2 = ctx.createGain(); env(g2.gain, t, 0.5, 0.002, 0.16); s2.connect(g2); g2.connect(master); g2.connect(wet);
+  },
+  // a round striking masonry: a dull smack, now and then a whine as it glances off
+  ricochet(x, y, z) {
+    if (!ctx || voices > 60 || throttle('rico', 70)) return;
+    const o = bus(x, y, z, 0.4, 20), t = o.t;
+    const s = src(white, t, 0.12, 1), bp = filt('bandpass', 1800 + Math.random() * 1500, 1.2), g = ctx.createGain();
+    env(g.gain, t, 0.6, 0.001, 0.07); s.connect(bp); bp.connect(g); g.connect(o.g);
+    if (Math.random() < 0.22) {
+      const w = ctx.createOscillator(), wg = ctx.createGain(); w.type = 'sine';
+      const f = 2600 + Math.random() * 1800;
+      w.frequency.setValueAtTime(f, t); w.frequency.exponentialRampToValueAtTime(f * 0.45, t + 0.4);
+      env(wg.gain, t, 0.07, 0.004, 0.38); w.connect(wg); wg.connect(o.g); w.start(t); w.stop(t + 0.5);
+    }
+  },
+  // a shell coming in: the falling whistle that ends where the bang begins
+  incoming() {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const w = ctx.createOscillator(), wg = ctx.createGain(); w.type = 'sawtooth';
+    w.frequency.setValueAtTime(1900, t); w.frequency.exponentialRampToValueAtTime(420, t + 1.2);
+    const lp = filt('lowpass', 2400, 0.7);
+    wg.gain.setValueAtTime(0.0001, t); wg.gain.exponentialRampToValueAtTime(0.11, t + 1.05); wg.gain.exponentialRampToValueAtTime(0.0001, t + 1.25);
+    w.connect(lp); lp.connect(wg); wg.connect(master); wg.connect(wet); w.start(t); w.stop(t + 1.3);
+    const s = src(white, t, 1.3, 1), bp = filt('bandpass', 1500, 2.5), g = ctx.createGain();
+    bp.frequency.setValueAtTime(3000, t); bp.frequency.exponentialRampToValueAtTime(700, t + 1.2);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 1.05); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.25);
+    s.connect(bp); bp.connect(g); g.connect(master);
+  },
   grenade() {
     if (!ctx) return;
     const t = ctx.currentTime;

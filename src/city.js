@@ -11,7 +11,7 @@ const lin = (r, g, b) => { const c = new THREE.Color().setRGB(r, g, b, THREE.SRG
 const ROADW = { motorway: 16, trunk: 16, primary: 15, secondary: 14, tertiary: 13, residential: 11, unclassified: 11, living_street: 9, service: 5.5, pedestrian: 6, track: 4 };
 const FOOT = { footway: 2.4, path: 2.0, cycleway: 2.4, steps: 2.2 };
 
-export const city = { roads: [], streets: [], rails: [], blds: [], landmarks: {}, intersections: [], context: [] };
+export const city = { roads: [], streets: [], rails: [], blds: [], landmarks: {}, intersections: [], context: [], parks: [] };
 export function inContext(x, z, m = 2) {
   for (const c of city.context) if (Math.abs(x - c[0]) < c[2] + m && Math.abs(z - c[1]) < c[3] + m) return true;
   return false;
@@ -77,9 +77,122 @@ export function insideBuilding(x, z, margin = 0, except = null) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// parks: a lawn with brick walks crossing at a small plaza, shade trees, benches and lamps, and something to look
+// at in the middle (a bandstand in the largest, a fountain in the others)
+// ---------------------------------------------------------------------------------------------------
+export function inPark(x, z, m = 0) {
+  for (const p of city.parks) if (x > p.minx - m && x < p.maxx + m && z > p.minz - m && z < p.maxz + m && (m > 0 || pointInPoly(x, z, p.pts))) return p;
+  return null;
+}
+function planParks(map) {
+  const list = [];
+  for (const src of map.parks || []) {
+    let pts = simplifyRing(src.pts, 0.5);
+    if (pts.length < 3) continue;
+    let area = polyArea(pts);
+    if (area < 0) { pts = pts.slice().reverse(); area = -area; }
+    if (area < 220 || area > 26000) continue;
+    let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
+    for (const q of pts) { minx = Math.min(minx, q[0]); maxx = Math.max(maxx, q[0]); minz = Math.min(minz, q[1]); maxz = Math.max(maxz, q[1]); }
+    let [cx, cz] = polyCentroid(pts);
+    if (!pointInPoly(cx, cz, pts)) { cx = (minx + maxx) / 2; cz = (minz + maxz) / 2; if (!pointInPoly(cx, cz, pts)) continue; }
+    if (Math.hypot(cx, cz) > RADIUS + 60 || Math.min(maxx - minx, maxz - minz) < 9) continue;
+    list.push({ pts, name: src.name || '', area, minx, maxx, minz, maxz, cx, cz });
+  }
+  list.sort((a, b) => b.area - a.area);
+  city.parks = list.slice(0, 6);
+  city.parks.forEach((P, i) => {
+    const R = rng(7001 + i * 37);
+    const W = P.maxx - P.minx, D = P.maxz - P.minz, alongX = W >= D;
+    const pr = clamp(Math.min(W, D) * 0.22, 3, 6);
+    P.plaza = { x: P.cx, z: P.cz, r: pr };
+    P.feature = i === 0 && pr >= 4.5 ? 'bandstand' : 'fountain';
+    const long = alongX ? [[P.minx, P.cz], [P.maxx, P.cz]] : [[P.cx, P.minz], [P.cx, P.maxz]];
+    const cross = alongX ? [[P.cx, P.minz], [P.cx, P.maxz]] : [[P.minx, P.cz], [P.maxx, P.cz]];
+    P.paths = [{ pts: long, w: 2.6 }, { pts: cross, w: 2.2 }];
+    const onPath = (x, z, m) => Math.hypot(x - P.cx, z - P.cz) < pr + m || P.paths.some((q) => distSeg(x, z, q.pts[0][0], q.pts[0][1], q.pts[1][0], q.pts[1][1]) < q.w / 2 + m);
+    const inside = (x, z, m) => pointInPoly(x - m, z - m, P.pts) && pointInPoly(x + m, z - m, P.pts) && pointInPoly(x - m, z + m, P.pts) && pointInPoly(x + m, z + m, P.pts);
+    P.trees = []; P.benches = []; P.lamps = []; P.bins = [];
+    for (let gx = P.minx + 3.5; gx < P.maxx - 2; gx += 8.5) for (let gz = P.minz + 3.5; gz < P.maxz - 2; gz += 8.5) {
+      const x = gx + (R() - 0.5) * 3.4, z = gz + (R() - 0.5) * 3.4;
+      if (R() < 0.18 || !inside(x, z, 2.2) || onPath(x, z, 2.4) || insideBuilding(x, z, 3)) continue;
+      P.trees.push([x, z]);
+    }
+    // benches and lamps along the main walk, on opposite sides, facing it
+    const a = long[0], b = long[1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), ex = (b[0] - a[0]) / L, ez = (b[1] - a[1]) / L;
+    let k = 0;
+    for (let t = 5; t < L - 4; t += 9, k++) {
+      const x0 = a[0] + ex * t, z0 = a[1] + ez * t, sd = k % 2 ? 1 : -1;
+      if (Math.hypot(x0 - P.cx, z0 - P.cz) < pr + 2.4) continue;
+      const bx = x0 - ez * sd * 2.1, bz = z0 + ex * sd * 2.1;
+      if (inside(bx, bz, 1.1)) P.benches.push({ x: bx, z: bz, yaw: Math.atan2(x0 - bx, z0 - bz) });
+      if (k % 2 === 0) { const lx = x0 + ez * sd * 1.9, lz = z0 - ex * sd * 1.9; if (inside(lx, lz, 0.5)) P.lamps.push({ x: lx, z: lz, yaw: 0 }); }
+    }
+    // round the plaza: benches facing the middle between the walks, a litter bin by the way in
+    for (let q = 0; q < 4; q++) {
+      const an = Math.PI / 4 + q * Math.PI / 2, rr = P.feature === 'fountain' ? pr - 0.75 : pr + 0.9;
+      const bx = P.cx + Math.cos(an) * rr, bz = P.cz + Math.sin(an) * rr;
+      if (inside(bx, bz, 1.1)) P.benches.push({ x: bx, z: bz, yaw: Math.atan2(P.cx - bx, P.cz - bz) });
+    }
+    const bn = [P.cx + ex * (pr + 0.5) - ez * 1.9, P.cz + ez * (pr + 0.5) + ex * 1.9];
+    if (inside(bn[0], bn[1], 0.5)) P.bins.push({ x: bn[0], z: bn[1], yaw: 0 });
+  });
+}
+const WHITE = lin(0.86, 0.85, 0.80), PARKGREEN = lin(0.16, 0.25, 0.19);
+function buildParks(scene) {
+  for (const P of city.parks) {
+    const x = P.plaza.x, z = P.plaza.z, pr = P.plaza.r;
+    const stone = (o) => addSeg(Object.assign({ type: T.STONE, flags: 1, seed: Math.random(), tint: [1, 1, 1], q: [0, 0, 0, 1] }, o));
+    const wood = (o, tint) => addSeg(Object.assign({ type: T.STONE, flags: 2, seed: Math.random(), tint: tint || WHITE, q: [0, 0, 0, 1] }, o));
+    if (P.feature === 'fountain') {
+      // a round stone basin with a pedestal and bowl in the middle
+      const rb = Math.min(pr - 1.5, 2.7), n = 12, len = 2 * rb * Math.tan(Math.PI / n) + 0.12;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        stone({ x: x + Math.cos(a) * rb, y: 0.26, z: z + Math.sin(a) * rb, q: qYaw(Math.PI / 2 - a), sx: len, sy: 0.52, sz: 0.34 });
+      }
+      const ped = stone({ x, y: 0.75, z, sx: 0.5, sy: 1.5, sz: 0.5 });
+      addDep(ped, stone({ x, y: 1.58, z, q: qYaw(Math.PI / 4), sx: 1.5, sy: 0.16, sz: 1.5 }));
+      addDep(ped, stone({ x, y: 1.92, z, sx: 0.26, sy: 0.52, sz: 0.26 }));
+      const wg = new THREE.CircleGeometry(rb - 0.1, 28); wg.rotateX(-Math.PI / 2);
+      const water = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ color: 0x21434a, roughness: 0.06, metalness: 0.35 }));
+      water.position.set(x, 0.36, z); water.receiveShadow = true; scene.add(water);
+    } else {
+      // an eight-sided bandstand: stone base, white posts and rails, a flat boarded roof
+      const ap = Math.min(pr - 1.5, 3.3), side = 2 * ap * Math.tan(Math.PI / 8), rp = ap / Math.cos(Math.PI / 8) - 0.22;
+      for (let k = 0; k < 4; k++) stone({ x, y: 0.27 - k * 0.003, z, q: qYaw(k * Math.PI / 4), sx: 2 * ap, sy: 0.54 - k * 0.006, sz: side });
+      const posts = [];
+      for (let i = 0; i < 8; i++) {
+        const a = Math.PI / 8 + (i / 8) * Math.PI * 2;
+        posts.push(wood({ x: x + Math.cos(a) * rp, y: 0.54 + 1.35, z: z + Math.sin(a) * rp, q: qYaw(-a), sx: 0.16, sy: 2.7, sz: 0.16 }));
+      }
+      const alongX = P.maxx - P.minx >= P.maxz - P.minz;
+      for (let i = 0; i < 8; i++) {
+        const a0 = Math.PI / 8 + (i / 8) * Math.PI * 2, am = a0 + Math.PI / 8;
+        const mx = x + Math.cos(am) * ap * 0.955, mz = z + Math.sin(am) * ap * 0.955, yaw = Math.PI / 2 - am;
+        // the two sides on the main walk are left open as the way in
+        const open = Math.abs(alongX ? Math.sin(am) : Math.cos(am)) < 0.2;
+        if (!open) {
+          addDep(posts[i], wood({ x: mx, y: 0.54 + 0.92, z: mz, q: qYaw(yaw), sx: side - 0.2, sy: 0.07, sz: 0.07 }));
+          addDep(posts[i], wood({ x: mx, y: 0.54 + 0.48, z: mz, q: qYaw(yaw), sx: side - 0.2, sy: 0.74, sz: 0.03 }));
+        } else stone({ x: x + Math.cos(am) * (ap + 0.3), y: 0.14, z: z + Math.sin(am) * (ap + 0.3), q: qYaw(yaw), sx: side * 0.8, sy: 0.28, sz: 0.6 });
+        addDep(posts[i], wood({ x: mx, y: 0.54 + 2.6, z: mz, q: qYaw(yaw), sx: side - 0.1, sy: 0.24, sz: 0.12 }));
+      }
+      for (let k = 0; k < 4; k++) {
+        const roof = wood({ x, y: 0.54 + 2.84 - k * 0.004, z, q: qYaw(k * Math.PI / 4), sx: 2 * ap + 0.7, sy: 0.14 - k * 0.008, sz: side + 0.29 }, PARKGREEN);
+        addDep(posts[k * 2], roof);
+      }
+      const cap = wood({ x, y: 0.54 + 3.11, z, q: qYaw(Math.PI / 8), sx: 1.5, sy: 0.4, sz: 1.5 }, PARKGREEN);
+      addDep(posts[1], cap);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------
 // preparation
 // ---------------------------------------------------------------------------------------------------
 function prepare(map) {
+  planParks(map);
   for (const r of map.roads) {
     const hw = r.tags.highway;
     let kind, w;
@@ -117,6 +230,7 @@ function prepare(map) {
     let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
     for (const p of poly) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); minz = Math.min(minz, p[1]); maxz = Math.max(maxz, p[1]); }
     if (maxx - minx < 3 || maxz - minz < 3) continue;
+    if (inPark(cx, cz) && !b.tags.name) { idx++; continue; }   // the lot is a park now; later buildings keep their order, and with it their seed
     const B = { id: b.id, tags: b.tags || {}, poly, area, cx, cz, minx, maxx, minz, maxz, order: idx++ };
     city.blds.push(B);
     hashSeg(bldHash, minx, minz, maxx, maxz, 4, B);
@@ -176,7 +290,7 @@ function buildGround(scene, map, renderer) {
   // rail ballast bed (merged corridor reads as one gravel strip)
   for (const r of city.rails) stroke(r, 5.6, '#00f');
   for (const b of city.blds) fill(b.poly, '#0f0', 2.4);
-  for (const p of map.parking) fill(p.pts, '#f00', 0);
+  for (const p of map.parking) { const q = polyCentroid(p.pts); if (!inPark(q[0], q[1])) fill(p.pts, '#f00', 0); }
   for (const r of city.roads) if (r.kind === 'street') stroke(r.pts, r.w + 6.8, '#0f0', 'round');
   for (const r of city.roads) if (r.kind === 'foot') stroke(r.pts, r.w, '#0f0', 'round');
   for (const r of city.roads) if (r.kind === 'service') stroke(r.pts, r.w, '#f00', 'butt');
@@ -199,9 +313,21 @@ function buildGround(scene, map, renderer) {
   c2.lineJoin = 'round'; c2.globalCompositeOperation = 'lighter';
   for (const b of city.blds) {
     c2.beginPath(); b.poly.forEach((p, i) => (i ? c2.lineTo((p[0] + OE) * s2, (p[1] + OE) * s2) : c2.moveTo((p[0] + OE) * s2, (p[1] + OE) * s2))); c2.closePath();
-    c2.strokeStyle = 'rgb(40,40,40)';
+    c2.strokeStyle = 'rgb(40,0,0)';
     for (const k of [3.6, 2.8, 2.1, 1.5, 1.0, 0.6]) { c2.lineWidth = k * 2 * s2; c2.stroke(); }
-    c2.fillStyle = '#fff'; c2.fill();
+    c2.fillStyle = '#f00'; c2.fill();
+  }
+  // the same texture carries the parks: green = lawn, blue = brick walks and plaza
+  for (const P of city.parks) {
+    const X2 = (v) => (v + OE) * s2;
+    c2.save();
+    c2.beginPath(); P.pts.forEach((p, i) => (i ? c2.lineTo(X2(p[0]), X2(p[1])) : c2.moveTo(X2(p[0]), X2(p[1])))); c2.closePath();
+    c2.fillStyle = 'rgb(0,255,0)'; c2.fill();
+    c2.clip();
+    c2.strokeStyle = c2.fillStyle = 'rgb(0,0,255)'; c2.lineCap = 'butt';
+    for (const q of P.paths) { c2.lineWidth = q.w * s2; c2.beginPath(); c2.moveTo(X2(q.pts[0][0]), X2(q.pts[0][1])); c2.lineTo(X2(q.pts[1][0]), X2(q.pts[1][1])); c2.stroke(); }
+    c2.beginPath(); c2.arc(X2(P.plaza.x), X2(P.plaza.z), P.plaza.r * s2, 0, Math.PI * 2); c2.fill();
+    c2.restore();
   }
   const occ = new THREE.CanvasTexture(cv2);
   occ.flipY = false; occ.colorSpace = THREE.NoColorSpace; occ.minFilter = THREE.LinearMipmapLinearFilter; occ.magFilter = THREE.LinearFilter; occ.generateMipmaps = true;
@@ -1402,11 +1528,12 @@ export function buildCity(scene, map, renderer, onStatus) {
   buildMarkings(scene);
   onStatus('Raising ' + city.blds.length + ' buildings…');
   buildBuildings(scene);
+  buildParks(scene);
   buildContext();
   buildSkylineMarks(scene);
   buildSprawl(scene);
   finishGlass(scene);
-  city.parking = map.parking;
+  city.parking = map.parking.filter((p) => { const q = polyCentroid(p.pts); return !inPark(q[0], q[1]); });
   city.treesHint = map.trees;
   city.source = map.source;
   G.city = city;

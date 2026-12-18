@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { G, GRP_WORLD, GRP_DEBRIS } from './ctx.js';
 import { qRot } from './util.js';
 
-export const T = { WALL: 0, PILLAR: 1, SLAB: 2, CORNICE: 3, CHUNK: 4, CHUNKC: 5, TILE: 6, AWNING: 7, CONTEXT: 8, SIGN: 9, MARQUEE: 10, METAL: 11, TRIM: 12 };
+export const T = { WALL: 0, PILLAR: 1, SLAB: 2, CORNICE: 3, CHUNK: 4, CHUNKC: 5, TILE: 6, AWNING: 7, CONTEXT: 8, SIGN: 9, MARQUEE: 10, METAL: 11, TRIM: 12, STONE: 13 };   // STONE: free-standing park masonry and woodwork
 export const ST = { STATIC: 0, DYN: 1, GHOST: 2, FROZEN: 3, DEAD: 4 };
 export const MAX_DYN = 800;
 export const CHUNK_CAP = 24000;
@@ -15,13 +15,13 @@ const CHUNK_RUN = 2000;   // rubble slots per render batch
 export const PIECE_CAP = 14000;   // parts of wall panels that have had holes blown in them, and wall fragments in flight
 const PIECE_RUN = 2000;
 export const CAP = 150000 + CHUNK_CAP + PIECE_CAP;
-const HP = [60, 150, 95, 16, 1, 1, 16, 6, 1e9, 45, 70, 22, 12];
+const HP = [60, 150, 95, 16, 1, 1, 16, 6, 1e9, 45, 70, 22, 12, 40];
 // How far a charge's breach radius reaches for each kind of piece: piers and floors take a near-direct hit, the
 // light things hung on a facade come away much further out.
-const REACH = [1.0, 0.75, 1.25, 2.0, 1, 1, 2.5, 3.0, 0, 2.0, 1.2, 1.6, 1.6];
+const REACH = [1.0, 0.75, 1.25, 2.0, 1, 1, 2.5, 3.0, 0, 2.0, 1.2, 1.6, 1.6, 1.3];
 // ...and the smallest breach radius that destroys each kind outright at that range; a weaker charge only weakens
 // it. A rocket (1.05) takes out a brick pier but not a concrete column, which wants a satchel charge (2.3).
-const HARD = [0.5, 0.9, 0.7, 0.3, 1, 1, 0.2, 0.1, 1, 0.3, 0.8, 0.4, 0.3];
+const HARD = [0.5, 0.9, 0.7, 0.3, 1, 1, 0.2, 0.1, 1, 0.3, 0.8, 0.4, 0.3, 0.4];
 const PW = 5; // pillar structural weight (wall panel = 1)
 const BRIDGE = 4; // the widest arch (in panels to a supported column either side) masonry forms high above a breach
 const SLAB_SPAN = 2;
@@ -559,6 +559,12 @@ function rubbleOf(id) {
     // facade trim: dressed stone unless it is a painted or brick piece (flag 1 = stone)
     rub.type = T.CHUNKC; rub.style = 1;
     if (sInfo[id * 4 + 2] & 1) { tint[0] = LIME[0]; tint[1] = LIME[1]; tint[2] = LIME[2]; }
+  }
+  else if (t === T.STONE) {
+    // park stonework, or painted timber
+    rub.type = T.CHUNKC;
+    if (sInfo[id * 4 + 2] & 1) { rub.style = 1; tint[0] = LIME[0]; tint[1] = LIME[1]; tint[2] = LIME[2]; }
+    else rub.style = 2;
   }
   else if (t === T.SLAB && st !== 1 && !(sInfo[id * 4 + 2] & 16)) {
     // the upper floors of the old blocks are timber: boards on joists with a plaster ceiling (towers and roofs are concrete)
@@ -1192,8 +1198,9 @@ function carveAt(P, x, y, z, R, B, hseed, pk) {
     if (n) n += dropIslands(r);
     r.gone += n;
     const side = lz >= 0 ? 1 : -1;
-    if (n) {
-      spall(r, h, n, side, pk);
+    // a hole narrower than a couple of bricks takes no whole cell with it, but it is a hole all the same
+    if (n || rc >= 0.3) {
+      spall(r, h, Math.max(n, 1), side, pk);
       G.stats.breaches = (G.stats.breaches | 0) + 1;
       // sills and lintels that sat on the part that went
       const dl = sDeps[P];
@@ -1212,7 +1219,7 @@ function carveAt(P, x, y, z, R, B, hseed, pk) {
       qRot(tq, 0, 0, 1, nrm);
       failPanel(r, -side * nrm[0] * 3 * pk, -0.5, -side * nrm[2] * 3 * pk, true);
     }
-  } else if (ro > 0.4 && dr < ro) {
+  } else if ((ro > 0.4 || (B < 0.2 && ro > 0.2)) && dr < ro) {   // (a bullet strike leaves a small chipped mark)
     const r = panelRec(P);
     if (addHole(r, { x: lx, y: ly, r: 0, o: ro, s: hseed }) && !applyPanel(r)) failPanel(r, 0, -0.5, 0, true);
   }
@@ -1227,6 +1234,8 @@ export function inBreach(id, x, y, z) {
 }
 // the segment a charge stuck to this collider should ride on
 export const segRoot = (id) => (sPanel[id] >= 0 ? sPanel[id] : id);
+export const segGlass = (id) => id >= 0 && id < CAP && sGlass[segRoot(id)] >= 0;
+export const segKind = (id) => (id >= 0 && id < CAP && sState[id] !== ST.DEAD ? sType[id] : -1);
 
 // ---- blast damage ---------------------------------------------------------------------------------
 function distBox(id, x, y, z) {
