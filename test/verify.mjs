@@ -176,21 +176,55 @@ if (RUN(1)) {
   await page.evaluate(() => { __game.walkTo(-47.5, -196); __game.step(30); __game.lookAt(-29, 6, -195); __game.step(3); __game.render(); });
   await shot(page, 'b2_storefront_row');
 
-  // (c) rockets into that facade until the structural solver gives up -> capture mid-collapse
+  // (c) rockets into the upper facade: each one punches a ragged hole, none of them brings the building down
   let maxDyn = 0;
   const run = (n) => page.evaluate((n) => { let m = 0; for (let i = 0; i < n; i += 5) { __game.step(5); m = Math.max(m, __game.info().dyn); } return m; }, n);
   const target = await page.evaluate(() => { const p = __game.player.pos; return __game.buildings().filter((b) => b.x > p.x && Math.abs(b.z - p.z) < 6).sort((a, c) => a.x - c.x)[0]; });
   console.log(`  target: building #${target.i}, ${target.F} storeys, ${target.segs} segments`);
   const tz = target.z;
-  const aims = [[-21, 1.6, tz - 8], [-21, 1.6, tz + 7], [-21, 1.8, tz], [-12, 2, tz - 5], [-12, 2, tz + 5], [-8, 2, tz], [-21, 1.6, tz - 8], [-21, 1.6, tz + 7], [-5, 2, tz - 7], [-5, 2, tz + 6], [-12, 2, tz], [-21, 2, tz - 4], [-21, 2, tz + 4], [-2, 2, tz]];
-  let rockets = 0, collapsing = false;
-  for (let i = 0; i < aims.length && !collapsing; i++) {
-    await page.evaluate((a) => { __game.lookAt(a[0], a[1], a[2]); __game.fire(); }, aims[i]);
-    rockets++;
-    for (let k = 0; k < 6 && !collapsing; k++) { maxDyn = Math.max(maxDyn, await run(5)); collapsing = await page.evaluate((i) => __game.buildings().find((b) => b.i === i).collapsing, target.i); }
-    if (i === 2) { await page.evaluate((z) => { __game.lookAt(-21, 6, z); __game.step(4); __game.render(); }, tz); await shot(page, 'c1_facade_blown_open'); }
+  const state = () => page.evaluate((i) => ({ ...__game.buildings().find((b) => b.i === i), stats: { ...__game.info().stats }, cap: __game.struct(i).cap }), target.i);
+  const s0 = await state();
+  for (const a of [[-21, 5.6, tz - 6], [-21, 5.6, tz + 5], [-21, 9.5, tz - 1]]) {
+    await page.evaluate((a) => { __game.lookAt(a[0], a[1], a[2]); __game.fire(); }, a);
+    maxDyn = Math.max(maxDyn, await run(45));
   }
-  ok(collapsing, `structural integrity check failed the building after ${rockets} rockets (lower supports gone -> collapse)`);
+  maxDyn = Math.max(maxDyn, await run(60));
+  await page.evaluate((z) => { __game.lookAt(-21, 6, z); __game.step(4); __game.render(); }, tz);
+  await shot(page, 'c1_facade_blown_open');
+  const s1 = await state();
+  const holes = (s1.stats.breaches | 0) - (s0.stats.breaches | 0);
+  ok(holes >= 3 && !s1.collapsing && s1.lost - s0.lost < 12, `three rockets blew ${holes} holes in the facade and the building stands (${s1.lost - s0.lost} whole segments lost, storey capacity ${JSON.stringify(s1.cap)})`);
+  // (c') satchel charges along the ground-floor front: the storefronts go, and the wall they carried comes down
+  await page.evaluate((z) => { __game.walkTo(-33.5, z); __game.select(2); __game.step(40); }, tz);
+  for (const dz of [-8, -4, 0, 4, 8]) { await page.evaluate((a) => { __game.lookAt(a[0], a[1], a[2]); __game.fire(); }, [-29, 1.2, tz + dz]); await run(30); }
+  await page.evaluate((z) => { __game.walkTo(-45, z); __game.step(10); __game.lookAt(-21, 5, z); __game.step(2); __game.alt(); }, tz);
+  maxDyn = Math.max(maxDyn, await run(150));
+  await page.evaluate(() => { __game.render(); });
+  await shot(page, 'c1b_front_blown_out');
+  const s2 = await state();
+  ok(s2.lost - s1.lost >= 10 && s2.cap[0] < 0.92, `five satchel charges took out the ground-floor front: ${s2.lost - s1.lost} more segments gone, storey capacity ${JSON.stringify(s2.cap)}${s2.collapsing ? ' (and the building is already going)' : ''}`);
+  // (c'') rockets through the breach at the posts inside until the structural solver gives up -> capture mid-collapse
+  await page.evaluate(() => { __game.select(0); __game.step(40); });
+  let rockets = 0, collapsing = s2.collapsing;
+  const inside = [[-21, 1.6, tz - 8], [-21, 1.6, tz + 7], [-12, 2, tz - 5], [-12, 2, tz + 5], [-8, 2, tz], [-5, 2, tz - 7], [-5, 2, tz + 6], [-2, 2, tz]];
+  for (let i = 0; i < 14 && !collapsing; i++) {
+    const cols = await page.evaluate((i) => __game.struct(i).cols, target.i);
+    const a = cols.length ? [cols[0][0], 1.6, cols[0][2]] : inside[i % inside.length];
+    // shoot like a player would: if a wreck or a heap of rubble is in the way, step aside until the line is clear
+    await page.evaluate(({ a, tz }) => {
+      const R = __game.G.RAPIER, cam = __game.G.camera;
+      const clear = () => { cam.updateMatrixWorld(); const e = cam.matrixWorld.elements; const h = __game.G.world.castRay(new R.Ray(cam.position, { x: -e[8], y: -e[9], z: -e[10] }), 14, true, undefined, __game.GRP_RAY); return !h; };
+      __game.lookAt(a[0], a[1], a[2]); __game.step(1);
+      for (const s of [[-44, tz + 4], [-44, tz - 4], [-41, tz + 7], [-41, tz - 7], [-38, tz + 2], [-38, tz - 2], [-45, tz]]) {
+        if (clear()) break;
+        __game.walkTo(s[0], s[1]); __game.step(4); __game.lookAt(a[0], a[1], a[2]); __game.step(1);
+      }
+      __game.fire();
+    }, { a, tz });
+    rockets++;
+    for (let k = 0; k < 8 && !collapsing; k++) { maxDyn = Math.max(maxDyn, await run(5)); collapsing = await page.evaluate((i) => __game.buildings().find((b) => b.i === i).collapsing, target.i); }
+  }
+  ok(collapsing, `structural integrity check failed the building after ${rockets} more rocket(s) at its inner supports (lower supports gone -> collapse)`);
   await page.evaluate((z) => { __game.lookAt(-20, 7, z); }, tz);
   maxDyn = Math.max(maxDyn, await run(15));
   await page.evaluate(() => { __game.render(); });
@@ -218,28 +252,31 @@ if (RUN(1)) {
 
   // grenade launcher
   await page.evaluate(() => { __game.walkTo(-44, -262); __game.select(1); __game.step(40); __game.lookAt(-70, 9, -300); __game.step(2); });
-  const before = await page.evaluate(() => __game.info().stats.segsDestroyed);
+  const tally = () => page.evaluate(() => { const s = __game.info().stats; return s.segsDestroyed + (s.breaches | 0) + s.glass; });
+  const before = await tally();
   for (let i = 0; i < 6; i++) { await page.evaluate(() => __game.fire()); maxDyn = Math.max(maxDyn, await run(12)); }
   await page.evaluate(() => { __game.render(); });
   await shot(page, 'd_grenade_launcher');
   maxDyn = Math.max(maxDyn, await run(120));
-  const afterG = await page.evaluate(() => __game.info().stats.segsDestroyed);
-  ok(afterG > before, `grenades detonate on their fuse and do damage (+${afterG - before} segments)`);
+  const afterG = await tally();
+  ok(afterG > before, `grenades detonate on their fuse and do damage (+${afterG - before} segments, holes and panes)`);
 
   // satchel charges: throw onto the high-rise's ground-floor piers, back off, remote detonate
   await page.evaluate(() => { __game.walkTo(-33.5, -289); __game.select(2); __game.step(40); });
-  for (const a of [[-29, 1.3, -295], [-29, 1.3, -289], [-29, 1.3, -283]]) { await page.evaluate((a) => { __game.lookAt(a[0], a[1], a[2]); __game.fire(); }, a); await run(30); }
+  const piers = await page.evaluate(() => { const T = __game.buildings().sort((a, b) => Math.hypot(a.x + 14, a.z + 289) - Math.hypot(b.x + 14, b.z + 289))[0]; return { i: T.i, p: __game.struct(T.i).piers.filter((p) => p[0] < -27).sort((a, b) => Math.abs(a[2] + 289) - Math.abs(b[2] + 289)).slice(0, 3) }; });
+  for (const a of piers.p) { await page.evaluate((a) => { __game.walkTo(-33.5, a[2]); __game.step(6); __game.lookAt(a[0], 1.5, a[2]); __game.fire(); }, a); await run(40); }
   const c4 = await page.evaluate(() => ({ n: __game.W.charges.length, stuck: __game.W.charges.filter((c) => c.stuck && c.p.y > 0.4).length }));
   ok(c4.n === 3 && c4.stuck === 3, `satchel charges thrown and stuck to the facade (${c4.stuck}/${c4.n})`);
   await page.evaluate(() => { __game.lookAt(-29, 2.2, -290); __game.step(2); __game.render(); });
   await shot(page, 'e_c4_placed');
-  const b2 = await page.evaluate(() => __game.info().stats.segsDestroyed);
+  const b2 = await page.evaluate(() => { const s = __game.info().stats; return s.segsDestroyed + (s.breaches | 0); });
   await page.evaluate(() => { __game.walkTo(-44, -243); __game.step(5); __game.lookAt(-14, 22, -289); __game.step(2); __game.alt(); });
   maxDyn = Math.max(maxDyn, await run(70));
   await page.evaluate(() => { __game.render(); });
   await shot(page, 'e2_c4_tower_facade_falling');
-  const c4b = await page.evaluate(() => ({ n: __game.W.charges.length, d: __game.info().stats.segsDestroyed }));
-  ok(c4b.n === 0 && c4b.d > b2 + 40, `right-click detonates every charge at once (+${c4b.d - b2} segments)`);
+  const c4b = await page.evaluate(() => { const s = __game.info().stats; return { n: __game.W.charges.length, d: s.segsDestroyed + (s.breaches | 0) }; });
+  const piersLeft = await page.evaluate((i) => __game.struct(i).piers.filter((p) => p[0] < -27).length, piers.i);
+  ok(c4b.n === 0 && c4b.d >= b2 + 3, `right-click detonates every charge at once (+${c4b.d - b2} breaches and segments in the tower's base, ${piersLeft} street-front piers left standing)`);
   maxDyn = Math.max(maxDyn, await run(400));
   await page.evaluate(() => { __game.render(); });
   await shot(page, 'e3_tower_after_c4');
@@ -262,7 +299,7 @@ if (RUN(1)) {
   const veh = await page.evaluate(() => { const v = __game.G.vehicles.list; return { n: v.length, hit: v.filter((x) => x.dmg > 0).length, burnt: v.filter((x) => x.exploded || x.fuse >= 0).length }; });
   ok(veh.n > 40, `${veh.n} instanced vehicles parked`);
   ok(carState.dmg > 0.3 && carState.exploded, `rocketed car deforms, burns and explodes (${JSON.stringify(carState)}); ${veh.hit} vehicles damaged overall`);
-  ok(carState.moved > 0.5, `blast wave launched the car ${carState.moved} m`);
+  ok(carState.moved > 0.25 && carState.moved < 12, `the hit shoved the car ${carState.moved} m (shoved, not launched)`);
   ok(maxDyn <= 800, `active dynamic fragments stayed within the 800 cap (peak ${maxDyn})`);
   // simulation cost (CPU side only; SwiftShader render time is not representative of a GPU)
   await page.evaluate(() => { __game.walkTo(190, 150); __game.step(400); });

@@ -3,7 +3,7 @@
 A first-person 3D physics-destruction sandbox set in downtown Abilene, Texas, in a single self-contained `index.html`
 (Three.js and the Rapier physics engine are inlined; no models, images, audio files or CDNs).
 
-**Play it:** https://joshajennings-bit.github.io/dustfall-abilene/ (desktop browser, keyboard and mouse) — or download `index.html` and open it locally. Click to deploy.
+Open `index.html` in a desktop browser and click to deploy.
 
 | Key | Action |
 |---|---|
@@ -19,11 +19,29 @@ On startup the game asks the OpenStreetMap Overpass API for the building footpri
 
 ## Destruction
 
-Every wall panel, pier, floor slab and cornice is its own piece with hit points; a building comes down when too
-little of a storey is left to carry the ones above. A piece that breaks is cut into fragments of every size, from
-slabs over a metre long down to fist-sized grit, in the material of the wall it came from (brick, limestone, painted
-stucco, concrete). Up to 800 fragments at a time are full rigid bodies; the small ones fly, bounce and settle with a
-much cheaper simulation, and 14,000 pieces of rubble stay on the ground before the oldest are recycled.
+What a charge does depends on its size, not on how far the bang carries. Every weapon has a breach radius (how much
+masonry it actually removes), which is far smaller than the radius over which it rattles windows: a rocket knocks a
+ragged hole about two metres across through a brick wall, a 40 mm grenade a hole you could put your head through, a
+satchel charge takes out a storefront bay. Wall panels are carved cell by cell along the brick joints, so a hit leaves
+a hole with a scorched, broken rim and the wall round it standing; rockets fly on through holes already made. A panel
+falls only once too little of it is left to carry itself. Piers, posts and floor slabs resist according to what they
+are made of: an old block's brick piers go to a rocket, a tower's concrete columns need satchel charges.
+
+A building comes down when too little of a storey is left to carry the ones above. Wall above a gap arches over it,
+so a blown-out shopfront takes a stepped wedge of the facade with it and leaves the rest hanging on the posts inside;
+shoot those out and the block goes. Nothing large falls in one piece: wall panels part into uneven lengths with torn,
+brick-stepped edges, piers and cornices into two or three lengths, and nearly all of it shatters where it lands, into
+irregular lumps of every size from slabs down to fist-sized grit, in the material of the wall it came from (brick,
+limestone, painted stucco, concrete, timber floors).
+
+Parked cars and street furniture answer to the size of the charge as well: a rocket wrecks the car it hits, shoves
+it a metre or so and sets it alight, and leaves the rest of the street dented and unglazed; only a satchel charge
+rolls one over. Lamp posts, meters and hydrants are uprooted only inside the breach radius.
+
+Up to 800 fragments at a time are full rigid bodies; the small ones fly, bounce and settle with a much cheaper
+simulation, and 14,000 pieces of rubble stay on the ground before the oldest are recycled. The simulation times its
+own ticks: when a collapse starts to cost too much on the machine at hand it gives fewer pieces rigid bodies, settles
+them sooner and throws less grit, so a falling tower slows a modest CPU about as much as a fast one.
 
 ## Performance
 
@@ -73,7 +91,7 @@ Every storey also has real partitions and a few desks, cabinets and counters rid
 blown open shows rooms, and the furniture goes down with the floor.
 
 Around the edges of the picture: the ground darkens softly at the foot of every building, awnings carry scalloped
-valances, each storefront bay has its own name with a room fitted out for that trade, the blades on the signal arms
+valances, each storefront bay has its own name (thirty of them, placed so the same one is never in sight twice) with a room fitted out for that trade, the blades on the signal arms
 name the cross street, kerb bays downtown are filled with parked cars, and the streets cross the railway on timber
 grade crossings. Beyond the destructible core stand a water tower with the town's name on the tank and a concrete
 grain elevator beside the tracks, with flat-topped mesas along the horizon.

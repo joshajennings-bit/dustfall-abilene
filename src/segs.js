@@ -12,12 +12,20 @@ export const ST = { STATIC: 0, DYN: 1, GHOST: 2, FROZEN: 3, DEAD: 4 };
 export const MAX_DYN = 800;
 export const CHUNK_CAP = 24000;
 const CHUNK_RUN = 2000;   // rubble slots per render batch
-export const CAP = 150000 + CHUNK_CAP;
+export const PIECE_CAP = 14000;   // parts of wall panels that have had holes blown in them, and wall fragments in flight
+const PIECE_RUN = 2000;
+export const CAP = 150000 + CHUNK_CAP + PIECE_CAP;
 const HP = [60, 150, 95, 16, 1, 1, 16, 6, 1e9, 45, 70, 22, 12];
+// How far a charge's breach radius reaches for each kind of piece: piers and floors take a near-direct hit, the
+// light things hung on a facade come away much further out.
+const REACH = [1.0, 0.75, 1.25, 2.0, 1, 1, 2.5, 3.0, 0, 2.0, 1.2, 1.6, 1.6];
+// ...and the smallest breach radius that destroys each kind outright at that range; a weaker charge only weakens
+// it. A rocket (1.05) takes out a brick pier but not a concrete column, which wants a satchel charge (2.3).
+const HARD = [0.5, 0.9, 0.7, 0.3, 1, 1, 0.2, 0.1, 1, 0.3, 0.8, 0.4, 0.3];
 const PW = 5; // pillar structural weight (wall panel = 1)
-const BRIDGE = 2; // masonry can arch over a gap this many slots from a supported column
+const BRIDGE = 4; // the widest arch (in panels to a supported column either side) masonry forms high above a breach
 const SLAB_SPAN = 2;
-const COLLAPSE_RATIO = 0.6;
+const COLLAPSE_RATIO = 0.7;   // a storey that has lost 30% of what held it up gives way, and takes the building with it
 const GRAV = 12;
 
 export const sType = new Uint8Array(CAP);
@@ -47,9 +55,16 @@ const sUV = new Float32Array(CAP * 4);
 const sWin = new Float32Array(CAP * 4);
 const sTint = new Float32Array(CAP * 3);
 const sMat = new Float32Array(CAP * 16);
+const sSub = new Float32Array(CAP * 4);    // part of a wall panel: left, bottom of the part within the panel, panel width, height (0: a whole panel)
+const sHole = new Float32Array(CAP * 4);   // blast hole near this part: centre in panel metres, radius of the hole (0: scorch only), floor(scorch radius * 8) + shape seed
+const sPanel = new Int32Array(CAP).fill(-1);   // part -> the panel it was cut from
+const sVirt = new Uint8Array(CAP);         // 1: a panel that now exists only as its parts (still STATIC: it stands for its slot in the structure)
+const sStamp = new Int32Array(CAP);
 
 export let nSegs = 0;
-let nBase = 0, chunkNext = 0, total = 0;
+let nBase = 0, chunkNext = 0, total = 0, pieceBase = 1e9;
+const pieceFree = [];
+const panels = new Map();
 export const buildings = [];
 export const dyn = [];
 const ghosts = [];
@@ -181,6 +196,7 @@ function setSeg(id, o) {
   const t = o.tint;
   sTint[id * 3] = t[0]; sTint[id * 3 + 1] = t[1]; sTint[id * 3 + 2] = t[2];
   sBit[id] = 0; sHits[id] = 0;
+  sSub[id * 4] = sSub[id * 4 + 1] = sSub[id * 4 + 2] = sSub[id * 4 + 3] = 0; sHole[id * 4] = sHole[id * 4 + 1] = sHole[id * 4 + 2] = sHole[id * 4 + 3] = 0; sPanel[id] = -1; sVirt[id] = 0;
   sGlass[id] = -1; sPend[id] = 0; sDeps[id] = undefined; sNoCol[id] = sType[id] === T.AWNING || sType[id] === T.TRIM ? 1 : 0; sCol[id] = null; sBody[id] = null; sIdx[id] = -1; sCell[id] = -1;
 }
 export function addDep(host, dep) {
@@ -274,6 +290,8 @@ function makeBatch(base, material, a, e, cull) {
   geo.setAttribute('aUV', new THREE.InstancedBufferAttribute(sUV.subarray(a * 4, e * 4), 4).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('aWin', new THREE.InstancedBufferAttribute(sWin.subarray(a * 4, e * 4), 4));
   geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(sTint.subarray(a * 3, e * 3), 3));
+  geo.setAttribute('aSub', new THREE.InstancedBufferAttribute(sSub.subarray(a * 4, e * 4), 4).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('aHole', new THREE.InstancedBufferAttribute(sHole.subarray(a * 4, e * 4), 4).setUsage(THREE.DynamicDrawUsage));
   const m = new THREE.InstancedMesh(geo, material, 0);
   m.count = e - a;
   m.instanceMatrix = new THREE.InstancedBufferAttribute(sMat.subarray(a * 16, e * 16), 16).setUsage(THREE.DynamicDrawUsage);
@@ -311,7 +329,8 @@ function refitBounds(b) {
 // Build GPU buffers + fixed colliders once the whole city has been generated.
 export function finalize(scene, material) {
   nBase = nSegs;
-  total = nBase + CHUNK_CAP;
+  pieceBase = nBase + CHUNK_CAP;
+  total = pieceBase + PIECE_CAP;
   const base = new THREE.BoxGeometry(1, 1, 1);
   segBatch = new Uint16Array(total);
   for (const [a, e] of planBatches()) {
@@ -320,13 +339,22 @@ export function finalize(scene, material) {
     for (let id = a; id < e; id++) segBatch[id] = bi;
   }
   // loose rubble: a ring of slots, drawn in runs. A run is filled within a short time, so mostly in one place.
-  for (let a = nBase; a < total; a += CHUNK_RUN) {
-    const e = Math.min(a + CHUNK_RUN, total), bi = batches.length;
+  for (let a = nBase; a < pieceBase; a += CHUNK_RUN) {
+    const e = Math.min(a + CHUNK_RUN, pieceBase), bi = batches.length;
     const b = makeBatch(base, material, a, e, true);
     b.mesh.count = 0;
     batches.push(b); chunkBatches.push(b);
     for (let id = a; id < e; id++) segBatch[id] = bi;
   }
+  // wall parts: slots handed out and taken back as walls are holed and fall
+  for (let a = pieceBase; a < total; a += PIECE_RUN) {
+    const e = Math.min(a + PIECE_RUN, total), bi = batches.length;
+    const b = makeBatch(base, material, a, e, true);
+    b.mesh.count = 0;
+    batches.push(b);
+    for (let id = a; id < e; id++) segBatch[id] = bi;
+  }
+  for (let id = total - 1; id >= pieceBase; id--) pieceFree.push(id);
   for (let id = 0; id < nBase; id++) {
     writeMatrix(id);
     gridAdd(id);
@@ -363,6 +391,7 @@ function kill(id) {
   detach(id);
   sState[id] = ST.DEAD;
   hideMatrix(id);
+  if (id >= pieceBase) { sPanel[id] = -1; pieceFree.push(id); }
 }
 function pickVictim() {
   // free a pool slot: prefer old, slow bodies
@@ -375,9 +404,16 @@ function pickVictim() {
   }
   return bs < 2.5 ? best : -1;
 }
+// a length of wall that has broken loose is drawn with torn edges (flag: the fractional part of its fourth UV slot)
+function tear(id) {
+  if (sType[id] !== T.WALL) return;
+  const q = id * 4 + 3;
+  if (sUV[q] === Math.floor(sUV[q])) { sUV[q] += 0.25; markA(id); }
+}
 function makeDynamic(id, vx, vy, vz, wx, wy, wz) {
   if (sState[id] === ST.DEAD) return false;
-  if (dyn.length >= MAX_DYN) {
+  tear(id);
+  if (dyn.length >= MAX_DYN - 450 * loadK) {
     const v = pickVictim();
     if (v >= 0) freeze(v);
     else { makeGhost(id, vx, vy, vz, wx, wy, wz); return false; }
@@ -407,6 +443,7 @@ function makeDynamic(id, vx, vy, vz, wx, wy, wz) {
 }
 function makeGhost(id, vx, vy, vz, wx, wy, wz) {
   if (sState[id] === ST.DEAD) return;
+  tear(id);
   detach(id);
   sState[id] = ST.GHOST; sIdx[id] = ghosts.length; ghosts.push(id);
   const p = id * 3;
@@ -546,7 +583,7 @@ const farFromCamera = (x, z, d) => { const c = G.camera && G.camera.position; re
 // Grit: `n` small bits thrown from random points of a box (half extents hx,hy,hz in the frame of `tq`). Sizes follow
 // a power law, so most are pebbles and a few are fist- to head-sized. A token bucket keeps a big collapse from
 // flooding the rubble ring.
-let gritBudget = 3000;
+let gritBudget = 2200;
 function grit(type, style, px, py, pz, hx, hy, hz, n, tint, vx, vy, vz, spread) {
   n = Math.min(n, gritBudget | 0);
   gritBudget -= n;
@@ -564,7 +601,11 @@ function grit(type, style, px, py, pz, hx, hy, hz, n, tint, vx, vy, vz, spread) 
 // Break a segment apart. `fine` 0..1 sets how far the break-up goes: near 0 a few big slabs, near 1 many blocks of
 // every size plus a spray of grit. Pieces fly as rigid bodies while the pool allows; the small ones, and everything
 // once the pool is busy, fly as light bouncing bits.
-const RIGID_FRAGS = 400;
+let RIGID_FRAGS = 400;
+// 0..1: how far over budget the simulation is running on this machine (from the measured cost of a tick). As it
+// rises, fewer pieces get rigid bodies, bodies settle sooner and less grit is thrown, so a big collapse costs a slow
+// CPU about what it costs a fast one.
+let loadK = 0;
 const tq = [0, 0, 0, 1];
 function fracture(id, vx, vy, vz, spread, ghostOnly, fine) {
   if (fine === undefined) fine = 0.5;
@@ -634,12 +675,18 @@ function releaseDeps(id, vx, vy, vz) {
       // collapse most are simply lost in the falling mass
       const B = sBld[c] >= 0 ? buildings[sBld[c]] : null;
       if (B && B.collapsing && rnd() < 0.6) { kill(c); continue; }
-      makeGhost(c, vx * 0.6 + (rnd() - 0.5) * 1.5, vy * 0.6, vz * 0.6 + (rnd() - 0.5) * 1.5, (rnd() - 0.5) * 4, (rnd() - 0.5) * 4, (rnd() - 0.5) * 4);
+      // a long pier or cornice length does not come away whole: it parts into a few blocks as it goes
+      const cp3 = c * 3;
+      if (Math.max(sSize[cp3], sSize[cp3 + 1], sSize[cp3 + 2]) > 1.3 && ghosts.length < 1500 && loadK < 0.6 && !farFromCamera(sPos[cp3], sPos[cp3 + 2], 120)) fracture(c, vx * 0.6, vy * 0.6, vz * 0.6, 1.5, true, 0.1);
+      else makeGhost(c, vx * 0.6 + (rnd() - 0.5) * 1.5, vy * 0.6, vz * 0.6 + (rnd() - 0.5) * 1.5, (rnd() - 0.5) * 4, (rnd() - 0.5) * 4, (rnd() - 0.5) * 4);
       continue;
     }
+    if (sVirt[c]) { failPanel(panels.get(c), vx * 0.6, vy * 0.6, vz * 0.6, true); continue; }
     releaseDeps(c, vx, vy, vz);
     if (sBld[c] >= 0) { buildings[sBld[c]].lost++; G.stats.segsDestroyed++; }
-    makeDynamic(c, vx * 0.6 + (rnd() - 0.5), vy * 0.6, vz * 0.6 + (rnd() - 0.5), (rnd() - 0.5) * 3, (rnd() - 0.5) * 3, (rnd() - 0.5) * 3);
+    const cp3 = c * 3, ux = vx * 0.6 + (rnd() - 0.5), uy = vy * 0.6, uz = vz * 0.6 + (rnd() - 0.5);
+    if (c < nBase && sType[c] === T.WALL && sSize[cp3] * sSize[cp3 + 1] > 5 && pieceFree.length > 2500 && ghosts.length < 1500 && loadK < 0.5 && !farFromCamera(sPos[cp3], sPos[cp3 + 2], 150) && splitPanel(c, ux, uy, uz, (rnd() - 0.5) * 3, (rnd() - 0.5) * 3, (rnd() - 0.5) * 3, dyn.length < 400)) { /* in lengths */ }
+    else makeDynamic(c, ux, uy, uz, (rnd() - 0.5) * 3, (rnd() - 0.5) * 3, (rnd() - 0.5) * 3);
     wakeAbove(c);
   }
 }
@@ -676,6 +723,7 @@ function schedule(id, t, mode) {
 function doRelease(id, mode) {
   const st = sState[id];
   if (st !== ST.STATIC && st !== ST.FROZEN) return;
+  if (st === ST.STATIC && sPanel[id] >= 0) return;   // parts of a holed panel go when their panel does
   const p = id * 3;
   const x = sPos[p], y = sPos[p + 1], z = sPos[p + 2];
   let vx = (rnd() - 0.5) * 0.8, vy = -rnd() * 0.8, vz = (rnd() - 0.5) * 0.8;
@@ -699,17 +747,29 @@ function doRelease(id, mode) {
     if (mode >= 1) {
       const cam = G.camera.position;
       const dc = Math.hypot(x - cam.x, z - cam.z);
-      if (B.dynBudget <= 0 || dyn.length > MAX_DYN - 30) wantDyn = false;
+      if (B.dynBudget <= 0 || dyn.length > 520 - 250 * loadK) wantDyn = false;
       else if (sType[id] === T.SLAB) wantDyn = rnd() < 0.3;
       else if (dc > 170) wantDyn = rnd() < 0.35;
       if (wantDyn) B.dynBudget--;
     }
   }
-  if (st === ST.STATIC) {
+  let done = false;
+  if (st === ST.STATIC && sVirt[id]) { failPanel(panels.get(id), vx, vy, vz, wantDyn); done = true; }
+  else if (st === ST.STATIC) {
     releaseDeps(id, vx, vy, vz);
     onGone(id, x, y - 3, z);
+    const type = sType[id];
+    if (id < nBase && !farFromCamera(x, z, 150)) {
+      // nothing this size comes down in one piece: a floor bay breaks up as it drops, a wall panel parts into a
+      // few uneven lengths (which shatter where they land)
+      if (type === T.SLAB && mode === 0 && ghosts.length < 1500) { fracture(id, vx, vy, vz, 1.5, !wantDyn, 0.12); done = true; }
+      else if (type === T.WALL && sSize[p] * sSize[p + 1] > 5 && pieceFree.length > 2500 && ghosts.length < 1500 && loadK < 0.5) done = splitPanel(id, vx, vy, vz, wx, wy, wz, wantDyn);
+      // a pier, a post or a run of cornice parts into two or three lengths and some loose brick
+      else if ((type === T.PILLAR || type === T.CORNICE || type === T.TRIM) && Math.max(sSize[p], sSize[p + 1], sSize[p + 2]) > 1.3 && ghosts.length < 1500 && loadK < 0.6 && rnd() < 0.85) { fracture(id, vx, vy, vz, 1.2, !wantDyn, 0.1); done = true; }
+    }
   } else if (!sBit[id]) wakeAbove(id);
-  if (wantDyn) makeDynamic(id, vx, vy, vz, wx, wy, wz);
+  if (done) { /* already in pieces */ }
+  else if (wantDyn) makeDynamic(id, vx, vy, vz, wx, wy, wz);
   else makeGhost(id, vx, vy - 1, vz, wx, wy, wz);
   if (st === ST.STATIC && G.fx) {
     if (rnd() < 0.3) G.fx.dust(x, y, z, 2.2 + rnd() * 2.5, 0.8);
@@ -718,16 +778,17 @@ function doRelease(id, mode) {
 }
 
 // ---- structural integrity ---------------------------------------------------------------------------
-let tA = new Uint8Array(4096), tB = new Uint8Array(4096), tC = new Uint8Array(4096), tD = new Uint8Array(4096), tE = new Int8Array(4096), tQ = new Int32Array(4096);
+let tA = new Uint8Array(4096), tB = new Uint8Array(4096), tC = new Uint8Array(4096), tD = new Uint8Array(4096), tE = new Int8Array(4096), tQ = new Int32Array(4096), tG = new Uint8Array(4096);
 function ensureTmp(n) {
   if (tA.length >= n) return;
-  tA = new Uint8Array(n); tB = new Uint8Array(n); tC = new Uint8Array(n); tD = new Uint8Array(n); tE = new Int8Array(n); tQ = new Int32Array(n);
+  tA = new Uint8Array(n); tB = new Uint8Array(n); tC = new Uint8Array(n); tD = new Uint8Array(n); tE = new Int8Array(n); tQ = new Int32Array(n); tG = new Uint8Array(n);
 }
 function solve(B) {
   if (B.collapsing) return;
   const F = B.F, nS = B.ringW.length, nC = B.icol.length ? B.icol[0].length : 0, nCell = B.cellNbr.length / 4;
   ensureTmp(Math.max(nS, nC, nCell) + 4);
-  const sup = tA, vs = tB, prev = tC, icS = tD, depth = tE, queue = tQ;
+  const sup = tA, vs = tB, prev = tC, icS = tD, depth = tE, queue = tQ, age = tG;
+  for (let j = 0; j < nS; j++) age[j] = 0;
   const baseOK = !B.parent || (B.parent.roofOK && !B.parent.collapsing);
   let fail = -1, cap = 0;
   const now = G.time;
@@ -738,11 +799,15 @@ function solve(B) {
     for (let j = 0; j < nS; j++) {
       if (vs[j]) { sup[j] = 1; continue; }
       if (sState[ring[j]] !== ST.STATIC) { sup[j] = 0; continue; }
+      // Masonry arches over a gap below it, but only so far: straight above the gap just one panel's width, and a
+      // panel more for each storey further up, so a wide breach brings down a stepped wedge of the wall above it.
+      const br = Math.min(age[j], BRIDGE);
       let L = false, R = false;
-      for (let k = 1; k <= BRIDGE; k++) { const jj = (j - k + nS) % nS; if (sState[ring[jj]] !== ST.STATIC) break; if (vs[jj]) { L = true; break; } }
-      for (let k = 1; k <= BRIDGE && L; k++) { const jj = (j + k) % nS; if (sState[ring[jj]] !== ST.STATIC) break; if (vs[jj]) { R = true; break; } }
+      for (let k = 1; k <= br; k++) { const jj = (j - k + nS) % nS; if (sState[ring[jj]] !== ST.STATIC) break; if (vs[jj]) { L = true; break; } }
+      for (let k = 1; k <= br && L; k++) { const jj = (j + k) % nS; if (sState[ring[jj]] !== ST.STATIC) break; if (vs[jj]) { R = true; break; } }
       sup[j] = L && R ? 1 : 0;
     }
+    for (let j = 0; j < nS; j++) age[j] = sup[j] ? 0 : Math.min(age[j] + 1, 100);
     for (let j = 0; j < nS; j++) {
       const id = ring[j];
       if (sState[id] === ST.STATIC) { if (sup[j]) cap += B.ringW[j]; else schedule(id, now + 0.05 + rnd() * 0.3, 0); }
@@ -781,6 +846,7 @@ function solve(B) {
       }
       for (let c = 0; c < nCell; c++) if (depth[c] < 0 && sState[cells[c]] === ST.STATIC) schedule(cells[c], now + 0.1 + rnd() * 0.35, 0);
     }
+    (B.capNow || (B.capNow = new Float32Array(F)))[f] = cap;
     if (fail < 0 && cap < B.origCap[f] * COLLAPSE_RATIO) fail = f;
     for (let j = 0; j < nS; j++) prev[j] = sup[j];
   }
@@ -802,7 +868,7 @@ function collapseFrom(B, f, tOff, lean) {
     if (l > 0.5) { lx /= l; lz /= l; } else { const a = rnd() * 6.283; lx = Math.cos(a); lz = Math.sin(a); }
   }
   B.leanX = lx; B.leanZ = lz; B.failFloor = f;
-  B.dynBudget = Math.max(60, Math.min(420, MAX_DYN - dyn.length - 80));
+  B.dynBudget = Math.max(60, Math.min(300, MAX_DYN - dyn.length - 80)) * (1 - 0.7 * loadK);
   const t0 = G.time + 0.1 + tOff;
   const segs = B.segs;
   let n = 0;
@@ -821,6 +887,347 @@ function collapseFrom(B, f, tOff, lean) {
   for (const c of B.children) collapseFrom(c, 0, (B.F - f) * 0.05, [lx, lz]);
 }
 
+// ---- holes in walls -----------------------------------------------------------------------------------
+// A blast does not knock a wall panel out whole: it punches a ragged hole through it. The panel is treated as a
+// grid of 0.3 m cells; the cells inside the hole are thrown out as rubble and what is left is re-cut into a few
+// boxes ("parts") that stay standing, drawn as crops of the original panel so the facade carries on across them.
+// The panel's own id stays STATIC but undrawn, and stands for its slot in the structural ring until too little of
+// it is left to carry the wall above. The exact outline of each hole is drawn by the shader (segs GLSL: holeSD),
+// which this code mirrors so that only cells wholly inside the outline are removed.
+const CELL = 0.3, HOLE_M = 0.13;
+const pl = [0, 0, 0], nrm = [0, 0, 0], pq = [0, 0, 0, 1];
+let gridTmp = new Uint8Array(1600), gridStack = new Int32Array(1600);
+function toPanel(id, x, y, z) {
+  const p = id * 3, q = id * 4;
+  pq[0] = -sQuat[q]; pq[1] = -sQuat[q + 1]; pq[2] = -sQuat[q + 2]; pq[3] = sQuat[q + 3];
+  qRot(pq, x - sPos[p], y - sPos[p + 1], z - sPos[p + 2], pl);
+  pl[0] += sSize[p] * 0.5; pl[1] += sSize[p + 1] * 0.5;
+  return pl;
+}
+const carvable = (id) => id < nBase && sType[id] === T.WALL && sBld[id] >= 0 && sSize[id * 3] >= 0.9 && sSize[id * 3 + 1] >= 0.9;
+function panelRec(id) {
+  let r = panels.get(id);
+  if (!r) {
+    const p = id * 3, W = sSize[p], H = sSize[p + 1];
+    const nx = Math.min(40, Math.max(2, Math.round(W / CELL))), ny = Math.min(40, Math.max(2, Math.round(H / CELL)));
+    r = { id, W, H, nx, ny, cw: W / nx, ch: H / ny, cells: new Uint8Array(nx * ny).fill(1), tag: new Uint8Array(nx * ny), holes: [], pieces: [], gone: 0, cut: false };
+    panels.set(id, r);
+  }
+  return r;
+}
+// the outline of a hole: a wobbly circle (same formula as holeSD in the shader)
+function holeEdge(r, s, dx, dy) {
+  const a = Math.atan2(dy, dx);
+  return r * (0.88 + 0.14 * Math.sin(3 * a + s * 6.283) + 0.10 * Math.sin(5 * a + s * 17) + 0.06 * Math.sin(9 * a + s * 29));
+}
+function inHole(hx, hy, hr, hs, x, y, m) {
+  const dx = x - hx, dy = y - hy, d = Math.hypot(dx, dy);
+  return d < hr * 1.19 - m && (d < hr * 0.57 - m || d < holeEdge(hr, hs, dx, dy) - m);
+}
+function carveCells(r, h) {
+  const { nx, ny, cw, ch, cells } = r, m = HOLE_M, e = h.r * 1.19;
+  const x0 = Math.max(0, Math.floor((h.x - e) / cw)), x1 = Math.min(nx - 1, Math.floor((h.x + e) / cw));
+  const y0 = Math.max(0, Math.floor((h.y - e) / ch)), y1 = Math.min(ny - 1, Math.floor((h.y + e) / ch));
+  let n = 0;
+  for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
+    const i = cy * nx + cx;
+    if (!cells[i]) continue;
+    const ax = cx * cw, ay = cy * ch;
+    if (inHole(h.x, h.y, h.r, h.s, ax + cw / 2, ay + ch / 2, m) && inHole(h.x, h.y, h.r, h.s, ax, ay, m) && inHole(h.x, h.y, h.r, h.s, ax + cw, ay, m) && inHole(h.x, h.y, h.r, h.s, ax, ay + ch, m) && inHole(h.x, h.y, h.r, h.s, ax + cw, ay + ch, m)) { cells[i] = 0; n++; }
+  }
+  return n;
+}
+// Masonry left hanging in mid-air with no path to the panel's edge comes down. Returns the number of cells dropped.
+function dropIslands(r) {
+  const { nx, ny, cells } = r, N = nx * ny;
+  if (gridTmp.length < N) { gridTmp = new Uint8Array(N); gridStack = new Int32Array(N); }
+  const mark = gridTmp, st = gridStack;
+  let sp = 0, solid = 0;
+  for (let i = 0; i < N; i++) {
+    mark[i] = 0;
+    if (!cells[i]) continue;
+    solid++;
+    const cx = i % nx, cy = (i / nx) | 0;
+    if (cx === 0 || cy === 0 || cx === nx - 1 || cy === ny - 1) { mark[i] = 1; st[sp++] = i; }
+  }
+  let seen = sp;
+  while (sp > 0) {
+    const i = st[--sp], cx = i % nx, cy = (i / nx) | 0;
+    if (cx > 0 && cells[i - 1] && !mark[i - 1]) { mark[i - 1] = 1; st[sp++] = i - 1; seen++; }
+    if (cx < nx - 1 && cells[i + 1] && !mark[i + 1]) { mark[i + 1] = 1; st[sp++] = i + 1; seen++; }
+    if (cy > 0 && cells[i - nx] && !mark[i - nx]) { mark[i - nx] = 1; st[sp++] = i - nx; seen++; }
+    if (cy < ny - 1 && cells[i + nx] && !mark[i + nx]) { mark[i + nx] = 1; st[sp++] = i + nx; seen++; }
+  }
+  if (seen === solid) return 0;
+  let n = 0;
+  for (let i = 0; i < N; i++) if (cells[i] && !mark[i]) { cells[i] = 0; n++; }
+  return n;
+}
+// Share of the panel's load-bearing width that still runs (nearly) unbroken from bottom to top. The strip above
+// and below a window opening never carried load, so only the masonry either side of it counts.
+function bearing(r) {
+  const { nx, ny, cells, cw } = r, q = r.id * 4;
+  const win = (sInfo[q + 2] & 1) !== 0, wx0 = sWin[q] - sWin[q + 2], wx1 = sWin[q] + sWin[q + 2];
+  let b = 0, all = 0;
+  for (let cx = 0; cx < nx; cx++) {
+    const x = (cx + 0.5) * cw;
+    if (win && x > wx0 && x < wx1) continue;
+    all++;
+    let c = 0;
+    for (let cy = 0; cy < ny; cy++) c += cells[cy * nx + cx];
+    if (c >= ny * 0.8) b++;
+  }
+  return all ? b / all : 0;
+}
+function addHole(r, h) {
+  const hs = r.holes;
+  // the shape seed travels to the shader in the fraction of a float that also carries the scorch radius: keep
+  // exactly the value the shader will see
+  const w = Math.fround(Math.floor(Math.min(h.o, 30) * 8) + Math.min(h.s, 0.999));
+  h.w = w; h.s = w - Math.floor(w);
+  if (!(h.r > 0)) for (const o of hs) if (o.o >= h.o * 0.9 && Math.hypot(o.x - h.x, o.y - h.y) < h.o * 0.25) return false;   // already scorched here
+  if (hs.length >= 14) {
+    let k = hs.findIndex((o) => !(o.r > 0));
+    hs.splice(k < 0 ? 0 : k, 1);
+  }
+  hs.push(h);
+  return true;
+}
+// Which hole each remaining cell answers to (its outline may cross the cell, or its scorch reaches it).
+function tagCells(r) {
+  const { nx, ny, cw, ch, cells, tag, holes } = r;
+  for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) {
+    const i = cy * nx + cx;
+    tag[i] = 0;
+    if (!cells[i]) continue;
+    const x = (cx + 0.5) * cw, y = (cy + 0.5) * ch;
+    let bv = 1e9;
+    for (let k = 0; k < holes.length; k++) {
+      const h = holes[k], d = Math.hypot(x - h.x, y - h.y);
+      if (d > h.o + 0.3) continue;
+      const v = h.r > 0 ? d - h.r : 100 + d - h.o;
+      if (v < bv) { bv = v; tag[i] = k + 1; }
+    }
+  }
+}
+function pieceOf(P, left, bot, pw, ph, W, H) {
+  const p = P * 3, q = P * 4, ox = left + pw / 2 - W / 2, oy = bot + ph / 2 - H / 2;
+  pq[0] = sQuat[q]; pq[1] = sQuat[q + 1]; pq[2] = sQuat[q + 2]; pq[3] = sQuat[q + 3];
+  qRot(pq, ox, oy, 0, tv);
+  const id = pieceFree.pop();
+  if (id === undefined) return -1;
+  setSeg(id, {
+    type: T.WALL, bld: sBld[P], floor: sFloor[P], x: sPos[p] + tv[0], y: sPos[p + 1] + tv[1], z: sPos[p + 2] + tv[2], q: pq,
+    sx: pw, sy: ph, sz: sSize[p + 2], style: sInfo[q + 1], flags: sInfo[q + 2], seed: sInfo[q + 3],
+    u0: sUV[q] + ox, y0: sUV[q + 1] + bot, w0: sUV[q + 3], win: [sWin[q], sWin[q + 1], sWin[q + 2], sWin[q + 3]], tint: [sTint[p], sTint[p + 1], sTint[p + 2]],
+  });
+  const o = id * 4;
+  sUV[o + 2] = sUV[q + 2];
+  sSub[o] = left; sSub[o + 1] = bot; sSub[o + 2] = W; sSub[o + 3] = H;
+  const b = batches[segBatch[id]];
+  if (id - b.a + 1 > b.mesh.count) b.mesh.count = id - b.a + 1;
+  markA(id);
+  return id;
+}
+// Re-cut what is left of a panel into boxes: greedy rectangles over cells that answer to the same hole.
+function buildPieces(r) {
+  const { nx, ny, cw, ch, cells, tag, holes, W, H } = r, N = nx * ny, P = r.id;
+  if (gridTmp.length < N) { gridTmp = new Uint8Array(N); gridStack = new Int32Array(N); }
+  const used = gridTmp;
+  used.fill(0, 0, N);
+  for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) {
+    const i = cy * nx + cx;
+    if (!cells[i] || used[i]) continue;
+    const t = tag[i];
+    let w = 1;
+    while (cx + w < nx && cells[i + w] && !used[i + w] && tag[i + w] === t) w++;
+    let hh = 1;
+    grow: while (cy + hh < ny) {
+      for (let k = 0; k < w; k++) { const j = (cy + hh) * nx + cx + k; if (!cells[j] || used[j] || tag[j] !== t) break grow; }
+      hh++;
+    }
+    for (let a = 0; a < hh; a++) for (let k = 0; k < w; k++) used[(cy + a) * nx + cx + k] = 1;
+    const id = pieceOf(P, cx * cw, cy * ch, w * cw, hh * ch, W, H);
+    if (id < 0) return false;
+    if (t) { const h = holes[t - 1], o = id * 4; sHole[o] = h.x; sHole[o + 1] = h.y; sHole[o + 2] = h.r; sHole[o + 3] = h.w; }
+    sPanel[id] = P;
+    gridAdd(id);
+    writeMatrix(id);
+    r.pieces.push(id);
+  }
+  return true;
+}
+// Bring the drawn / collidable state of a panel in line with its record.
+function applyPanel(r) {
+  const P = r.id;
+  for (const id of r.pieces) { sPanel[id] = -1; kill(id); }
+  r.pieces.length = 0;
+  if (r.gone === 0 && !r.cut) {
+    // not holed (yet): the whole panel just carries the nearest scorch mark
+    let best = null, bv = -1e9;
+    const cx = r.W / 2, cy = r.H / 2;
+    for (const h of r.holes) { const v = h.o - Math.hypot(Math.max(Math.abs(h.x - cx) - cx, 0), Math.max(Math.abs(h.y - cy) - cy, 0)); if (v > bv) { bv = v; best = h; } }
+    if (best) { const o = P * 4; sHole[o] = best.x; sHole[o + 1] = best.y; sHole[o + 2] = 0; sHole[o + 3] = best.w; markA(P); }
+    return true;
+  }
+  if (!sVirt[P]) {
+    sVirt[P] = 1;
+    const col = sCol[P];
+    if (col) { nFixed--; G.collMap.delete(col.handle); G.world.removeCollider(col, false); sCol[P] = null; }
+    gridRemove(P);
+    hideMatrix(P);
+  }
+  tagCells(r);
+  return buildPieces(r);
+}
+// The panel can no longer stand: what is left of it falls, and its slot in the structure is gone.
+function failPanel(r, vx, vy, vz, rigidOK) {
+  const P = r.id, p = P * 3;
+  panels.delete(P);
+  const R0 = rubbleOf(P), type = R0.type, style = R0.style, tint = [R0.tint[0], R0.tint[1], R0.tint[2]];
+  const pcs = r.pieces.slice();
+  r.pieces.length = 0;
+  for (const id of pcs) {
+    if (sState[id] !== ST.STATIC) continue;
+    sPanel[id] = -1;
+    const ip = id * 3, a = sSize[ip] * sSize[ip + 1];
+    const ux = vx + (rnd() - 0.5) * 1.6, uy = vy + (rnd() - 0.5), uz = vz + (rnd() - 0.5) * 1.6;
+    if (a < 0.2) {
+      // a brick or two: one loose block
+      const c = allocChunk(type, sPos[ip], sPos[ip + 1], sPos[ip + 2], randQuat(rq), sSize[ip] * 0.9, sSize[ip + 1] * 0.9, sSize[ip + 2] * (0.45 + rnd() * 0.5), pieceTint(tint), rnd(), style);
+      sBit[c] = 1;
+      makeGhost(c, ux, uy, uz, rnd() * 10 - 5, rnd() * 10 - 5, rnd() * 10 - 5);
+      writeMatrix(c);
+      kill(id);
+    } else if (a < 1.0) fracture(id, ux, uy, uz, 2.5, !rigidOK, 0.3);
+    else if (!rigidOK || dyn.length >= RIGID_FRAGS || !makeDynamic(id, ux, uy, uz, rnd() * 2 - 1, rnd() - 0.5, rnd() * 2 - 1)) {
+      if (sState[id] !== ST.GHOST) makeGhost(id, ux, uy - 1, uz, rnd() * 2 - 1, rnd() - 0.5, rnd() * 2 - 1);
+    }
+  }
+  if (sState[P] === ST.STATIC) {
+    releaseDeps(P, vx, vy, vz);
+    onGone(P, sPos[p], sPos[p + 1], sPos[p + 2]);
+  }
+  sVirt[P] = 0;
+  kill(P);
+}
+// A whole panel coming loose breaks into a few uneven lengths of wall as it goes, each keeping its part of the facade.
+function splitPanel(id, vx, vy, vz, wx, wy, wz, wantDyn) {
+  const p = id * 3, o = id * 4, W = sSize[p], H = sSize[p + 1];
+  const m = shatterPattern(W, H, sSize[p + 2], 2 + ((rnd() * 3) | 0), 0.9);
+  if (m < 2 || pieceFree.length < m) return false;
+  const parts = [];
+  for (let i = 0; i < m; i++) parts.push(cut[i * 6], cut[i * 6 + 1], cut[i * 6 + 3], cut[i * 6 + 4]);
+  for (let i = 0; i < m; i++) {
+    const cx = parts[i * 4], cy = parts[i * 4 + 1], sx = parts[i * 4 + 2], sy = parts[i * 4 + 3];
+    const c = pieceOf(id, cx - sx / 2 + W / 2, cy - sy / 2 + H / 2, sx, sy, W, H);
+    if (c < 0) break;
+    const co = c * 4;
+    sHole[co] = sHole[o]; sHole[co + 1] = sHole[o + 1]; sHole[co + 2] = sHole[o + 2]; sHole[co + 3] = sHole[o + 3];
+    const ux = vx + (rnd() - 0.5) * 1.2, uy = vy - rnd() * 0.8, uz = vz + (rnd() - 0.5) * 1.2;
+    const ax = wx + (rnd() - 0.5) * 1.4, ay = wy + (rnd() - 0.5) * 0.6, az = wz + (rnd() - 0.5) * 1.4;
+    if (!(wantDyn && (i === 0 || dyn.length < RIGID_FRAGS) && makeDynamic(c, ux, uy, uz, ax, ay, az)) && sState[c] !== ST.GHOST) makeGhost(c, ux, uy - 1, uz, ax, ay, az);
+    writeMatrix(c);
+  }
+  panels.delete(id);
+  kill(id);
+  return true;
+}
+// Rubble thrown out of a fresh hole: mostly through the wall, away from the charge, with some spall coming back.
+function spall(r, h, nCells, side, pk) {
+  const P = r.id, p = P * 3, q = P * 4, th = sSize[p + 2];
+  tq[0] = sQuat[q]; tq[1] = sQuat[q + 1]; tq[2] = sQuat[q + 2]; tq[3] = sQuat[q + 3];
+  qRot(tq, 0, 0, 1, nrm);
+  const hx = Math.min(Math.max(h.x, 0), r.W), hy = Math.min(Math.max(h.y, 0), r.H);
+  qRot(tq, hx - r.W / 2, hy - r.H / 2, 0, tv);
+  const cx = sPos[p] + tv[0], cy = sPos[p + 1] + tv[1], cz = sPos[p + 2] + tv[2];
+  const R0 = rubbleOf(P), type = R0.type, style = R0.style, tint = [R0.tint[0], R0.tint[1], R0.tint[2]];
+  const area = nCells * r.cw * r.ch, far = farFromCamera(cx, cz, 150);
+  const nb = far ? 2 : Math.min(24, Math.round(2 + area * 5));
+  for (let i = 0; i < nb; i++) {
+    const a = rnd() * 6.283, rr = h.r * 0.85 * Math.sqrt(rnd());
+    const lx = h.x + Math.cos(a) * rr, ly = h.y + Math.sin(a) * rr;
+    if (lx < 0 || lx > r.W || ly < 0 || ly > r.H) continue;
+    qRot(tq, lx - r.W / 2, ly - r.H / 2, (rnd() - 0.5) * th, tv);
+    const s = 0.13 + rnd() * rnd() * 0.5;
+    const back = rnd() < 0.22, sp = back ? 2 + rnd() * 4 : (4 + rnd() * 9) * pk, dn = back ? side : -side;
+    const ox = Math.cos(a) * nrm[2], oz = -Math.cos(a) * nrm[0];   // outward from the hole centre, along the wall
+    const vx = nrm[0] * dn * sp + ox * rnd() * 3 + (rnd() - 0.5) * 2.5, vy = nrm[1] * dn * sp + Math.sin(a) * rnd() * 3 + 0.5 + rnd() * 2.5, vz = nrm[2] * dn * sp + oz * rnd() * 3 + (rnd() - 0.5) * 2.5;
+    const c = allocChunk(type, sPos[p] + tv[0], sPos[p + 1] + tv[1], sPos[p + 2] + tv[2], randQuat(rq), s * (0.8 + rnd() * 0.9), s * (0.5 + rnd() * 0.5), s * (0.6 + rnd() * 0.6), pieceTint(tint), rnd(), style);
+    const w = 6 + rnd() * 8;
+    if (!(s > 0.3 && dyn.length < RIGID_FRAGS && makeDynamic(c, vx, vy, vz, (rnd() - 0.5) * w, (rnd() - 0.5) * w, (rnd() - 0.5) * w))) {
+      sBit[c] = 1;
+      if (sState[c] !== ST.GHOST) makeGhost(c, vx, vy, vz, (rnd() - 0.5) * w, (rnd() - 0.5) * w, (rnd() - 0.5) * w);
+    }
+    writeMatrix(c);
+  }
+  if (!far) {
+    tq[0] = sQuat[q]; tq[1] = sQuat[q + 1]; tq[2] = sQuat[q + 2]; tq[3] = sQuat[q + 3];
+    grit(type, style, cx, cy, cz, h.r * 0.6, h.r * 0.6, th * 0.5, Math.round(5 + area * 11), tint, -side * nrm[0] * 5 * pk, 2, -side * nrm[2] * 5 * pk, 6);
+  }
+  if (G.fx) G.fx.dust(cx, cy, cz, 2 + h.r * 2, 1);
+}
+// One blast against one wall panel: break its glass, scorch it, and if the charge is close enough, hole it.
+function carveAt(P, x, y, z, R, B, hseed, pk) {
+  if (sState[P] !== ST.STATIC) return;
+  const p = P * 3, W = sSize[p], H = sSize[p + 1], th = sSize[p + 2];
+  toPanel(P, x, y, z);
+  const lx = pl[0], ly = pl[1], lz = pl[2];
+  const dzs = Math.max(Math.abs(lz) - th / 2, 0);
+  const dr = Math.hypot(Math.max(-lx, 0, lx - W), Math.max(-ly, 0, ly - H));
+  const d = Math.hypot(dr, dzs);
+  if (sGlass[P] >= 0) {
+    if (d < R * 0.5) shatterGlass(P, x, y, z);
+    else if (d < R * 2.2 && G.glass && G.glass.crack(sGlass[P], x, y, z)) G.stats.glass++;
+  }
+  if (d >= R) return;
+  const Bm = B * (sInfo[P * 4 + 1] === 1 ? 0.75 : 1), reach = Bm * 1.15;
+  const rc = dzs < reach ? Bm * Math.sqrt(1 - (dzs / reach) * (dzs / reach)) : 0;
+  const ro = Math.max(rc * 2.3, R * 0.3 * (1 - dzs / (R * 0.5)));   // how far out the wall is scorched and cracked
+  if (rc > 0.2 && dr < rc * 1.15) {
+    const r = panelRec(P), h = { x: lx, y: ly, r: rc, o: ro, s: hseed };
+    addHole(r, h);
+    r.cut = true;   // even a hole too small to take out a whole cell is drawn, so the panel is cut into parts for it
+    let n = carveCells(r, h);
+    if (n) n += dropIslands(r);
+    r.gone += n;
+    const side = lz >= 0 ? 1 : -1;
+    if (n) {
+      spall(r, h, n, side, pk);
+      G.stats.breaches = (G.stats.breaches | 0) + 1;
+      // sills and lintels that sat on the part that went
+      const dl = sDeps[P];
+      if (dl) for (let i = 0; i < dl.length; i++) {
+        const c = dl[i];
+        if (sType[c] !== T.TRIM || sState[c] !== ST.STATIC) continue;
+        toPanel(P, sPos[c * 3], sPos[c * 3 + 1], sPos[c * 3 + 2]);
+        const cx = Math.min(r.nx - 1, Math.max(0, Math.floor(pl[0] / r.cw))), cy = Math.min(r.ny - 1, Math.max(0, Math.floor(pl[1] / r.ch)));
+        if (!r.cells[cy * r.nx + cx]) makeGhost(c, (rnd() - 0.5) * 2, rnd(), (rnd() - 0.5) * 2, rnd() * 6 - 3, rnd() * 6 - 3, rnd() * 6 - 3);
+      }
+    }
+    const fail = n > 0 && (bearing(r) < 0.45 || r.gone > r.nx * r.ny * 0.62);
+    if (fail || !applyPanel(r)) {
+      const q = P * 4;
+      tq[0] = sQuat[q]; tq[1] = sQuat[q + 1]; tq[2] = sQuat[q + 2]; tq[3] = sQuat[q + 3];
+      qRot(tq, 0, 0, 1, nrm);
+      failPanel(r, -side * nrm[0] * 3 * pk, -0.5, -side * nrm[2] * 3 * pk, true);
+    }
+  } else if (ro > 0.4 && dr < ro) {
+    const r = panelRec(P);
+    if (addHole(r, { x: lx, y: ly, r: 0, o: ro, s: hseed }) && !applyPanel(r)) failPanel(r, 0, -0.5, 0, true);
+  }
+}
+// Is this point (on a wall part's collider) inside the visible outline of a hole? Projectiles fly through those.
+export function inBreach(id, x, y, z) {
+  if (id === undefined || id < pieceBase || sPanel[id] < 0) return false;
+  const o = id * 4;
+  if (sHole[o + 2] <= 0) return false;
+  toPanel(sPanel[id], x, y, z);
+  return inHole(sHole[o], sHole[o + 1], sHole[o + 2], sHole[o + 3] - Math.floor(sHole[o + 3]), pl[0], pl[1], -0.04);
+}
+// the segment a charge stuck to this collider should ride on
+export const segRoot = (id) => (sPanel[id] >= 0 ? sPanel[id] : id);
+
 // ---- blast damage ---------------------------------------------------------------------------------
 function distBox(id, x, y, z) {
   const p = id * 3, q = id * 4;
@@ -829,32 +1236,57 @@ function distBox(id, x, y, z) {
   const dx = Math.max(Math.abs(tv[0]) - sSize[p] * 0.5, 0), dy = Math.max(Math.abs(tv[1]) - sSize[p + 1] * 0.5, 0), dz = Math.max(Math.abs(tv[2]) - sSize[p + 2] * 0.5, 0);
   return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
-const breakList = [];
-export function blast(x, y, z, R, P) {
+const breakList = [], carveList = [];
+let blastSerial = 0;
+// R: how far the blast is felt (glass, loose things, scorching). B: breach radius, the size of hole the charge
+// tears in an ordinary brick wall it goes off against. P: push.
+export function blast(x, y, z, R, P, B) {
+  if (!(B > 0)) B = R * 0.1;
   const Rg = R * 2.2;
   activate(x, z, Rg + 8, true);
   const l = gridQuery(x, z, Rg + 6).slice();
-  breakList.length = 0;
+  breakList.length = 0; carveList.length = 0;
+  const serial = ++blastSerial;
   for (let i = 0; i < l.length; i++) {
     const id = l[i];
     const st = sState[id];
     if (st !== ST.STATIC && st !== ST.FROZEN) continue;
     const p = id * 3;
     if (Math.abs(sPos[p + 1] - y) > Rg + 6) continue;
+    const type = sType[id];
+    if (st === ST.STATIC && type === T.WALL && (sPanel[id] >= 0 || carvable(id))) {
+      // wall panels are holed, not knocked out whole (each panel once, however many parts it is in)
+      const par = sPanel[id] >= 0 ? sPanel[id] : id;
+      if (sStamp[par] !== serial) { sStamp[par] = serial; carveList.push(par); }
+      continue;
+    }
     const d = distBox(id, x, y, z);
     if (st === ST.FROZEN) {
-      if (d < R * 0.9) breakList.push(id, d);
+      if (d < Math.min(R * 0.9, B * 4 + 2.5)) breakList.push(id, d);
       continue;
     }
     if (d < Rg && sGlass[id] >= 0 && G.glass && G.glass.crack(sGlass[id], x, y, z)) G.stats.glass++;
     if (d >= R) continue;
     const f = 1 - d / R;
-    if (sType[id] === T.CONTEXT) { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + f * 0.8); markA(id); continue; }
-    sHp[id] -= P * f * f;
+    if (type === T.CONTEXT) { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + f * 0.8); markA(id); continue; }
+    // hard structure: destroyed inside its breach distance if the charge is big enough for it, weakened out to
+    // twice that distance or by a smaller charge, only scorched beyond
+    // (the towers are concrete-framed; the old blocks stand on brick piers and timber or cast-iron posts under
+    // timber floors, with a concrete deck only at the roof)
+    let hard = HARD[type], reach = REACH[type];
+    if (type === T.PILLAR && sInfo[id * 4 + 1] === 1) hard = 1.6;
+    else if (type === T.SLAB && (sInfo[id * 4 + 1] === 1 || (sInfo[id * 4 + 2] & 16))) { hard = 1.2; reach = 0.9; }
+    const Rb = B * reach, xd = Math.max(d - 0.25, 0) / Rb;
+    if (xd < 2) {
+      const q = Math.min(1, B / hard);
+      sHp[id] -= HP[type] * q * q * (xd < 1 ? 1.01 : 0.6 * (2 - xd) * (2 - xd));
+    }
     if (sHp[id] <= 0) breakList.push(id, d);
-    else { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + f * 0.9); markA(id); }
+    else if (xd < 2 || f > 0.35) { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + (xd < 2 ? 0.25 + f * 0.5 : (f - 0.35) * 0.6)); markA(id); }
   }
   const pk = Math.sqrt(P / 260);
+  const hseed = rnd();
+  for (let i = 0; i < carveList.length; i++) carveAt(carveList[i], x, y, z, R, B, hseed, pk);
   for (let i = 0; i < breakList.length; i += 2) {
     const id = breakList[i], d = breakList[i + 1];
     const st = sState[id];
@@ -864,21 +1296,22 @@ export function blast(x, y, z, R, P) {
     const dl = Math.hypot(dx, dy, dz) || 1;
     dx /= dl; dy = dy / dl + 0.3; dz /= dl;
     const f = Math.max(1 - d / R, 0);
-    const sp = (5 + 21 * f) * pk;
+    const sp = (4 + 15 * f) * pk;
     const vx = dx * sp, vy = dy * sp, vz = dz * sp;
     const type = sType[id];
     if (st === ST.FROZEN) {
+      const Rr = Math.min(R * 0.9, B * 4 + 2.5);
       wakeAbove(id);
       if (sBit[id]) {
         // loose grit is thrown again, or vaporised next to the charge
-        if (d < R * 0.18 && rnd() < 0.4) { kill(id); continue; }
+        if (d < Rr * 0.2 && rnd() < 0.4) { kill(id); continue; }
         const k = 0.5 + rnd() * 0.9;
         makeGhost(id, vx * k, Math.abs(vy) * k * 0.7 + 2 + rnd() * 4, vz * k, rnd() * 16 - 8, rnd() * 16 - 8, rnd() * 16 - 8);
         continue;
       }
-      if (sNoCol[id] && d > R * 0.4) makeGhost(id, vx * 0.4, Math.abs(vy) * 0.5 + 2, vz * 0.4, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2);
-      else if (d < R * 0.25 && rnd() < 0.5) { if (G.fx) G.fx.dust(sPos[p], sPos[p + 1], sPos[p + 2], 2, 0.8); kill(id); }
-      else if (d < R * 0.55 && (type <= T.SLAB || type === T.CHUNK || type === T.CHUNKC) && Math.max(sSize[p], sSize[p + 1], sSize[p + 2]) > 0.9) fracture(id, vx * 0.8, vy * 0.8 + 2, vz * 0.8, 4 * pk + 2, false, 0.5);   // rubble breaks down further
+      if (sNoCol[id] && d > Rr * 0.45) makeGhost(id, vx * 0.4, Math.abs(vy) * 0.5 + 2, vz * 0.4, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2);
+      else if (d < Rr * 0.28 && rnd() < 0.5) { if (G.fx) G.fx.dust(sPos[p], sPos[p + 1], sPos[p + 2], 2, 0.8); kill(id); }
+      else if (d < Rr * 0.6 && (type <= T.SLAB || type === T.CHUNK || type === T.CHUNKC) && Math.max(sSize[p], sSize[p + 1], sSize[p + 2]) > 0.9) fracture(id, vx * 0.8, vy * 0.8 + 2, vz * 0.8, 4 * pk + 2, false, 0.5);   // rubble breaks down further
       else makeDynamic(id, vx * 0.8, vy * 0.8 + 2, vz * 0.8, rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 4);
       continue;
     }
@@ -888,16 +1321,10 @@ export function blast(x, y, z, R, P) {
     sUV[id * 4 + 2] = Math.min(1, 0.35 + f * 0.6); markA(id);
     if (type === T.CORNICE || type === T.AWNING || type === T.TILE || type === T.METAL || type === T.SIGN || type === T.MARQUEE) {
       makeDynamic(id, vx, vy, vz, rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 4);
-    } else if (d < R * 0.2) {
-      if (G.fx) G.fx.dust(sPos[p], sPos[p + 1], sPos[p + 2], 3.5, 1);
-      fracture(id, vx * 1.2, vy * 1.2, vz * 1.2, 9 * pk + 3, false, 1);
-    } else if (d < R * 0.6) {
-      fracture(id, vx, vy, vz, 5 * pk + 2, false, 0.78 - 0.55 * (d / R));
-    } else if (rnd() < 0.8) {
-      // edge of the blast: the panel cracks into a few slabs
-      fracture(id, vx * 0.8, vy * 0.8, vz * 0.8, 3 * pk + 1.5, false, 0.1 + rnd() * 0.22);
     } else {
-      makeDynamic(id, vx * 0.7, vy * 0.7, vz * 0.7, rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 2);
+      // piers, floors and odd bits of wall inside the breach are broken small
+      if (G.fx && d < B) G.fx.dust(sPos[p], sPos[p + 1], sPos[p + 2], 3.5, 1);
+      fracture(id, vx, vy, vz, 5 * pk + 2, false, d < B ? 0.95 : 0.6);
     }
   }
   // push debris that is already flying
@@ -917,6 +1344,8 @@ export function blast(x, y, z, R, P) {
 // ---- per-frame update --------------------------------------------------------------------------------
 export function update(dt) {
   const now = G.time;
+  loadK = Math.min(1, Math.max(0, ((G.simLoad || 0) - 6) / 8));
+  RIGID_FRAGS = 400 - 280 * loadK;
   // due structural releases (rate-limited so a tower collapse cascades over many frames)
   let budget = 150;
   for (let i = 0; i < schN && budget > 0; ) {
@@ -948,7 +1377,7 @@ export function update(dt) {
     }
   }
   // pooled rigid bodies -> instances
-  const crowded = dyn.length > 520;
+  const crowded = dyn.length > 520 - 320 * loadK;
   for (let i = dyn.length - 1; i >= 0; i--) {
     const id = dyn[i], body = sBody[id];
     const t = body.translation(), r = body.rotation();
@@ -987,7 +1416,7 @@ export function update(dt) {
   }
   // ghosts: gravity only, settle on the rubble pile
   rayBudget = 260;
-  gritBudget = Math.min(3000, gritBudget + dt * 2200);
+  gritBudget = Math.min(2200, gritBudget + dt * 1700 * (1 - 0.8 * loadK));
   for (let i = ghosts.length - 1; i >= 0; i--) {
     const id = ghosts[i];
     if (sBit[id]) { stepBit(id, dt); continue; }
@@ -1076,13 +1505,13 @@ function land(id, gy) {
   if (G.fx && rnd() < 0.35) G.fx.dust(x, gy + 0.5, z, 3 + rnd() * 3, 0.9);
   if (G.audio && rnd() < 0.12) G.audio.rubble(x, gy, z, 0.45);
   listRemove(ghosts, id);
-  if ((sType[id] <= T.SLAB && rnd() < 0.72) || sType[id] === T.TRIM) {
+  if ((sType[id] <= T.SLAB && rnd() < 0.93) || sType[id] === T.TRIM) {
     // it breaks up where it lands: slabs and blocks of mixed sizes lying around the impact, grit thrown outward
     const R = rubbleOf(id), type = R.type, style = R.style, tint = [R.tint[0], R.tint[1], R.tint[2]];
     const far = farFromCamera(x, z, 160);
     const B = sBld[id] >= 0 ? buildings[sBld[id]] : null;
     const k = far ? 0.3 : Math.min(1, Math.max(0.35, 1400 / (B ? B.segs.length : 300)));   // big buildings: fewer pieces per panel
-    const m = shatterPattern(sx, sy, sz, Math.max(2, Math.round((3 + rnd() * 4) * k)), 0.5);
+    const m = shatterPattern(sx, sy, sz, Math.max(3, Math.round((4 + rnd() * 6) * k)), 0.4);
     const reach = 1 + Math.max(sx, sy, sz) * 0.45;
     for (let i = 0; i < m; i++) {
       const o = i * 6;
@@ -1099,6 +1528,7 @@ function land(id, gy) {
       grit(type, style, x, gy + 0.3, z, reach * 0.6, 0.2, reach * 0.6, Math.round((3 + rnd() * 5) * k), tint, sVel[p] * 0.3, 3, sVel[p + 2] * 0.3, 4.5);
     }
     sState[id] = ST.DEAD; hideMatrix(id);
+    if (id >= pieceBase) { sPanel[id] = -1; pieceFree.push(id); }
     return;
   }
   // lie down flat-ish
@@ -1127,7 +1557,7 @@ function flush() {
     if (b.mMax >= b.mMin) { addRange(b.mesh.instanceMatrix, (b.mMin - b.a) * 16, (b.mMax - b.mMin + 1) * 16); b.mMin = 1e9; b.mMax = -1; }
     if (b.aMax >= b.aMin) {
       const g = b.mesh.geometry.attributes, o = b.aMin - b.a, n = b.aMax - b.aMin + 1;
-      addRange(g.aInfo, o * 4, n * 4); addRange(g.aUV, o * 4, n * 4); addRange(g.aWin, o * 4, n * 4); addRange(g.aTint, o * 3, n * 3);
+      addRange(g.aInfo, o * 4, n * 4); addRange(g.aUV, o * 4, n * 4); addRange(g.aWin, o * 4, n * 4); addRange(g.aTint, o * 3, n * 3); addRange(g.aSub, o * 4, n * 4); addRange(g.aHole, o * 4, n * 4);
       b.aMin = 1e9; b.aMax = -1;
     }
     if (b.bd) fitBounds(b);

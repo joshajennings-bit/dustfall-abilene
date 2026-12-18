@@ -1,11 +1,11 @@
 // DUSTFALL — Downtown Abilene demolition sandbox. Entry point.
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { G } from './ctx.js';
+import { G, GRP_RAY, CODE_VEH } from './ctx.js';
 import { clamp } from './util.js';
 import { loadMap } from './map.js';
 import { buildCity, city, makeSignTexture, makeGhostTexture } from './city.js';
-import { finalize, setCulling, blast, update as segUpdate, counts, rubbleStats, buildings, sState, ST, demolish, activate } from './segs.js';
+import { finalize, setCulling, blast, update as segUpdate, counts, rubbleStats, buildings, sState, sPos, sType, sSize, ST, demolish, activate } from './segs.js';
 import { makeSegMaterial, makeSky, shared, SUN_DIR, HAZE, FOG_DENSITY } from './materials.js';
 import { buildVehicles, buildProps, vehicles, propsApi, cullVehicles, setVehicleCulling } from './things.js';
 import { initFX, fx } from './fx.js';
@@ -53,15 +53,16 @@ G.explode = (x, y, z, R, P, opts) => { pending.push([x, y, z, R, P, opts || {}])
 function doExplode(x, y, z, R, P, opts) {
   fx.explosion(x, y, z, R);
   audio.explosion(x, y, z, clamp(R / 9, 0.5, 1.4));
-  blast(x, y, z, R, P);
-  vehicles.blast(x, y, z, R, P);
-  propsApi.blast(x, y, z, R, P);
+  const B = opts.B || R * 0.1;
+  blast(x, y, z, R, P, B);
+  vehicles.blast(x, y, z, R, P, B);
+  propsApi.blast(x, y, z, R, P, B);
   // sympathetic detonation of nearby satchel charges
   for (let i = W.charges.length - 1; i >= 0; i--) {
     const c = W.charges[i];
     if (Math.hypot(c.p.x - x, c.p.y - y, c.p.z - z) < R * 0.45) {
       c.mesh.visible = false; W.charges.splice(i, 1);
-      pending.push([c.p.x, c.p.y, c.p.z, WEAPONS[2].R, WEAPONS[2].P, {}]);
+      pending.push([c.p.x, c.p.y, c.p.z, WEAPONS[2].R, WEAPONS[2].P, { B: WEAPONS[2].B }]);
     }
   }
   const ex = camera.position.x - x, ey = camera.position.y - y, ez = camera.position.z - z;
@@ -207,11 +208,14 @@ function frame(t) {
   last = t;
   if (!running) return;
   // below 30 FPS take up to three sub-steps so the game keeps real-time speed instead of going slow-motion
-  const n = Math.min(3, Math.max(1, Math.ceil(raw * 30 - 0.01)));
-  const dt = clamp(Math.min(raw, 0.1) / n, 1 / 240, 1 / 30);
+  // ...but only while a tick is cheap: when the simulation itself is what is slow, more of it per frame would only
+  // dig the hole deeper, so the game runs a little slow for a moment instead
+  const n = (G.simLoad || 0) > 8 ? 1 : Math.min(3, Math.max(1, Math.ceil(raw * 30 - 0.01)));
+  const dt = clamp(Math.min(raw, 0.1) / n, 1 / 240, n > 1 ? 1 / 30 : 1 / 24);
   const t0 = performance.now();
   for (let i = 0; i < n; i++) tick(dt);
   const t1 = performance.now();
+  G.simLoad = (G.simLoad || 0) + ((t1 - t0) / n - (G.simLoad || 0)) * 0.15;
   if (gpuTimer) gpuTimer.begin();
   render();
   if (gpuTimer) gpuTimer.end();
@@ -345,9 +349,12 @@ async function boot() {
     select(i) { selectWeapon(i); },
     photo(on) { setPhoto(on); },
     fire() { fireOnce(); },
+    seg(id) { return id >= 0 && id < CODE_VEH ? { type: sType[id], state: sState[id], pos: [sPos[id * 3], sPos[id * 3 + 1], sPos[id * 3 + 2]], size: [sSize[id * 3], sSize[id * 3 + 1], sSize[id * 3 + 2]] } : { code: id }; },
+    GRP_RAY,
     alt() { altOnce(); },
-    explode(x, y, z, R, P) { G.explode(x, y, z, R || 10, P || 260, {}); },
+    explode(x, y, z, R, P, B) { G.explode(x, y, z, R || 10, P || 260, { B }); },
     demolish,
+    struct(i) { const b = buildings[i]; return b ? { cap: Array.from(b.capNow || []).map((v, f) => +(v / b.origCap[f]).toFixed(2)), slots: b.ringW.length, cols: (b.icol[0] ? Array.from(b.icol[0]) : []).filter((id) => sState[id] === ST.STATIC).map((id) => [sPos[id * 3], sPos[id * 3 + 1], sPos[id * 3 + 2]]), piers: Array.from(b.ring[0]).filter((id, j) => b.ringW[j] > 1 && sState[id] === ST.STATIC).map((id) => [sPos[id * 3], sPos[id * 3 + 1], sPos[id * 3 + 2]]) } : null; },
     step(n, dt) { for (let i = 0; i < (n || 1); i++) tick(dt || 1 / 60); },
     render() { updateHUD(0.25, 1 / 60); render(); },
     simMs(n) { const t0 = performance.now(); for (let i = 0; i < n; i++) tick(1 / 60); return (performance.now() - t0) / n; },

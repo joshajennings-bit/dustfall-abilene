@@ -555,7 +555,25 @@ function classifyEdges(B) {
 // ---------------------------------------------------------------------------------------------------
 const glassM = [], glassA = [];
 // what each name on the sign atlas sells: 0 general store, 1 clothing, 2 cafe, 3 offices and showrooms (same order as `shops`)
-const SHOP_TRADE = [0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 3];
+// Shop names (invented) and the kind of interior each gets behind its window: 0 shelves of goods, 1 clothing,
+// 2 food counter, 3 plain office or parlour.
+const SHOPS = ['ABILENE DRUG CO.', 'WESTERN WEAR', 'CYPRESS ST. CAFE', 'HARDWARE & FEED', 'BOOTS & SADDLES', 'FRONTIER BANK', 'DRY GOODS', 'LONE STAR BAKERY', 'BARBER SHOP', 'T&P LUNCH ROOM', 'MERCANTILE CO.', 'FURNITURE', 'PINE ST. RECORDS', 'JEWELERS',
+  'KEY CITY NEWS', 'SHOE REPAIR', 'SODA FOUNTAIN', 'TAILOR & CLEANERS', 'FIVE & DIME', 'PRAIRIE BOOKS', 'CAMERA SHOP', 'OPTICIAN', 'MUSIC & PIANOS', 'RADIO REPAIR', 'FLORIST', 'TOYS & HOBBIES', 'STATIONERS', 'SEED & GRAIN', 'HATTER', 'ICE CREAM PARLOR'];
+const SHOP_TRADE = [0, 1, 2, 0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 3, 0, 3, 2, 1, 0, 0, 0, 3, 3, 0, 2, 0, 0, 0, 1, 2];
+// Every storefront bay takes the name whose nearest other use is furthest away, so the same shop does not turn up
+// twice in one view of a street.
+const shopSigns = [];
+function pickShop(x, z, salt) {
+  let best = 0, bv = -1;
+  for (let r = 0; r < SHOPS.length; r++) {
+    let d = 1e6;
+    for (let i = 0; i < shopSigns.length; i += 3) if (shopSigns[i + 2] === r) { const e = Math.hypot(shopSigns[i] - x, shopSigns[i + 1] - z); if (e < d) d = e; }
+    const v = Math.min(d, 400) + (hashInt(salt * 31 + r * 17) % 100) * 0.3;
+    if (v > bv) { bv = v; best = r; }
+  }
+  shopSigns.push(x, z, best);
+  return best;
+}
 function addGlass(host, x, y, z, yaw, w, h, type, seed) {
   const gi = glassA.length / 4;
   const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -794,9 +812,8 @@ function genBuilding(src, poly, baseY, F, st, cls, parent, R) {
           const sill = door ? 0.1 : isTall ? 0.5 : 0.55;
           win = [s.w / 2, sill, s.w / 2 - (isTall ? 0.5 : 0.24), fh - sill - (isTall ? 1.0 : 1.05)];
           flags |= 1 | 8;
-          // each bay takes the next name down the list (in steps of 5, so 14 bays pass before one repeats), and the
-          // room behind the glass is fitted out for that trade
-          srow = ((B.shopN = (B.shopN | 0) + 1) * 5 + Math.floor(seed * 97)) % 14;
+          // the room behind the glass is fitted out for the trade on the signboard
+          srow = pickShop(s.x, s.z, src.order * 131 + j);
           gtype = 1 + 16 * SHOP_TRADE[srow];
         } else if (s.w >= 1.9 && (!ground || s.cls === 0 || (j % 2 === 0 && st.type !== 2) || (st.type === 2 && j % 3 === 0)) && !(st.type === 2 && !ground && j % 2 === 1 && s.cls !== 0)) {
           if (isTall) { const sill = 1.0; win = [s.w / 2, sill, Math.min((s.w - 1.25) / 2, 1.35), fh - sill - 0.55]; gtype = 2; flags |= 1; }
@@ -1049,9 +1066,9 @@ function addTheaterSign(B, scene) {
 
 function makeSignTexture() {
   const cv = document.createElement('canvas');
-  cv.width = 1024; cv.height = 1024;
+  cv.width = 2048; cv.height = 1024;
   const c = cv.getContext('2d');
-  c.fillStyle = '#000'; c.fillRect(0, 0, 1024, 1024);
+  c.fillStyle = '#000'; c.fillRect(0, 0, 2048, 1024);
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
   const word = 'PARAMOUNT';
   c.font = '900 92px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif';
@@ -1059,12 +1076,13 @@ function makeSignTexture() {
   for (let i = 0; i < word.length; i++) c.fillText(word[i], 128, top + cell * (i + 0.5));
   c.font = '900 66px "Arial Black", Impact, Arial, sans-serif';
   { const t = 'NOW SHOWING \u2605 GIANT \u2605', k = Math.min(1, 720 / c.measureText(t).width); c.save(); c.translate(256 + 384, 1024 - 64); c.scale(k, 1); c.fillText(t, 0, 0); c.restore(); }   // squeezed to its own strip: it used to spill a letter into the blade sign's column
-  // fourteen storefront signboard rows (768 x 64 px each) to the right of the blade sign
-  const shops = ['ABILENE DRUG CO.', 'WESTERN WEAR', 'CYPRESS ST. CAFE', 'HARDWARE & FEED', 'BOOTS & SADDLES', 'FRONTIER BANK', 'DRY GOODS', 'LONE STAR BAKERY', 'BARBER SHOP', 'T&P LUNCH ROOM', 'MERCANTILE CO.', 'FURNITURE', 'PINE ST. RECORDS', 'JEWELERS'];
-  for (let r = 0; r < shops.length; r++) {
+  // storefront signboards, 768 x 64 px each, in two columns to the right of the blade sign: fourteen rows in the
+  // first (the marquee strip takes the bottom of it), sixteen in the second
+  for (let r = 0; r < SHOPS.length; r++) {
     c.font = (r % 3 === 1 ? 'italic ' : '') + '700 44px ' + (r % 2 ? 'Georgia, "Times New Roman", serif' : '"Arial Black", "Helvetica Neue", Arial, sans-serif');
-    const w = c.measureText(shops[r]).width, k = Math.min(1, 640 / w);
-    c.save(); c.translate(256 + 384, r * 64 + 33); c.scale(k, 1); c.fillText(shops[r], 0, 0); c.restore();
+    const w = c.measureText(SHOPS[r]).width, k = Math.min(1, 640 / w);
+    const col = r < 14 ? 0 : 1, row = r < 14 ? r : r - 14;
+    c.save(); c.translate(256 + col * 768 + 384, row * 64 + 33); c.scale(k, 1); c.fillText(SHOPS[r], 0, 0); c.restore();
   }
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.NoColorSpace;
@@ -1374,6 +1392,7 @@ function buildSkylineMarks(scene) {
 }
 
 export function buildCity(scene, map, renderer, onStatus) {
+  shopSigns.length = 0;
   prepare(map);
   findIntersections();
   onStatus('Paving streets…');

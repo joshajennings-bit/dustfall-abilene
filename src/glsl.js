@@ -70,6 +70,9 @@ attribute vec4 aInfo;   // kind, style, flags, seed
 attribute vec4 aUV;     // u offset along wall, base height, damage, spare
 attribute vec4 aWin;    // window: centre u, sill v, half width, height (panel-local metres)
 attribute vec3 aTint;
+attribute vec4 aSub;    // part of a holed wall panel: left, bottom within the panel, panel width, height
+attribute vec4 aHole;   // blast hole: centre (panel metres), radius of the hole (0: scorch only), floor(scorch radius*8) + shape seed
+flat varying vec4 vSub; flat varying vec4 vHole;
 varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; flat varying vec4 vInfo; flat varying vec4 vUVo; flat varying vec4 vWin; flat varying vec3 vTint; varying vec3 vCamL;
 float segHash(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 `;
@@ -82,7 +85,7 @@ export const SEG_VERT = /* glsl */ `
     vec3 j=vec3(segHash(position*7.3+aInfo.w*19.),segHash(position*5.1+aInfo.w*31.+3.),segHash(position*9.7+aInfo.w*7.+5.))-0.5;
     transformed+=j*0.42;
   }
-  vSz=vec4(sz,0.); vLp=((kd==4||kd==5)?position:transformed)*sz; vLn=normal; vInfo=aInfo; vUVo=aUV; vWin=aWin; vTint=aTint;
+  vSz=vec4(sz,0.); vLp=((kd==4||kd==5)?position:transformed)*sz; vLn=normal; vInfo=aInfo; vUVo=aUV; vWin=aWin; vTint=aTint; vSub=aSub; vHole=aHole;
   mat3 Rm=mat3(instanceMatrix[0].xyz/sz.x,instanceMatrix[1].xyz/sz.y,instanceMatrix[2].xyz/sz.z);
   vCamL=(cameraPosition-instanceMatrix[3].xyz)*Rm;
   vSz.w=dot(vec3(Rm[0].y,Rm[1].y,Rm[2].y),normal);   // how far this face points up in the world
@@ -91,10 +94,12 @@ export const SEG_VERT = /* glsl */ `
 
 export const SEG_FRAG_PARS = /* glsl */ `
 varying vec3 vLp; varying vec3 vLn; varying vec4 vSz; flat varying vec4 vInfo; flat varying vec4 vUVo; flat varying vec4 vWin; flat varying vec3 vTint; varying vec3 vCamL;
+flat varying vec4 vSub; flat varying vec4 vHole;
 uniform float uTime;
 uniform sampler2D uSignTex;
 uniform sampler2D uGhostTex;
 vec3 sAlbedo; float sRough; float sBump; vec3 sEmis; float sAO;
+vec2 gPS; float gHK;   // wall: size of the whole panel this fragment belongs to; how scorched it is by the nearest blast hole, 0..1
 
 bool fb(float f,float bit){return mod(floor(f/bit+0.001),2.0)>0.5;}
 float det2(vec2 p){vec2 q=p/vec2(0.22,0.078);vec2 fw=fwidth(q);return 1.0-smoothstep(0.10,0.42,max(fw.x,fw.y));}
@@ -148,6 +153,20 @@ vec3 accentCol(float s){
   if(k<4.5) return S3(0.22,0.46,0.47);
   return S3(0.62,0.45,0.19);
 }
+// signed distance to the outline of this part's blast hole: a wobbly circle (mirrored by holeEdge in segs.js)
+float holeSD(vec2 p){
+  vec2 d=p-vHole.xy; float a=atan(d.y,d.x); float s=fract(vHole.w);
+  return length(d)-vHole.z*(0.88+0.14*sin(3.*a+s*6.283)+0.10*sin(5.*a+s*17.)+0.06*sin(9.*a+s*29.));
+}
+// Everything missing from a wall panel at p (panel metres): the blast hole cut in it, and, once the panel has broken
+// loose, a ragged margin all round, so a falling length of wall has torn brick edges instead of ruled ones.
+bool gHoleOn; float gTM; vec2 gTO; vec2 gTS; float gTSeed;
+float voidSD(vec2 p){
+  float d=1e3;
+  if(gHoleOn) d=holeSD(p);
+  if(gTM>0.){ vec2 q=p-gTO; float e=min(min(q.x,gTS.x-q.x),min(q.y,gTS.y-q.y)); if(e<gTM) d=min(d,e-gTM*(0.10+0.90*vnoise(p*1.9+gTSeed))); }
+  return d;
+}
 float winSD(vec2 p,float arch){
   float cx=vWin.x,y0=vWin.y,hw=vWin.z,wh=vWin.w;
   vec2 q=vec2(abs(p.x-cx),p.y-y0);
@@ -175,7 +194,7 @@ float fauxText(vec2 p,float seed){
 }
 
 void wallFront(vec2 uv,vec2 g,vec3 vdir){
-  float w=vSz.x,h=vSz.y; float fl=vInfo.z; float seed=vInfo.w; int style=int(vInfo.y+0.5);
+  float w=gPS.x,h=gPS.y; float fl=vInfo.z; float seed=vInfo.w; int style=int(vInfo.y+0.5);
   bool hasWin=fb(fl,1.); float arch=mod(floor(fl/2.+0.001),4.);
   bool store=fb(fl,8.),top=fb(fl,16.),belt=fb(fl,32.),party=fb(fl,64.),groundF=fb(fl,128.);
   vec3 accent=accentCol(seed);
@@ -307,7 +326,8 @@ void wallFront(vec2 uv,vec2 g,vec3 vdir){
       float sx=(uv.x-0.5*(w-sw))/sw; float ty=(uv.y-(yb+wh+0.45-0.5*sth))/sth;
       float srow=floor(vUVo.w+0.5);   // the name row is chosen per bay when the building is generated
       vec2 sgr=vec2(sx*0.75,ty*0.0625);
-      float txt=textureGrad(uSignTex,vec2(0.25+clamp(sx,0.,1.)*0.75,1.-(srow+1.-clamp(ty,0.02,0.98))*0.0625),dFdx(sgr),dFdy(sgr)).r*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
+      float scol=step(13.5,srow); srow-=14.*scol;   // second column of the name sheet
+      float txt=textureGrad(uSignTex,vec2(0.125+scol*0.375+clamp(sx,0.,1.)*0.375,1.-(srow+1.-clamp(ty,0.02,0.98))*0.0625),dFdx(sgr)*0.5,dFdy(sgr)).r*step(0.,ty)*step(ty,1.)*step(0.,sx)*step(sx,1.);
       float brd=step(uv.y,yb+wh+0.13)+step(yb+wh+0.77,uv.y);
       vec3 fc=mix(board,ink,max(txt,brd*0.6));
       col=mix(col,fc,fas); bump=mix(bump,0.02,fas);
@@ -372,11 +392,43 @@ void segSurface(){
   vec3 lp=vLp, sz=vSz.xyz, n=vLn;
   vec3 vdir=normalize(vCamL-vLp);
   float seed=vInfo.w; float y0=vUVo.y; float dmg=vUVo.z; float fl=vInfo.z; int style=int(vInfo.y+0.5);
-  sAlbedo=vec3(0.5); sRough=0.9; sBump=0.; sEmis=vec3(0.); sAO=1.;
+  sAlbedo=vec3(0.5); sRough=0.9; sBump=0.; sEmis=vec3(0.); sAO=1.; gHK=0.;
   if(kind==0){
     vec2 g=vec2(vUVo.x+lp.x,y0+lp.y+sz.y*0.5);
     vec2 uv=vec2(lp.x+sz.x*0.5,lp.y+sz.y*0.5);
-    if(n.z>0.5) wallFront(uv,g,vdir);
+    gPS=sz.xy;
+    if(vSub.z>0.){ uv+=vSub.xy; gPS=vSub.zw; }   // a part of a holed panel draws its crop of the whole
+    bool rim=false;
+    gHoleOn=false; gTM=0.;
+    if(fract(vUVo.w)>0.1){ gTM=min(0.42,0.34*min(sz.x,sz.y)); gTO=uv-vec2(lp.x+sz.x*0.5,lp.y+sz.y*0.5); gTS=sz.xy; gTSeed=seed*37.; }
+    float hd=1e3;
+    if(vHole.w>=1.){
+      float ho=floor(vHole.w)*0.125; hd=length(uv-vHole.xy);
+      gHK=smoothstep(ho,max(vHole.z,0.3*ho),hd);
+      gHoleOn=vHole.z>0.;
+    }
+    if(gTM>0.||(gHoleOn&&hd<vHole.z*1.3)){
+      // masonry breaks along its joints: each fragment answers for the brick (or lump of stone) it is part of
+      vec2 hp;
+      if(style==1||style==2) hp=uv+(vec2(vnoise(g*4.3),vnoise(g*4.3+7.))-0.5)*0.18;
+      else { vec2 bq=g/vec2(0.22,0.078); float row=floor(bq.y); float off=0.5*mod(row,2.0); hp=uv+vec2((floor(bq.x+off)+0.5-off)*0.22,(row+0.5)*0.078)-g; }
+      if(voidSD(hp)<0.){
+        if(abs(n.z)<0.5) discard;
+        // looking into the gap: through it, or at the broken edge of the wall on its far side
+        vec2 sh=vdir.xy/max(abs(vdir.z),0.05)*sz.z;
+        if(voidSD(hp-sh)<0.) discard;
+        float ta=0.,tb=1.;
+        for(int i=0;i<4;i++){ float tm=0.5*(ta+tb); if(voidSD(hp-sh*tm)<0.) ta=tm; else tb=tm; }
+        vec2 cq=vec2(g.x+g.y*0.37+tb*sz.z,g.y);
+        vec3 core;
+        if(style==1||style==2) core=concreteTex(cq*1.7)*0.8;
+        else { float hh; core=brickTex(cq,mix(S3(0.52,0.47,0.40),vTint,0.55),seed,det2(g),hh); }
+        sAlbedo=core*(0.62+0.38*vnoise(cq*17.))*mix(1.0,0.5,tb); sAO=0.6; sRough=0.95; sBump=0.;
+        rim=true;
+      }
+    }
+    if(rim){}
+    else if(n.z>0.5) wallFront(uv,g,vdir);
     else if(n.z<-0.5) wallBack(uv,vdir);
     else {
       vec2 q=abs(n.x)>0.5?vec2(lp.z,g.y):vec2(g.x,lp.z);
@@ -556,7 +608,7 @@ void segSurface(){
       vec2 uv=vec2(lp.z/sz.z+0.5,lp.y/sz.y+0.5);
       if(n.x>0.) uv.x=1.-uv.x;
       vec2 pm=vec2(uv.x*sz.z,uv.y*sz.y);
-      float tx=texture2D(uSignTex,vec2(uv.x*0.25,uv.y)).r;
+      float tx=texture2D(uSignTex,vec2(uv.x*0.125,uv.y)).r;
       vec3 body=S3(0.36,0.05,0.05)*(0.8+0.3*vnoise(pm*6.));
       float edge=min(min(pm.x,sz.z-pm.x),min(pm.y,sz.y-pm.y));
       float band=step(edge,0.22);
@@ -582,7 +634,7 @@ void segSurface(){
       if(n.x>0.5||n.z<-0.5) a=1.-a;
       float yy=lp.y/sz.y+0.5;
       float rep=abs(n.x)>0.5?0.42:1.0;
-      float tx=texture2D(uSignTex,vec2(0.25+clamp(a,0.,1.)*0.75,yy*0.125)).r*step(abs(n.x),0.5);
+      float tx=texture2D(uSignTex,vec2(0.125+clamp(a,0.,1.)*0.375,yy*0.125)).r*step(abs(n.x),0.5);
       float border=step(yy,0.12)+step(0.88,yy);
       vec3 panel=S3(0.66,0.64,0.56);
       sAlbedo=mix(panel,S3(0.05,0.05,0.05),tx);
@@ -634,8 +686,11 @@ void segSurface(){
     sAlbedo=c; sRough=0.6; sBump=0.01*louv;
   }
   // ---- blast damage: soot, cracks
+  // around a blast hole the wall is scorched and cracked, fading out with distance (continuous across panels)
+  dmg=max(dmg,0.95*gHK);
   if(dmg>0.01){
     vec2 q=abs(n.x)>0.5?lp.zy:(abs(n.y)>0.5?lp.xz:lp.xy);
+    if(kind==0&&abs(n.z)>0.5) q=vec2(vUVo.x+lp.x,y0+lp.y+sz.y*0.5);
     float so=fbm(q*0.9+seed*11.);
     // soot: a warm grey scorch, heaviest in patches, never pure black
     sAlbedo=mix(sAlbedo,sAlbedo*vec3(0.36,0.33,0.30),clamp(dmg*(0.45+so),0.,0.85));

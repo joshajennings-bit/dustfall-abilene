@@ -101,6 +101,12 @@ function vehDynamic(v) {
   v.prevSp = 0;
 }
 
+// A wreck does not roll or slide like a car on its tyres: flat tyres, a dropped axle and torn sheet metal dig in.
+function wreckDrag(v) {
+  if (!v.body) return;
+  const k = Math.min(1, Math.max(0, (v.dmg - 0.3) / 0.5));
+  v.body.setLinearDamping(0.05 + 0.75 * k); v.body.setAngularDamping(0.35 + 1.0 * k);
+}
 const tipV = new THREE.Vector3();
 export function buildVehicles(scene, spawn) {
   const R = rng(1957);
@@ -184,20 +190,32 @@ export function buildVehicles(scene, spawn) {
 
 export const vehicles = {
   list,
-  blast(x, y, z, R, P) {
-    const Rr = R * 1.5, pk = Math.sqrt(P / 260);
+  // What a charge does to a parked car depends on its size (B, the breach radius) far more than on how far the
+  // bang carries: a rocket wrecks the car it hits, shoves it a metre or two and sets it alight; it dents and
+  // unglazes the ones parked either side and leaves the rest of the street alone. Only a satchel charge has the
+  // push to roll one over.
+  blast(x, y, z, R, P, B) {
+    if (!(B > 0)) B = R * 0.1;
+    const Rr = R * 0.9;
     for (const v of list) {
       const dx = v.x - x, dy = v.y - y, dz = v.z - z;
       const d = Math.max(Math.hypot(dx, dy, dz) - 1.2, 0);
       if (d > Rr) continue;
       const f = 1 - d / Rr;
-      v.dmg = Math.min(1, v.dmg + f * f * (P / 170));
-      if (f > 0.1) {
+      v.dmg = Math.min(1, v.dmg + f * f * B * 0.8);
+      // charges that go off together do not each give the car their whole shove: the nearest one sets it
+      let kick = B * 3.4 * f * f * f;   // m/s
+      if (v.kickT !== G.time) { v.kickT = G.time; v.kickV = 0; }
+      const had = v.kickV;
+      v.kickV = Math.max(had, kick);
+      kick = kick > had ? kick - had * 0.85 : kick * 0.15;
+      if (kick > 0.8) {
         vehDynamic(v);
+        wreckDrag(v);
         const l = Math.hypot(dx, dy, dz) || 1;
-        const sp = (2.5 + 12 * f * f) * pk * v.body.mass();   // a direct hit tosses a car a few metres, it does not put it on a roof
-        v.body.applyImpulse({ x: (dx / l) * sp, y: (dy / l + 0.6) * sp, z: (dz / l) * sp }, true);
-        const tw = sp * 0.9;
+        const sp = kick * v.body.mass();
+        v.body.applyImpulse({ x: (dx / l) * sp, y: (Math.max(dy / l, 0) + 0.35) * sp, z: (dz / l) * sp }, true);
+        const tw = sp * 0.55;
         v.body.applyTorqueImpulse({ x: (rnd() - 0.5) * tw, y: (rnd() - 0.5) * tw, z: (rnd() - 0.5) * tw }, true);
       }
       if (v.dmg > 0.42 && v.fuse < 0 && !v.exploded) v.fuse = 1.4 + rnd() * 3.2;
@@ -215,7 +233,7 @@ export const vehicles = {
           vehMatrix(v);
           const lv = v.body.linvel(), sp = Math.hypot(lv.x, lv.y, lv.z);
           if (v.prevSp > 7 && sp < v.prevSp * 0.5) {
-            v.dmg = Math.min(1, v.dmg + 0.18); dirty = true;
+            v.dmg = Math.min(1, v.dmg + 0.18); dirty = true; wreckDrag(v);
             if (G.fx) G.fx.pebbles(v.x, v.y, v.z, 6, 5, [0.5, 0.5, 0.55]);
             if (G.audio) G.audio.masonry(v.x, v.y, v.z, 0.9);
             if (v.dmg > 0.42 && v.fuse < 0 && !v.exploded) v.fuse = 1.2 + rnd() * 3;
@@ -246,11 +264,12 @@ export const vehicles = {
         if (G.audio && rnd() < dt * 8) G.audio.fire(v.x, v.y, v.z);
         if (v.fuse <= 0) {
           v.exploded = true; v.dmg = 1; v.burn = 1; v.after = 14 + rnd() * 8;
-          vehDynamic(v);
+          // the tank lets go: a fireball and a jolt that lifts the car on its springs, not a launch
+          vehDynamic(v); wreckDrag(v);
           const m = v.body.mass();
-          v.body.applyImpulse({ x: (rnd() - 0.5) * 4 * m, y: (7 + rnd() * 5) * m, z: (rnd() - 0.5) * 4 * m }, true);
-          v.body.applyTorqueImpulse({ x: (rnd() - 0.5) * 9 * m, y: (rnd() - 0.5) * 4 * m, z: (rnd() - 0.5) * 9 * m }, true);
-          G.explode(v.x, v.y + 0.3, v.z, 6.5, 150, { noVeh: v });
+          v.body.applyImpulse({ x: (rnd() - 0.5) * 1.5 * m, y: (2.2 + rnd() * 1.6) * m, z: (rnd() - 0.5) * 1.5 * m }, true);
+          v.body.applyTorqueImpulse({ x: (rnd() - 0.5) * 3 * m, y: (rnd() - 0.5) * 1.5 * m, z: (rnd() - 0.5) * 3 * m }, true);
+          G.explode(v.x, v.y + 0.3, v.z, 6.5, 150, { noVeh: v, B: 0.45 });
         }
       } else if (v.after > 0) {
         v.after -= dt; v.heat = Math.min(1, v.after / 8); dirty = true;
@@ -687,10 +706,14 @@ function dropStrand(si) {
 }
 
 let dynProps = 0;
+const PREACH = [2.0, 1.8, 1.3, 1.3, 3.0, 4.0, 3.2];   // per prop kind: how many breach radii away a charge still uproots it
 const geysers = [];
 export const propsApi = {
   list: props,
-  blast(x, y, z, R, P) {
+  // Street furniture: the bang rattles all of it, but only what stands inside a few breach radii is torn off its
+  // footing: light things (bins, meters, benches) from further out than cast-iron posts, trunks and hydrants.
+  blast(x, y, z, R, P, B) {
+    if (!(B > 0)) B = R * 0.1;
     const Rr = R * 0.85, pk = Math.sqrt(P / 260);
     for (const p of props) {
       if (p.st === 2) continue;
@@ -700,7 +723,8 @@ export const propsApi = {
       const d = Math.max(Math.hypot(dx, Math.max(Math.abs(dy) - PDIM[p.kind].h / 2, 0), dz) - 0.3, 0);
       if (d > Rr) continue;
       const f = 1 - d / Rr;
-      if (p.strands) { for (const s of p.strands) dropStrand(s); p.strands = null; }
+      if (p.strands && d < Rr * 0.6) { for (const s of p.strands) dropStrand(s); p.strands = null; }
+      if (p.st === 0 && d > B * PREACH[p.kind] + 0.4) continue;
       if (p.st === 0) {
         G.collMap.delete(p.col.handle); G.world.removeCollider(p.col, false); p.col = null;
         if (dynProps >= 48) { p.st = 2; propMatrix(p); if (G.fx) G.fx.dust(p.x, p.y, p.z, 2, 1); continue; }
@@ -712,7 +736,7 @@ export const propsApi = {
         if (p.kind === PK.HYDRANT && p.st === 1) geysers.push({ x: p.x, z: p.z, t: 26 });   // sheared off: the main runs until it loses pressure
       }
       if (p.body) {
-        const l = Math.hypot(dx, dy, dz) || 1, sp = (4 + 16 * f) * pk * p.body.mass();
+        const l = Math.hypot(dx, dy, dz) || 1, sp = (2 + 8 * f) * pk * p.body.mass();
         p.body.applyImpulse({ x: (dx / l) * sp, y: (0.5 + rnd() * 0.4) * sp, z: (dz / l) * sp }, true);
         p.body.applyTorqueImpulse({ x: (rnd() - 0.5) * sp * 0.6, y: (rnd() - 0.5) * sp * 0.2, z: (rnd() - 0.5) * sp * 0.6 }, true);
       }

@@ -4,13 +4,13 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { G, GRP_RAY, GRP_GREN, CODE_VEH, CODE_PROP } from './ctx.js';
 import { qRot, clamp } from './util.js';
 import { player, input } from './player.js';
-import { segPose } from './segs.js';
+import { segPose, inBreach, segRoot } from './segs.js';
 import { SUN_DIR } from './materials.js';
 
 export const WEAPONS = [
-  { name: 'HEAVY ROCKET LAUNCHER', short: 'RPG', cd: 0.85, R: 10.5, P: 265 },
-  { name: 'AUTO GRENADE LAUNCHER', short: 'MGL', cd: 0.2, R: 6.5, P: 170 },
-  { name: 'REMOTE SATCHEL CHARGE', short: 'C4', cd: 0.42, R: 7.5, P: 430 },
+  { name: 'HEAVY ROCKET LAUNCHER', short: 'RPG', cd: 0.85, R: 10.5, P: 265, B: 1.05 },
+  { name: 'AUTO GRENADE LAUNCHER', short: 'MGL', cd: 0.2, R: 6.5, P: 170, B: 0.5 },
+  { name: 'REMOTE SATCHEL CHARGE', short: 'C4', cd: 0.42, R: 9, P: 430, B: 2.3 },
 ];
 export const W = { cur: 0, next: -1, sw: 0, cd: 0, recoil: 0, charges: [], rockets: [], grenades: [], shots: 0, swayX: 0, swayY: 0, flash: 0, drum: 0, press: 0 };
 
@@ -311,7 +311,7 @@ function detonate() {
   const cs = W.charges.splice(0);
   const wp = WEAPONS[2];
   // all placed charges go in the same frame
-  for (const c of cs) { c.mesh.visible = false; G.explode(c.p.x, c.p.y, c.p.z, wp.R, wp.P, { c4: true }); }
+  for (const c of cs) { c.mesh.visible = false; G.explode(c.p.x, c.p.y, c.p.z, wp.R, wp.P, { c4: true, B: wp.B }); }
 }
 
 export function selectWeapon(i) {
@@ -348,13 +348,15 @@ export function updateWeapons(dt) {
     const r = W.rockets[i];
     const sp = 88, step = sp * dt;
     G.activate(r.p.x + r.d.x * 10, r.p.z + r.d.z * 10, 14, true); // wake colliders ahead of the rocket
-    const hit = world.castRay(new R.Ray(r.p, r.d), step, true, undefined, GRP_RAY);
+    let hit = world.castRay(new R.Ray(r.p, r.d), step, true, undefined, GRP_RAY);
+    // a rocket flies on through a hole already blown in a wall
+    if (hit && inBreach(G.collMap.get(hit.collider.handle), r.p.x + r.d.x * hit.timeOfImpact, r.p.y + r.d.y * hit.timeOfImpact, r.p.z + r.d.z * hit.timeOfImpact)) hit = null;
     r.life -= dt;
     if (hit || r.life <= 0 || r.p.y < 0.05) {
       const t = hit ? Math.max(hit.timeOfImpact - 0.2, 0) : 0;
       r.p.addScaledVector(r.d, t);
       r.mesh.visible = false; W.rockets.splice(i, 1);
-      G.explode(r.p.x, Math.max(r.p.y, 0.3), r.p.z, WEAPONS[0].R, WEAPONS[0].P, {});
+      G.explode(r.p.x, Math.max(r.p.y, 0.3), r.p.z, WEAPONS[0].R, WEAPONS[0].P, { B: WEAPONS[0].B });
       continue;
     }
     r.acc += step;
@@ -373,7 +375,7 @@ export function updateWeapons(dt) {
     if (g.fuse <= 0 || t.y < -5) {
       world.removeRigidBody(g.body);
       g.mesh.visible = false; W.grenades.splice(i, 1);
-      G.explode(t.x, Math.max(t.y, 0.25), t.z, WEAPONS[1].R, WEAPONS[1].P, {});
+      G.explode(t.x, Math.max(t.y, 0.25), t.z, WEAPONS[1].R, WEAPONS[1].P, { B: WEAPONS[1].B });
     }
   }
   // satchel charges: fly, stick, follow their host
@@ -394,7 +396,7 @@ export function updateWeapons(dt) {
         const code = G.collMap.get(hit.collider.handle);
         c.host = null;
         let ok = false;
-        if (code !== undefined && code >= 0 && code < CODE_VEH) { ok = segPose(code, cp, cq); if (ok) c.host = { seg: code }; }
+        if (code !== undefined && code >= 0 && code < CODE_VEH) { const root = segRoot(code); ok = segPose(root, cp, cq); if (ok) c.host = { seg: root }; }
         else if (code >= CODE_VEH && code < CODE_PROP) { ok = G.vehicles.pose(code - CODE_VEH, cp, cq); if (ok) c.host = { veh: code - CODE_VEH }; }
         if (ok) {
           cq[0] = -cq[0]; cq[1] = -cq[1]; cq[2] = -cq[2];
