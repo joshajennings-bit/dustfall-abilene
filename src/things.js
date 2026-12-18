@@ -632,7 +632,7 @@ export function buildProps(scene) {
     c3.setRGB(k * (0.9 + R() * 0.25), k, k * (0.85 + R() * 0.2));
     PM.tree[t.tv].setColorAt(i, c3);
     t.tint = [c3.r, c3.g, c3.b];
-    treeList.push(addProp(PK.TREE, t, i, 0.8 + R() * 0.75));
+    treeList.push(addProp(PK.TREE, t, i, 0.95 + R() * 0.8));
   });
 
   // overhead string lights zig-zagging between lamp posts

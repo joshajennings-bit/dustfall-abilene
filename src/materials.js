@@ -770,7 +770,8 @@ export function makeParticleMaterial(additive) {
         if(a<0.003) discard;
         vec3 c=vCol.rgb*lum+lit;
         #ifdef ADDITIVE
-          if(vKind<0.5) c*=mix(vec3(0.62,0.20,0.05),vec3(1.5,1.35,1.0),core*core);
+          // white-hot heart through orange to a dull red skin, reddening as the ball burns out
+          if(vKind<0.5) c*=mix(mix(vec3(0.30,0.06,0.015),vec3(1.05,0.42,0.09),smoothstep(0.0,0.4,core)),vec3(1.55,1.38,1.0),smoothstep(0.35,1.0,core))*mix(vec3(1.0),vec3(0.85,0.5,0.32),vAge);
           float f=exp(-uFogDensity*uFogDensity*vDist*vDist);
           gl_FragColor=vec4(c*a*f,a*f);
         #else
