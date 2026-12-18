@@ -5,7 +5,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { G, GRP_RAY, GRP_GREN, CODE_VEH, CODE_PROP } from './ctx.js';
 import { qRot, clamp } from './util.js';
 import { player, input } from './player.js';
-import { segPose, inBreach, segRoot, segKind } from './segs.js';
+import { segPose, inBreach, segRoot, segKind, pierce } from './segs.js';
 import { SUN_DIR } from './materials.js';
 
 export const WEAPONS = [
@@ -332,7 +332,7 @@ function buildProjectiles(scene) {
   // artillery shells, and the flare that marks the target
   const shg = new THREE.CapsuleGeometry(0.08, 0.5, 4, 8); shg.rotateX(H);
   for (let i = 0; i < 5; i++) { const m = new THREE.Mesh(shg, rk); m.visible = false; m.frustumCulled = false; scene.add(m); shellPool.push(m); }
-  flareMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(8, 0.6, 0.3) }));
+  flareMesh = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 0.7, 0.3) }));
   flareMesh.visible = false; scene.add(flareMesh);
   const gg = new THREE.CapsuleGeometry(0.05, 0.08, 4, 8);
   for (let i = 0; i < 28; i++) { const m = new THREE.Mesh(gg, gm); m.visible = false; m.castShadow = true; scene.add(m); grenPool.push(m); }
@@ -476,12 +476,12 @@ function bulletHit(b, hit, code) {
       let c = chew.get(root);
       if (!c || G.time - c.t > 2.5 || Math.hypot(x - c.x, y - c.y, z - c.z) > 0.9) { c = { n: 0, x, y, z, t: G.time }; chew.set(root, c); if (chew.size > 60) chew.delete(chew.keys().next().value); }
       c.n++; c.t = G.time; c.x += (x - c.x) / c.n; c.y += (y - c.y) / c.n; c.z += (z - c.z) / c.n;
-      // enough rounds in one place and the brickwork gives: a ragged hole a man could put his shoulders through
-      const had = G.stats.breaches | 0;
-      if (c.n >= 7) { B = 0.5; R = 1.0; G.fx.dust(x, y, z, 1.6, 1); }
-      G.hit(x - b.d.x * 0.05, y - b.d.y * 0.05, z - b.d.z * 0.05, R, w.P, B);
-      // if the brickwork held (the rounds were landing on a sill, or on the rim of a hole), a couple more will do it
-      if (c.n >= 7) { if ((G.stats.breaches | 0) > had) chew.delete(root); else c.n = 5; }
+      if (c.n >= 7) {
+        // enough rounds in one place and the brickwork gives: a ragged hole a man could put his shoulders through.
+        // If it held (the rounds were landing on the rim of a hole already there), a couple more will do it.
+        if (pierce(code, x - b.d.x * 0.05, y - b.d.y * 0.05, z - b.d.z * 0.05, 0.5)) { chew.delete(root); G.fx.dust(x, y, z, 1.6, 1); G.fx.pebbles(x, y, z, 10, 5, [0.55, 0.4, 0.33]); }
+        else { c.n = 5; G.hit(x - b.d.x * 0.05, y - b.d.y * 0.05, z - b.d.z * 0.05, R, w.P, B); }
+      } else G.hit(x - b.d.x * 0.05, y - b.d.y * 0.05, z - b.d.z * 0.05, R, w.P, B);
       through = true;
     } else G.hit(x - b.d.x * 0.05, y - b.d.y * 0.05, z - b.d.z * 0.05, R, w.P, B);
     G.fx.dust(x, y, z, 0.5 + rnd() * 0.4, 0.9);
@@ -544,7 +544,7 @@ export function updateWeapons(dt) {
         G.hit(hx, hy, hz, 4, 120, 0.62);
         G.fx.dust(hx, hy, hz, 2.2, 1); G.fx.pebbles(hx, hy, hz, 8, 6, [0.6, 0.5, 0.42]);
         G.audio.explosion(hx, hy, hz, 0.45);
-        r.fuse = 3.6 + step; hit = null;
+        r.fuse = 3.6 + step; hit = null; r.ent = [hx, hy, hz];
       }
     }
     if (r.fuse >= 0) r.fuse -= step;
@@ -554,6 +554,13 @@ export function updateWeapons(dt) {
       r.mesh.visible = false; W.rockets.splice(i, 1);
       const w = WEAPONS[r.buster ? 4 : 0];
       G.explode(r.p.x, Math.max(r.p.y, 0.3), r.p.z, w.R, w.P, { B: w.B });
+      if (r.ent) {
+        // the burst inside vents back out through the hole the round came in by: flame, then a rolling jet of dust
+        const e = r.ent;
+        G.fx.fire(e[0], e[1], e[2], 1.6); G.fx.light(e[0] - r.d.x, e[1], e[2] - r.d.z, 60, 0.35);
+        for (let k = 0; k < 6; k++) G.fx.dust(e[0] - r.d.x * (0.4 + k * 0.7), e[1] - r.d.y * k * 0.3 + k * 0.12, e[2] - r.d.z * (0.4 + k * 0.7), 2.2 + k * 0.55, 1);
+        G.fx.pebbles(e[0] - r.d.x * 0.5, e[1], e[2] - r.d.z * 0.5, 16, 9, [0.6, 0.5, 0.42]);
+      }
       continue;
     }
     r.acc += step;
@@ -588,7 +595,7 @@ export function updateWeapons(dt) {
     const m = W.missions[i];
     m.t += dt; m.smoke -= dt;
     G.activate(m.T.x, m.T.z, 22, false);
-    if (m.smoke <= 0) { m.smoke = 0.07; G.fx.fire(m.T.x, m.T.y + 0.2, m.T.z, 0.5); if (rnd() < 0.5) G.fx.smoke(m.T.x, m.T.y + 0.4, m.T.z, 0.7, false); }
+    if (m.smoke <= 0) { m.smoke = 0.07; G.fx.fire(m.T.x, m.T.y + 0.2, m.T.z, 0.8); G.fx.smoke(m.T.x, m.T.y + 0.5, m.T.z, 1.1, false); }
     if (flareMesh) flareMesh.scale.setScalar(0.8 + 0.4 * Math.sin(G.time * 30));
     if (m.left > 0 && m.t >= m.next - 1.25 && !m.called) { m.called = true; G.audio.incoming(); }
     if (m.left > 0 && m.t >= m.next) {

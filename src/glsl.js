@@ -99,6 +99,7 @@ uniform float uTime;
 uniform sampler2D uSignTex;
 uniform sampler2D uGhostTex;
 vec3 sAlbedo; float sRough; float sBump; vec3 sEmis; float sAO;
+float gPk,gPd;   // wall: a bullet strike near this fragment, and how far away it is
 vec2 gPS; float gHK;   // wall: size of the whole panel this fragment belongs to; how scorched it is by the nearest blast hole, 0..1
 
 bool fb(float f,float bit){return mod(floor(f/bit+0.001),2.0)>0.5;}
@@ -392,7 +393,7 @@ void segSurface(){
   vec3 lp=vLp, sz=vSz.xyz, n=vLn;
   vec3 vdir=normalize(vCamL-vLp);
   float seed=vInfo.w; float y0=vUVo.y; float dmg=vUVo.z; float fl=vInfo.z; int style=int(vInfo.y+0.5);
-  sAlbedo=vec3(0.5); sRough=0.9; sBump=0.; sEmis=vec3(0.); sAO=1.; gHK=0.;
+  sAlbedo=vec3(0.5); sRough=0.9; sBump=0.; sEmis=vec3(0.); sAO=1.; gHK=0.; gPk=0.; gPd=1e3;
   if(kind==0){
     vec2 g=vec2(vUVo.x+lp.x,y0+lp.y+sz.y*0.5);
     vec2 uv=vec2(lp.x+sz.x*0.5,lp.y+sz.y*0.5);
@@ -404,7 +405,8 @@ void segSurface(){
     float hd=1e3;
     if(vHole.w>=1.){
       float ho=floor(vHole.w)*0.125; hd=length(uv-vHole.xy);
-      gHK=smoothstep(ho,max(vHole.z,0.3*ho),hd);
+      if(vHole.z<=0.&&ho<0.3){ gPk=1.; gPd=hd; }   // a mark this small is a bullet strike, drawn as a chip further down
+      else gHK=smoothstep(ho,max(vHole.z,0.3*ho),hd);
       gHoleOn=vHole.z>0.;
     }
     if(gTM>0.||(gHoleOn&&hd<vHole.z*1.3)){
@@ -704,6 +706,17 @@ void segSurface(){
   // ---- blast damage: soot, cracks
   // around a blast hole the wall is scorched and cracked, fading out with distance (continuous across panels)
   dmg=max(dmg,0.95*gHK);
+  if(gPk>0.&&gPd<0.3){
+    // a bullet strike: a shallow crater of fresh, pale masonry with a dark pit in the middle and a dusting round it
+    float pn=vnoise(lp.xy*38.+seed*9.)-0.5, pa=vnoise(lp.xy*90.+seed*5.);
+    float chip=smoothstep(0.085,0.055,gPd+pn*0.05);
+    float pit=smoothstep(0.034,0.016,gPd+pn*0.02);
+    vec3 fresh=mix(S3(0.66,0.60,0.52),sAlbedo*1.9,0.45)*(0.8+0.3*pa);
+    sAlbedo=mix(sAlbedo,mix(sAlbedo,S3(0.62,0.57,0.50),0.22),smoothstep(0.26,0.09,gPd));
+    sAlbedo=mix(sAlbedo,fresh,chip*0.9);
+    sAlbedo=mix(sAlbedo,sAlbedo*0.28,pit);
+    sBump-=0.03*chip; sRough=mix(sRough,0.97,chip);
+  }
   if(dmg>0.01){
     vec2 q=abs(n.x)>0.5?lp.zy:(abs(n.y)>0.5?lp.xz:lp.xy);
     if(kind==0&&abs(n.z)>0.5) q=vec2(vUVo.x+lp.x,y0+lp.y+sz.y*0.5);

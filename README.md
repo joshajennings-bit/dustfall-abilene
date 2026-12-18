@@ -31,17 +31,19 @@ are made of: an old block's brick piers go to a rocket, a tower's concrete colum
 
 A building comes down when too little of a storey is left to carry the ones above. Wall above a gap arches over it,
 so a blown-out shopfront takes a stepped wedge of the facade with it and leaves the rest hanging on the posts inside;
-shoot those out and the block goes. Nothing large falls in one piece: wall panels part into uneven lengths with torn,
+shoot those out and the block goes. A bay that was mostly window drops only its frame and fascia, not a wall's worth
+of brick. Nothing large falls in one piece: wall panels part into uneven lengths with torn,
 brick-stepped edges, piers and cornices into two or three lengths, and nearly all of it shatters where it lands, into
 irregular lumps of every size from slabs down to fist-sized grit, in the material of the wall it came from (brick,
 limestone, painted stucco, concrete, timber floors).
 
-The other three weapons work differently. A .50 round has no blast worth the name: it breaks the pane it hits,
-pocks brickwork, and goes on through a wall or a car once before it stops. A short burst only marks a wall; a
-dozen rounds kept on one spot saw a hole through it, and a long burst into a pier or a post cuts that down too. A
+The other three weapons work differently. A .50 round has no blast worth the name: it stars the pane it hits and
+leaves the frame standing, chips a pale crater out of brickwork, passes through canvas awnings and signboards, and
+goes on through a wall or a car once before it stops. A short burst only marks a wall; a dozen rounds kept on one
+spot saw a hole through that panel and nothing else, and a long burst into a pier or a post cuts that down too. A
 few rounds hole a car, a burst sets it alight. The bunker buster carries a small charge in front of the main one:
 the first knocks a hole in the outer wall or the roof, and the main charge goes off a few metres inside, where the
-posts are, blowing the windows outward. The fire mission marks a spot for a battery out of sight: after about three
+posts are, blowing the windows outward and venting flame and dust back through the hole it came in by. The fire mission marks a spot for a battery out of sight: after about three
 seconds four heavy shells come in steeply from behind you, a second apart, scattered up to nine metres round the
 mark and fused to burst after they are through the roof. Stand well back.
 

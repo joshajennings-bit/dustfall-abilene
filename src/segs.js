@@ -1093,10 +1093,18 @@ function failPanel(r, vx, vy, vz, rigidOK) {
   const R0 = rubbleOf(P), type = R0.type, style = R0.style, tint = [R0.tint[0], R0.tint[1], R0.tint[2]];
   const pcs = r.pieces.slice();
   r.pieces.length = 0;
+  // the part of the panel that was window is glass and air, not masonry: nothing falls from there
+  const q4 = P * 4, hasWin = (sInfo[q4 + 2] & 1) !== 0 && sWin[q4 + 2] > 0;
+  const wx0 = sWin[q4] - sWin[q4 + 2], wx1 = sWin[q4] + sWin[q4 + 2], wy0 = sWin[q4 + 1], wy1 = wy0 + sWin[q4 + 3];
   for (const id of pcs) {
     if (sState[id] !== ST.STATIC) continue;
     sPanel[id] = -1;
     const ip = id * 3, a = sSize[ip] * sSize[ip + 1];
+    if (hasWin) {
+      const l = sSub[id * 4], bt = sSub[id * 4 + 1];
+      const ov = Math.max(0, Math.min(l + sSize[ip], wx1) - Math.max(l, wx0)) * Math.max(0, Math.min(bt + sSize[ip + 1], wy1) - Math.max(bt, wy0));
+      if (ov > a * 0.6) { kill(id); continue; }
+    }
     const ux = vx + (rnd() - 0.5) * 1.6, uy = vy + (rnd() - 0.5), uz = vz + (rnd() - 0.5) * 1.6;
     if (a < 0.2) {
       // a brick or two: one loose block
@@ -1183,13 +1191,16 @@ function carveAt(P, x, y, z, R, B, hseed, pk) {
   const dr = Math.hypot(Math.max(-lx, 0, lx - W), Math.max(-ly, 0, ly - H));
   const d = Math.hypot(dr, dzs);
   if (sGlass[P] >= 0) {
-    if (d < R * 0.5) shatterGlass(P, x, y, z);
+    // a charge takes the whole sash out; a bullet leaves the frame with jagged glass in it
+    if (d < R * 0.5 && B >= 0.2 && pk >= 0.5) shatterGlass(P, x, y, z);
     else if (d < R * 2.2 && G.glass && G.glass.crack(sGlass[P], x, y, z)) G.stats.glass++;
   }
   if (d >= R) return;
   const Bm = B * (sInfo[P * 4 + 1] === 1 ? 0.75 : 1), reach = Bm * 1.15;
   const rc = dzs < reach ? Bm * Math.sqrt(1 - (dzs / reach) * (dzs / reach)) : 0;
-  const ro = Math.max(rc * 2.3, R * 0.3 * (1 - dzs / (R * 0.5)));   // how far out the wall is scorched and cracked
+  // how far out the wall is scorched and cracked; a strike with no heat in it (a bullet, or a hole it has sawn)
+  // marks only its own rim
+  const ro = pk < 0.5 ? (rc > 0.2 ? rc * 1.3 + 0.1 : 0.3) : Math.max(rc * 2.3, R * 0.3 * (1 - dzs / (R * 0.5)));
   if (rc > 0.2 && dr < rc * 1.15) {
     const r = panelRec(P), h = { x: lx, y: ly, r: rc, o: ro, s: hseed };
     addHole(r, h);
@@ -1249,6 +1260,14 @@ const breakList = [], carveList = [];
 let blastSerial = 0;
 // R: how far the blast is felt (glass, loose things, scorching). B: breach radius, the size of hole the charge
 // tears in an ordinary brick wall it goes off against. P: push.
+// A hole worked through one wall panel by something with no blast behind it (a long burst of heavy rounds on one
+// spot). Nothing but that panel is touched. Returns whether the wall was holed.
+export function pierce(id, x, y, z, B) {
+  if (!(id >= 0 && id < CAP) || sType[id] !== T.WALL || (sState[id] !== ST.STATIC) || !(sPanel[id] >= 0 || carvable(id))) return false;
+  const had = G.stats.breaches | 0;
+  carveAt(sPanel[id] >= 0 ? sPanel[id] : id, x, y, z, B * 2, B, rnd(), 0.39);
+  return (G.stats.breaches | 0) > had;
+}
 export function blast(x, y, z, R, P, B) {
   if (!(B > 0)) B = R * 0.1;
   const Rg = R * 2.2;
@@ -1278,6 +1297,7 @@ export function blast(x, y, z, R, P, B) {
     if (d >= R) continue;
     const f = 1 - d / R;
     if (type === T.CONTEXT) { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + f * 0.8); markA(id); continue; }
+    if (B < 0.2 && (type === T.AWNING || type === T.MARQUEE || type === T.SIGN)) continue;   // a bullet goes through canvas and sheet metal and leaves it hanging
     // hard structure: destroyed inside its breach distance if the charge is big enough for it, weakened out to
     // twice that distance or by a smaller charge, only scorched beyond
     // (the towers are concrete-framed; the old blocks stand on brick piers and timber or cast-iron posts under
@@ -1291,7 +1311,7 @@ export function blast(x, y, z, R, P, B) {
       sHp[id] -= HP[type] * q * q * (xd < 1 ? 1.01 : 0.6 * (2 - xd) * (2 - xd));
     }
     if (sHp[id] <= 0) breakList.push(id, d);
-    else if (xd < 2 || f > 0.35) { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + (xd < 2 ? 0.25 + f * 0.5 : (f - 0.35) * 0.6)); markA(id); }
+    else if (xd < 2 || f > 0.35) { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + (xd < 2 ? 0.25 + f * 0.5 : (f - 0.35) * 0.6) * (B < 0.2 ? 0.12 : 1)); markA(id); }
   }
   const pk = Math.sqrt(P / 260);
   const hseed = rnd();
