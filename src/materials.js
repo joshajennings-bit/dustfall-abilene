@@ -508,6 +508,129 @@ export function makeVehicleMaterial() {
   return mat;
 }
 
+// ---- trees ------------------------------------------------------------------------------------
+// One material for bark and leaves. Leaf cards are cut into clumps of leaf shapes (alpha to coverage, so the edges
+// stay smooth under MSAA), lit with the crown's rounded normal on both faces, and sway a little in the wind. The
+// matching depth material cuts the same shapes, which gives the crown a dappled shadow.
+const LEAF_VERT_PARS = /* glsl */ `
+  attribute vec3 aLeaf; attribute vec2 aLuv; attribute vec3 aFn; uniform float uTime;
+  flat varying vec3 vLeaf; varying vec2 vLuv; varying vec3 vOp; varying float vEdge;
+  vec3 treeSway(vec3 p){
+    #ifdef USE_INSTANCING
+      vec3 ip=instanceMatrix[3].xyz;
+    #else
+      vec3 ip=vec3(0.);
+    #endif
+    float ph=dot(ip.xz,vec2(0.13,0.17)), w=aLeaf.z;
+    p.x+=w*(sin(uTime*1.1+ph)*0.034+sin(uTime*2.3+ph*1.7+p.y)*0.014);
+    p.z+=w*(cos(uTime*0.9+ph*1.3)*0.028+sin(uTime*2.9+ph+p.x*1.3)*0.010);
+    p.y+=aLeaf.x*0.014*sin(uTime*3.1+aLeaf.y*40.+ph);
+    return p;
+  }`;
+const LEAF_VERT = /* glsl */ `
+  vLeaf=aLeaf; vLuv=aLuv; vOp=position; vEdge=1.;
+  transformed=treeSway(transformed);`;
+const LEAF_FRAG_PARS = /* glsl */ `
+  flat varying vec3 vLeaf; varying vec2 vLuv; varying vec3 vOp; varying float vEdge;
+  float lfSel=0.5, lfRib=0., lfEdge=1.;
+  float lfH(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+  float lfN(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+    float a=lfH(i.xz+i.y*17.),b=lfH(i.xz+vec2(1,0)+i.y*17.),c=lfH(i.xz+vec2(0,1)+i.y*17.),d=lfH(i.xz+vec2(1,1)+i.y*17.);
+    float e=lfH(i.xz+(i.y+1.)*17.),g=lfH(i.xz+vec2(1,0)+(i.y+1.)*17.),h=lfH(i.xz+vec2(0,1)+(i.y+1.)*17.),k=lfH(i.xz+vec2(1,1)+(i.y+1.)*17.);
+    return mix(mix(mix(a,b,f.x),mix(c,d,f.x),f.z),mix(mix(e,g,f.x),mix(h,k,f.x),f.z),f.y);}
+  // coverage of the leaf clump on a card
+  float leafMask(){
+    vec2 uv=vLuv; float px=max(length(dFdx(uv)),length(dFdy(uv)))+1e-5, a=0.;
+    for(int L=0;L<2;L++){
+      float n=L==0?3.:4.;
+      vec2 p=uv*n, c=floor(p), f=fract(p)-.5;
+      float h=lfH(c+vLeaf.y*37.+float(L)*11.);
+      float ang=h*6.283+vLeaf.y*5.;
+      vec2 d=vec2(cos(ang),sin(ang));
+      vec2 q=vec2(dot(f,d),dot(f,vec2(-d.y,d.x)));
+      float t=clamp(q.x/0.47,-1.,1.);
+      float w=0.25*(1.-t*t)*(0.62+0.38*(1.-t));                     // broad at the stem end, pointed at the tip
+      float m=clamp(0.5-(abs(q.y)-w)/(n*px),0.,1.)*step(0.16,fract(h*7.3));
+      if(m>a){a=m;lfSel=fract(h*3.7);lfRib=smoothstep(0.035,0.,abs(q.y))*smoothstep(1.,0.6,abs(t));}
+    }
+    // far away the leaves are smaller than a pixel: fall back to a soft clump so the crown does not thin out or shimmer
+    vec2 cq=uv*2.-1.; float disc=1.-smoothstep(0.5,1.0,dot(cq,cq));
+    float far=smoothstep(0.022,0.075,min(length(dFdx(uv)),length(dFdy(uv))));
+    lfRib*=1.-far; lfSel=mix(lfSel,0.5,far);
+    return mix(a,disc,far)*lfEdge;
+  }`;
+export function makeFoliageMaterial() {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, side: THREE.DoubleSide, alphaToCoverage: true });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shared.uTime;
+    shader.uniforms.uSunDir = shared.uSunDir;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' + LEAF_VERT_PARS)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + LEAF_VERT)
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        #ifdef USE_INSTANCING
+          vec3 lfF=mat3(instanceMatrix)*aFn;
+        #else
+          vec3 lfF=aFn;
+        #endif
+        vEdge=abs(dot(normalize(normalMatrix*lfF+1e-6),normalize(mvPosition.xyz)));`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n uniform vec3 uSunDir;\n' + LEAF_FRAG_PARS)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if(vLeaf.x>0.5){
+          // cards seen edge-on would smear into streaks: drop them
+          lfEdge=smoothstep(0.13,0.21,vEdge);
+          float a=leafMask();
+          if(a<0.06) discard;
+          diffuseColor.a=a;
+          diffuseColor.rgb*=mix(vec3(0.72,0.84,0.66),vec3(1.24,1.14,0.80),lfSel)*(1.+0.22*lfRib);
+        } else {
+          float bk=lfN(vOp*vec3(22.,3.2,22.))*0.6+lfN(vOp*vec3(60.,9.,60.))*0.4;
+          diffuseColor.rgb*=0.62+0.72*bk;
+          diffuseColor.a=1.;
+        }`
+      )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vLeaf.x>0.5 ? 0.62+0.2*lfSel : 0.96;')
+      .replace(
+        '#include <normal_fragment_begin>',
+        `#include <normal_fragment_begin>
+        vec3 sunV=normalize((viewMatrix*vec4(uSunDir,0.)).xyz);
+        normal=normalize(vNormal);                                   // same shading on both faces
+        if(vLeaf.x>0.5) normal=normalize(normal+(vec3(lfSel,fract(lfSel*7.1),fract(lfSel*13.3))-.5)*0.55+sunV*0.22);`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if(vLeaf.x>0.5){
+          // light through the leaves when looking towards the sun
+          float thru=pow(max(dot(-normalize(vViewPosition),sunV),0.),3.);
+          totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.2,1.2,0.5)*thru*0.5;
+        }`
+      );
+  };
+  mat.customProgramCacheKey = () => 'foliage';
+  const depth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
+  depth.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shared.uTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' + LEAF_VERT_PARS)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + LEAF_VERT)
+      // leaves are recorded a little deeper than they are, so the sunlit face of the crown is not speckled with
+      // shadow-map-sized leaf shadows
+      .replace('#include <project_vertex>', '#include <project_vertex>\n mvPosition.z-=0.6*aLeaf.x; gl_Position=projectionMatrix*mvPosition;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + LEAF_FRAG_PARS)
+      .replace('#include <alphatest_fragment>', 'if(vLeaf.x>0.5 && leafMask()<0.4) discard;');
+  };
+  depth.customProgramCacheKey = () => 'foliageDepth';
+  return { mat, depth };
+}
+
 // soft dark patch under each parked car, so it sits on the road instead of hovering over its own shadow
 export function makeContactShadowMaterial() {
   return new THREE.ShaderMaterial({

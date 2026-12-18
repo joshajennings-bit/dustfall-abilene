@@ -1,10 +1,12 @@
 // Street furniture and vehicles: all GPU-instanced, all procedural geometry.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { G, CODE_VEH, CODE_PROP, GRP_WORLD, GRP_VEH, GRP_DEBRIS } from './ctx.js';
 import { rng, pointInPoly } from './util.js';
 import { city, onRoad, onRail, insideBuilding, nearIntersection, inContext } from './city.js';
-import { makeVehicleMaterial, makeContactShadowMaterial } from './materials.js';
+import { makeVehicleMaterial, makeContactShadowMaterial, makeFoliageMaterial } from './materials.js';
+import { treeGeo } from './trees.js';
 import { sedanGeo, pickupGeo, suvGeo } from './cars.js';
 
 const rnd = Math.random;
@@ -59,10 +61,26 @@ export function cullVehicles(camera) {
       under.setMatrixAt(under.count++, tm);
     }
   }
+  cullTrees();
   under.instanceMatrix.needsUpdate = true;
   for (const M of meshes) for (const im of M) {
     im.instanceMatrix.needsUpdate = true; im.geometry.attributes.aDmg.needsUpdate = true; im.geometry.attributes.aTint.needsUpdate = true;
   }
+}
+// Trees likewise: only the ones whose crown or shadow can be on screen are drawn.
+const treeList = [];
+function cullTrees() {
+  if (!PM.tree) return;
+  for (const im of PM.tree) im.count = 0;
+  for (const p of treeList) {
+    if (p.st === 2) continue;
+    sph.center.set(p.x, p.y, p.z); sph.radius = 5.5 * p.s + 13;
+    if (cullOn && !frustum.intersectsSphere(sph)) continue;
+    const im = PM.tree[p.tv], k = im.count++;
+    im.instanceMatrix.array.set(p.mat, k * 16);
+    im.instanceColor.array.set(p.tint, k * 3);
+  }
+  for (const im of PM.tree) { im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }
 }
 function vehFixed(v) {
   const t = VT[v.type];
@@ -259,39 +277,81 @@ function globeGeo() {
   const g = new THREE.SphereGeometry(0.25, 12, 9); g.scale(1, 1.22, 1); g.translate(0, 4.26, 0);
   return g;
 }
+// mast-arm signal: flared base, tapered pole, rising arm with two three-lens heads, a street-name blade and a
+// pedestrian head. Local frame: pole at the origin, arm along +x, lenses facing -z.
+const SIG_X = [3.1, 5.9], SIG_TILT = 0.045;
+const sigHeadY = (x) => 5.78 + x * SIG_TILT - 0.74;
 function signalGeo() {
-  const gs = [];
-  gs.push(colorize(new THREE.CylinderGeometry(0.09, 0.12, 6.2, 8).translate(0, 3.1, 0), 0.20, 0.21, 0.22));
-  const arm = new THREE.CylinderGeometry(0.055, 0.075, 6.6, 8); arm.rotateZ(Math.PI / 2); arm.translate(3.3, 5.9, 0);
-  gs.push(colorize(arm, 0.20, 0.21, 0.22));
-  for (const x of [3.1, 5.9]) {
-    gs.push(colorize(new THREE.BoxGeometry(0.36, 1.05, 0.3).translate(x, 5.3, 0), 0.70, 0.55, 0.08));
-    gs.push(colorize(new THREE.BoxGeometry(0.44, 1.13, 0.05).translate(x, 5.3, 0.12), 0.06, 0.06, 0.06));
+  const gs = [], steel = [0.21, 0.22, 0.23], blk = [0.035, 0.035, 0.04], yel = [0.74, 0.56, 0.07];
+  const basePts = [[0.26, 0], [0.26, 0.06], [0.2, 0.12], [0.17, 0.42], [0.135, 0.5], [0.13, 0.56]].map((q) => new THREE.Vector2(q[0], q[1]));
+  gs.push(colorize(new THREE.LatheGeometry(basePts, 8), ...steel, 0.08));
+  gs.push(colorize(new THREE.CylinderGeometry(0.085, 0.128, 5.7, 10).translate(0, 3.38, 0), ...steel, 0.06));
+  gs.push(colorize(new THREE.SphereGeometry(0.095, 10, 6, 0, 6.2832, 0, 1.5708).translate(0, 6.22, 0), ...steel));
+  const arm = new THREE.CylinderGeometry(0.048, 0.082, 6.75, 10); arm.rotateZ(-Math.PI / 2 + SIG_TILT); arm.translate(3.36, 5.78 + 3.36 * SIG_TILT, 0);
+  gs.push(colorize(arm, ...steel, 0.06));
+  gs.push(colorize(new THREE.CylinderGeometry(0.12, 0.12, 0.22, 10).translate(0, 5.78, 0), ...steel));          // arm collar
+  for (const x of SIG_X) {
+    const y = sigHeadY(x);
+    gs.push(colorize(new THREE.CylinderGeometry(0.028, 0.028, 0.3, 6).translate(x, y + 0.62, 0), ...steel));       // hanger
+    gs.push(colorize(new RoundedBoxGeometry(0.62, 1.36, 0.035, 2, 0.06).translate(x, y, 0.1), ...blk));           // backplate
+    gs.push(colorize(new RoundedBoxGeometry(0.33, 1.08, 0.25, 2, 0.05).translate(x, y, -0.02), ...yel, 0.05));    // housing
+    for (const dy of [0.34, 0, -0.34]) {
+      const visor = new THREE.CylinderGeometry(0.142, 0.15, 0.24, 12, 1, true, -Math.PI * 0.72, Math.PI * 1.44);   // open underneath
+      visor.rotateX(Math.PI / 2); visor.translate(x, y + dy, -0.25);
+      gs.push(colorize(visor, ...blk));
+    }
   }
-  return mergeGeometries(gs);
+  // street-name blade
+  gs.push(colorize(new THREE.BoxGeometry(1.25, 0.3, 0.03).translate(1.55, 5.78 + 1.55 * SIG_TILT - 0.27, 0), 0.07, 0.30, 0.17));
+  gs.push(colorize(new THREE.BoxGeometry(1.17, 0.035, 0.036).translate(1.55, 5.78 + 1.55 * SIG_TILT - 0.16, 0), 0.82, 0.82, 0.78));
+  gs.push(colorize(new THREE.BoxGeometry(1.17, 0.035, 0.036).translate(1.55, 5.78 + 1.55 * SIG_TILT - 0.38, 0), 0.82, 0.82, 0.78));
+  // pedestrian head and push-button on the pole
+  gs.push(colorize(new RoundedBoxGeometry(0.36, 0.4, 0.2, 2, 0.04).translate(0.02, 2.75, -0.24), ...blk));
+  gs.push(colorize(new THREE.BoxGeometry(0.06, 0.06, 0.16).translate(0, 2.75, -0.1), ...steel));
+  gs.push(colorize(new THREE.BoxGeometry(0.12, 0.2, 0.07).translate(0, 1.15, -0.15), ...yel));
+  return mergeGeometries(gs.map((g) => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv'); return q; }));
 }
+// the lenses: aLamp says which one (0 red, 1 amber, 2 green, 3 pedestrian hand); the instance colour's red channel
+// carries which lamp of the head is lit
 function signalLightGeo() {
   const gs = [];
-  for (const x of [3.1, 5.9]) gs.push(new THREE.BoxGeometry(0.2, 0.2, 0.06).translate(x, 5.62, -0.17));
+  const lens = (x, y, z, r, lamp) => {
+    const c = new THREE.CircleGeometry(r, 16); c.rotateY(Math.PI); c.translate(x, y, z);
+    c.setAttribute('aLamp', new THREE.Float32BufferAttribute(new Float32Array(c.attributes.position.count).fill(lamp), 1));
+    gs.push(c);
+  };
+  for (const x of SIG_X) { const y = sigHeadY(x); lens(x, y + 0.34, -0.15, 0.118, 0); lens(x, y, -0.15, 0.118, 1); lens(x, y - 0.34, -0.15, 0.118, 2); }
+  lens(0.02, 2.75, -0.345, 0.13, 3);
   return mergeGeometries(gs);
 }
-function treeGeo() {
-  const gs = [];
-  const trunk = new THREE.CylinderGeometry(0.11, 0.2, 2.6, 6); trunk.translate(0, 1.3, 0);
-  gs.push(colorize(trunk, 0.26, 0.19, 0.13, 0.2));
-  const br = new THREE.CylinderGeometry(0.06, 0.1, 1.6, 5); br.rotateZ(0.7); br.translate(-0.5, 2.7, 0.1);
-  gs.push(colorize(br, 0.26, 0.19, 0.13, 0.2));
-  const R = rng(31);
-  for (const [x, y, z, s] of [[0, 3.7, 0, 1.6], [-1.2, 3.3, 0.5, 1.2], [1.1, 3.4, -0.6, 1.25], [0.3, 3.2, 1.1, 1.0]]) {
-    const b = new THREE.IcosahedronGeometry(s, 1);
-    const p = b.attributes.position;
-    for (let i = 0; i < p.count; i++) { const k = 0.82 + R() * 0.36; p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.72, p.getZ(i) * k); }
-    b.translate(x, y, z);
-    gs.push(colorize(b, 0.30, 0.36, 0.17, 0.35));
-  }
-  const g = mergeGeometries(gs.map((q) => (q.index ? q.toNonIndexed() : q)));
-  g.computeVertexNormals();
-  return g;
+function signalLightMaterial() {
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\n attribute float aLamp; varying vec3 vLamp; varying vec2 vLq;')
+      .replace('#include <color_vertex>', `#include <color_vertex>
+        vLq=uv*2.-1.;
+        #ifdef USE_INSTANCING_COLOR
+          vLamp=vec3(aLamp,instanceColor.r*2.,1.);
+        #else
+          vLamp=vec3(aLamp,0.,1.);
+        #endif`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n varying vec3 vLamp; varying vec2 vLq;')
+      .replace('#include <color_fragment>', `
+        {
+          float lamp=floor(vLamp.x+.5), sel=floor(vLamp.y+.5);
+          vec3 lc=lamp<0.5?vec3(1.0,0.08,0.04):lamp<1.5?vec3(1.0,0.55,0.04):lamp<2.5?vec3(0.03,0.95,0.42):vec3(1.0,0.38,0.05);
+          float on=lamp>2.5?step(sel,0.5):step(abs(lamp-sel),0.5);              // the hand shows while the head is red
+          float r=length(vLq);
+          vec2 g=fract(vLq*7.)-.5;                                               // LED clusters
+          float led=mix(1.,smoothstep(0.48,0.2,length(g)),smoothstep(0.012,0.004,fwidth(vLq.x)));
+          vec3 offc=lc*0.035+0.012;
+          diffuseColor.rgb=mix(offc*(0.7+0.3*led),lc*(1.25+0.85*led)*(1.-0.3*r*r),on);
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'siglight';
+  return mat;
 }
 const PK = { LAMP: 0, SIGNAL: 1, TREE: 2 };
 const PDIM = [{ h: 4.8, r: 0.16 }, { h: 6.2, r: 0.14 }, { h: 4.6, r: 0.22 }];
@@ -306,7 +366,7 @@ function propMatrix(p) {
   const set = (im, zero) => { if (zero) { const e = tm.elements; const sv = [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]]; for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) e[k] = 0; im.setMatrixAt(p.idx, tm); let n = 0; for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) e[k] = sv[n++]; } else im.setMatrixAt(p.idx, tm); im.instanceMatrix.needsUpdate = true; };
   if (p.kind === PK.LAMP) { set(PM.lamp, p.st === 2); set(PM.globe, p.st !== 0); }
   else if (p.kind === PK.SIGNAL) { set(PM.signal, p.st === 2); set(PM.sigLight, p.st !== 0); }
-  else set(PM.tree, p.st === 2);
+  else tm.toArray(p.mat);                                  // trees are packed per frame by cullTrees
 }
 
 let strandsOf = null, bulbMesh = null, wireGeo = null, strandList = [];
@@ -391,13 +451,16 @@ export function buildProps(scene) {
   PM.globe = mk(globeGeo(), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.75, 1.1) }), lamps.length);
   PM.globe.castShadow = false; PM.globe.receiveShadow = false;
   PM.signal = mk(signalGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.3 }), signals.length);
-  PM.sigLight = mk(signalLightGeo(), new THREE.MeshBasicMaterial({ color: 0xffffff }), signals.length);
+  PM.sigLight = mk(signalLightGeo(), signalLightMaterial(), signals.length);
   PM.sigLight.castShadow = false;
-  PM.tree = mk(treeGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }), tfilt.length);
+  // two species; each tree picks one
+  for (const t of tfilt) t.tv = R() < 0.58 ? 0 : 1;
+  const fol = makeFoliageMaterial();
+  PM.tree = [0, 1].map((v) => { const im = mk(treeGeo(v), fol.mat, tfilt.filter((t) => t.tv === v).length); im.customDepthMaterial = fol.depth; return im; });
   const up = new THREE.Vector3(0, 1, 0), c3 = new THREE.Color();
   const addProp = (kind, o, idx, s) => {
     const d = PDIM[kind];
-    const p = { i: props.length, kind, idx, x: o.x, y: (d.h * s) / 2, z: o.z, s, q: new THREE.Quaternion().setFromAxisAngle(up, o.yaw || 0), st: 0, col: null, body: null, strands: null };
+    const p = { i: props.length, kind, idx, tv: o.tv || 0, tint: o.tint, mat: kind === PK.TREE ? new Float32Array(16) : null, x: o.x, y: (d.h * s) / 2, z: o.z, s, q: new THREE.Quaternion().setFromAxisAngle(up, o.yaw || 0), st: 0, col: null, body: null, strands: null };
     props.push(p);
     propMatrix(p);
     const col = G.world.createCollider(G.RAPIER.ColliderDesc.cuboid(d.r * s, (d.h * s) / 2, d.r * s).setTranslation(p.x, p.y, p.z).setCollisionGroups(GRP_WORLD));
@@ -405,8 +468,16 @@ export function buildProps(scene) {
     return p;
   };
   const lampProps = lamps.map((l, i) => addProp(PK.LAMP, l, i, 1));
-  signals.forEach((s, i) => { addProp(PK.SIGNAL, s, i, 1); c3.setRGB(s.green ? 0.2 : 3.0, s.green ? 2.6 : 0.15, s.green ? 0.6 : 0.1); PM.sigLight.setColorAt(i, c3); });
-  tfilt.forEach((t, i) => { t.yaw = R() * 6.283; addProp(PK.TREE, t, i, 0.8 + R() * 0.75); const k = 0.75 + R() * 0.5; c3.setRGB(k, k * (0.9 + R() * 0.2), k * 0.9); PM.tree.setColorAt(i, c3); });
+  signals.forEach((s, i) => { addProp(PK.SIGNAL, s, i, 1); c3.setRGB(s.green ? 1 : 0, 0, 0); PM.sigLight.setColorAt(i, c3); });
+  const tn = [0, 0];
+  tfilt.forEach((t) => {
+    t.yaw = R() * 6.283;
+    const i = tn[t.tv]++, k = 0.8 + R() * 0.4;
+    c3.setRGB(k * (0.9 + R() * 0.25), k, k * (0.85 + R() * 0.2));
+    PM.tree[t.tv].setColorAt(i, c3);
+    t.tint = [c3.r, c3.g, c3.b];
+    treeList.push(addProp(PK.TREE, t, i, 0.8 + R() * 0.75));
+  });
 
   // overhead string lights zig-zagging between lamp posts
   const BPS = 16;

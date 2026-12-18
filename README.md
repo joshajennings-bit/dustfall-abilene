@@ -60,6 +60,12 @@ spokes are painted on by the paint shader, which also mirrors the sky. Sedan, pi
 for distance, and only cars whose body or shadow can be on screen are drawn. Hits push smooth dents into the panels;
 a burnt-out car keeps its shape as a crushed, sooty shell.
 
+The street trees (`src/trees.js`) are a branching trunk of tapered tubes under a crown of small leaf cards. The
+foliage shader cuts clumps of leaf shapes out of each card, shades both faces with the crown's rounded normal, lets
+the low sun glow through, and sways the crown in the wind; the same cut-out drives the shadow pass, so the crowns throw
+dappled shadows. There are two species, and only trees whose crown or shadow can be on screen are drawn. The traffic
+signals are mast arms with three-lens heads, visors and backplates.
+
 ## Building
 
 ```bash
