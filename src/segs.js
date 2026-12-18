@@ -840,7 +840,7 @@ export function blast(x, y, z, R, P) {
       if (d < R * 0.9) breakList.push(id, d);
       continue;
     }
-    if (d < Rg && sGlass[id] >= 0) shatterGlass(id, x, y, z);
+    if (d < Rg && sGlass[id] >= 0 && G.glass && G.glass.crack(sGlass[id], x, y, z)) G.stats.glass++;
     if (d >= R) continue;
     const f = 1 - d / R;
     if (sType[id] === T.CONTEXT) { sUV[id * 4 + 2] = Math.min(1, sUV[id * 4 + 2] + f * 0.8); markA(id); continue; }

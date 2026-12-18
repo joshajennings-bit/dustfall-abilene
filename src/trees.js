@@ -64,12 +64,12 @@ const lin = (r, g, b) => { const c = new THREE.Color().setRGB(r, g, b, THREE.SRG
 
 const SPECS = [
   // live oak: short stout trunk, wide low crown, dense dark foliage
-  { seed: 31, fork: 1.55, lean: 0.10, r0: 0.25, r1: 0.17, limbs: 5, reach: [1.25, 1.75], top: [2.9, 3.5], limbR: 0.125, twigs: 2,
-    cl: [0.95, 1.25], squash: 0.72, cards: 26, size: [0.62, 0.95], crownY: 2.6, crownR: 2.9, cap: 3.75,
+  { seed: 31, fork: 1.55, lean: 0.10, r0: 0.25, r1: 0.17, limbs: 5, reach: [1.25, 1.75], top: [2.9, 3.6], limbR: 0.125, twigs: 2,
+    cl: [0.95, 1.25], squash: 0.8, cards: 22, size: [0.62, 0.95], crownY: 2.7, crownR: 2.9, caps: [[0.1, 4.2, 0], [-0.75, 3.9, 0.5], [0.6, 3.85, -0.7], [0.2, 3.8, 0.9]],
     bark: lin(0.25, 0.21, 0.17), leaf: lin(0.20, 0.30, 0.10) },
   // cedar elm: taller, more upright, lighter and airier
   { seed: 77, fork: 2.05, lean: 0.16, r0: 0.19, r1: 0.13, limbs: 4, reach: [0.75, 1.15], top: [3.5, 4.3], limbR: 0.095, twigs: 2,
-    cl: [0.72, 0.98], squash: 0.9, cards: 21, size: [0.5, 0.8], crownY: 3.1, crownR: 2.5, cap: 4.45,
+    cl: [0.72, 0.98], squash: 0.95, cards: 21, size: [0.5, 0.8], crownY: 3.1, crownR: 2.5, caps: [[0.1, 4.55, -0.05], [-0.4, 4.0, 0.3]],
     bark: lin(0.30, 0.27, 0.23), leaf: lin(0.31, 0.39, 0.13) },
 ];
 
@@ -96,7 +96,7 @@ export function treeGeo(variant = 0) {
       clusters.push(e2);
     }
   }
-  clusters.push(V(C.lean * 0.6, C.cap, 0));                              // the cap of the crown
+  for (const c of C.caps) clusters.push(V(c[0], c[1], c[2]));           // fill the top of the crown into a dome
   const d = V(), P = V(), n = V(), rv = V();
   for (const c of clusters) {
     const rc = C.cl[0] + R() * (C.cl[1] - C.cl[0]);

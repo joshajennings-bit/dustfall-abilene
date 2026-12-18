@@ -66,6 +66,10 @@ the low sun glow through, and sways the crown in the wind; the same cut-out driv
 dappled shadows. There are two species, and only trees whose crown or shadow can be on screen are drawn. The traffic
 signals are mast arms with three-lens heads, visors and backplates.
 
+Damage is shaded rather than drawn on: scorched walls take a warm soot, lose patches of their finish to show the rough
+core, and crack along a warped fracture net with chipped edges. A window blown out by a nearby blast keeps teeth of
+glass in its frame and still opens onto its room until the wall itself goes.
+
 ## Building
 
 ```bash

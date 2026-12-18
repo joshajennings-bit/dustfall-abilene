@@ -4,7 +4,7 @@ import { G } from './ctx.js';
 
 export const SUN_DIR = new THREE.Vector3(-0.72, 0.52, 0.46).normalize(); // late-afternoon sun in the WSW, high enough to reach across a street
 export const HAZE = new THREE.Color().setRGB(0.95, 0.83, 0.67, THREE.SRGBColorSpace);
-export const FOG_DENSITY = 0.00066;
+export const FOG_DENSITY = 0.00078;
 
 export const shared = {
   uTime: { value: 0 },
@@ -305,7 +305,8 @@ export function makeGlassMaterial() {
         vec3 V=normalize(cameraPosition-vWP);
         vec3 N=normalize(vWN), T=normalize(vWT);
         bool back=dot(N,V)<0.;
-        vec2 p=vUv*vG.xy; float sunlit=floor(vG.w+0.001); float seed=fract(vG.w); float type=vG.z;
+        if(back) discard;                                      // from inside, a window is just the opening
+        vec2 p=vUv*vG.xy; float sunlit=floor(vG.w+0.001); float seed=fract(vG.w); float broken=step(7.5,vG.z); float type=mod(vG.z,8.);
         vec3 Nf=back?-N:N;
         vec3 Nw=normalize(Nf+0.02*vec3(vnoise(p*2.3+seed*50.)-.5,vnoise(p*2.9+seed*20.)-.5,vnoise(p*2.1+seed*9.)-.5));
         vec3 R=reflect(-V,Nf);
@@ -333,8 +334,20 @@ export function makeGlassMaterial() {
         vec3 refl=envRefl(R);
         refl=min(refl,vec3(0.62,0.58,0.52));                   // the sun's halo must not blank a whole pane
         float fres=mix(type>0.5&&type<1.5?0.17:0.12,1.0,pow(1.-max(dot(Nw,V),0.),4.));
-        vec3 col=mix(inter*0.9,refl,fres);
-        if(sunlit>0.5){
+        float shard=1.;
+        if(broken>0.5){
+          // blown out: teeth of glass left round the frame, the room behind dark and dusty
+          vec2 e0=min(p,vG.xy-p); float ed=min(e0.x,e0.y);
+          float ang=atan(p.y-vG.y*0.5,p.x-vG.x*0.5);
+          float tooth=(0.03+0.42*pow(vnoise(vec2(ang*6.+seed*40.,seed*9.)),2.)*min(vG.x,vG.y)*0.5)*step(0.30,vnoise(vec2(ang*2.3+seed*13.,3.)));
+          float aw=max(px.x,px.y);
+          shard=1.-smoothstep(tooth-aw,tooth+aw,ed);
+          inter*=0.55*(0.8+0.4*vnoise(p*1.7+seed*5.));
+          inter=mix(inter,S3(0.80,0.86,0.88)*SKYC*0.30,shard*0.22);
+          inter+=S3(0.9,0.95,1.0)*0.16*shard*(1.-smoothstep(0.0,0.012+aw,abs(ed-tooth)));       // bright broken edge
+        }
+        vec3 col=mix(inter*0.9,refl,fres*shard);
+        if(sunlit>0.5&&shard>0.5){
           vec3 Rg=reflect(-V,normalize(Nf+0.05*vec3(vnoise(p*3.1+seed*50.)-.5,vnoise(p*3.7+seed*20.)-.5,vnoise(p*2.7+seed*9.)-.5)));
           col+=vec3(1.0,0.86,0.62)*pow(max(dot(Rg,uSunDir),0.),420.)*2.2;
         }
@@ -400,7 +413,7 @@ export function makeVehicleMaterial() {
         float vbox(vec2 p,vec2 c,vec2 h,float e){ vec2 d=abs(p-c)-h; return 1.-smoothstep(-e,e,max(d.x,d.y)); }
         // what the paint and glass mirror: sky overhead, a soft band of facades above the horizon, the street below
         vec3 vehEnv(vec3 R){
-          vec3 sky=mix(S3(0.88,0.82,0.72)*1.15,S3(0.24,0.37,0.60)*0.95,pow(clamp(R.y,0.,1.),0.45));
+          vec3 sky=mix(S3(0.88,0.82,0.72)*1.15,S3(0.30,0.40,0.57)*0.95,pow(clamp(R.y,0.,1.),0.45));
           vec3 c=mix(sky,S3(0.40,0.32,0.26)*0.55,smoothstep(0.17,0.06,R.y)*0.8);
           return mix(S3(0.30,0.29,0.28)*0.5,c,smoothstep(-0.08,0.02,R.y));
         }`
@@ -688,18 +701,25 @@ export function makeParticleMaterial(additive) {
       void main(){
         vec2 q=vUv-0.5; float r=length(q)*2.0;
         float a; float lum=1.0; vec3 lit=vec3(0.0);
-        if(vKind>0.5){ a=step(abs(q.x)+abs(q.y)*0.8,0.42); }           // hard chip (glass shard / pebble)
+        float core=1.0;
+        if(vKind>0.5){
+          // hard chip (glass shard / pebble): an uneven sliver that glints as it tumbles through the sun
+          a=step(abs(q.x)*(1.2+vSeed*1.6)+q.y,0.40)*step(-0.40*(0.45+0.55*fract(vSeed*7.)),q.y);
+          lum=0.55+1.7*pow(max(normalize(vL).x,0.),8.);
+        }
         else {
           float n=vnoise(vUv*3.5+vSeed*37.)*0.6+vnoise(vUv*8.+vSeed*11.)*0.4;
           #ifdef ADDITIVE
           a=smoothstep(1.0,0.15,r+ (n-0.5)*0.7)*smoothstep(1.0,0.72,r);
+          core=smoothstep(0.78,0.05,r+(n-0.5)*0.5);                       // white-hot heart, deep orange rim
           #else
-          a=smoothstep(1.0,0.34,r+(n-0.5)*0.85)*smoothstep(1.0,0.74,r);
+          float n2=vnoise(vUv*1.9+vSeed*71.);
+          a=smoothstep(0.98,0.30,r+(n-0.5)*1.0+(n2-0.5)*0.7)*smoothstep(1.0,0.62,r);     // ragged, lobed outline
             // billowing volume: a lumpy sphere normal, lit by the sun with a soft wrap and darker hollows
             vec2 gq=q*2.0+(vec2(vnoise(vUv*4.5+vSeed*91.),vnoise(vUv*4.5+vSeed*53.+7.))-0.5)*0.9;
             vec3 nn=normalize(vec3(gq,sqrt(max(1.0-dot(gq,gq),0.04))));
             float wrap=dot(nn,normalize(vL))*0.5+0.5;
-            lum=wrap*wrap; lit=vec3(1.0,0.80,0.58)*0.085*lum*lum; lum=mix(0.50,1.12,lum)*(0.78+0.44*n);
+            lum=wrap*wrap; lit=vec3(1.0,0.80,0.58)*0.10*lum*lum; lum=mix(0.40,1.20,lum)*(0.74+0.52*n);
           #endif
         }
         a*=vCol.a;
@@ -707,6 +727,7 @@ export function makeParticleMaterial(additive) {
         if(a<0.003) discard;
         vec3 c=vCol.rgb*lum+lit;
         #ifdef ADDITIVE
+          if(vKind<0.5) c*=mix(vec3(0.62,0.20,0.05),vec3(1.5,1.35,1.0),core*core);
           float f=exp(-uFogDensity*uFogDensity*vDist*vDist);
           gl_FragColor=vec4(c*a*f,a*f);
         #else

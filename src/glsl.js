@@ -25,11 +25,11 @@ uniform vec3 uSunDir;
 uniform vec3 uHaze;
 vec3 skyCol(vec3 d){
   float t=clamp(d.y,0.,1.);
-  vec3 zen=S3(0.24,0.37,0.60), mid=S3(0.54,0.64,0.76), hor=S3(1.0,0.80,0.56);
+  vec3 zen=S3(0.30,0.40,0.57), mid=S3(0.60,0.65,0.70), hor=S3(1.0,0.80,0.56);
   vec3 c=mix(hor,mid,smoothstep(0.0,0.24,t));
   c=mix(c,zen,smoothstep(0.14,0.8,t));
   float sd=max(dot(d,uSunDir),0.);
-  c+=S3(1.0,0.74,0.44)*pow(sd,6.)*0.40*(1.-0.8*t);
+  c+=S3(1.0,0.74,0.44)*(pow(sd,6.)*0.46+pow(sd,2.)*0.10)*(1.-0.8*t);
   c+=S3(1.0,0.82,0.55)*pow(sd,48.)*0.9;
   c=mix(c,uHaze,smoothstep(0.16,0.0,d.y));
   return c;
@@ -323,7 +323,7 @@ void wallBack(vec2 uv,vec3 vdir){
   float lath=step(0.82,fbm(uv*0.7+vInfo.w*7.)); pl=mix(pl,S3(0.34,0.27,0.20)*(0.8+0.2*step(0.5,fract(uv.y/0.09))),lath*0.8);
   pl*=0.9+0.12*vnoise(uv*31.);
   pl=mix(pl,S3(0.25,0.18,0.12),step(uv.y,0.16));
-  sAlbedo=pl; sAO=0.5; sRough=0.95;
+  sAlbedo=pl; sAO=0.68; sRough=0.95;
 }
 
 void segSurface(){
@@ -438,7 +438,7 @@ void segSurface(){
       float prof=sqrt(max(1.-pow(2.*fx-1.,2.),0.));
       float lap=smoothstep(0.0,0.14,fy);
       float r=hash21(vec2(ci,ri)+seed*3.);
-      vec3 c=mix(S3(0.56,0.24,0.13),S3(0.80,0.42,0.22),r);
+      vec3 c=mix(S3(0.50,0.25,0.16),S3(0.70,0.41,0.26),r);
       c=mix(c,S3(0.44,0.26,0.18),step(0.86,hash21(vec2(ci,ri)*1.3+5.)));
       float dtl=detN(q,3.6);
       c*=mix(0.9,(0.55+0.5*prof)*(0.72+0.28*lap),dtl);
@@ -534,9 +534,29 @@ void segSurface(){
   if(dmg>0.01){
     vec2 q=abs(n.x)>0.5?lp.zy:(abs(n.y)>0.5?lp.xz:lp.xy);
     float so=fbm(q*0.9+seed*11.);
-    sAlbedo=mix(sAlbedo,sAlbedo*0.16,clamp(dmg*(0.55+so),0.,0.92));
-    float cr=smoothstep(0.02+0.05*dmg,0.0,crackV(q*1.15+seed*3.))*smoothstep(0.30,0.55,vnoise(q*0.6+seed*5.)+dmg*0.5);
-    sAlbedo=mix(sAlbedo,vec3(0.03),cr*step(0.15,dmg)*0.7);
+    // soot: a warm grey scorch, heaviest in patches, never pure black
+    sAlbedo=mix(sAlbedo,sAlbedo*vec3(0.36,0.33,0.30),clamp(dmg*(0.45+so),0.,0.85));
+    if(dmg>0.15&&kind!=7&&kind!=9&&kind!=10){
+      // spalled patches: the finish has come away and shows the rough core
+      vec3 core=mix(S3(0.52,0.47,0.40),vTint,0.35)*(0.62+0.5*vnoise(q*13.+seed*3.))*(0.8+0.3*hash21(floor(q*vec2(4.2,11.)+seed*9.)));
+      float spn=fbm(q*1.6+seed*7.);
+      float sp=smoothstep(0.70-0.30*dmg,0.73-0.30*dmg,spn);
+      float rim=smoothstep(0.64-0.30*dmg,0.70-0.30*dmg,spn)*(1.-sp);
+      sAlbedo=mix(sAlbedo,core,sp*0.9);
+      sAlbedo*=1.-0.35*rim;
+      sBump-=0.03*sp;
+      // cracks: a warped fracture net, only where the wall took the load, wide in places and hairline in others,
+      // with a chipped lighter lip along each side
+      vec2 qw=q*1.05+seed*3.+(vec2(vnoise(q*2.1+seed*7.),vnoise(q*2.1+seed*7.+13.))-0.5)*0.7;
+      float cd=crackV(qw);
+      float wv=0.006+0.06*dmg*vnoise(q*1.3+seed*17.);
+      float msk=smoothstep(0.50,0.66,vnoise(q*0.5+seed*5.)+dmg*0.42)*(1.-smoothstep(0.05,0.16,fwidth(cd)));
+      float cr=smoothstep(wv,wv*0.4,cd)*msk;
+      float chip=smoothstep(wv*4.,wv,cd)*msk*smoothstep(0.35,0.7,vnoise(q*7.+seed*23.));
+      sAlbedo=mix(sAlbedo,core*1.15,chip*0.6);
+      sAlbedo=mix(sAlbedo,vec3(0.045,0.04,0.035),cr*0.85);
+      sBump-=0.035*cr+0.012*chip;
+    }
     sEmis*=1.-dmg;
   }
 }
@@ -602,7 +622,14 @@ void groundSurface(){
     vec2 sfw=fwidth(p*55.); float stone=vnoise(p*55.)*(1.0-smoothstep(0.25,0.9,max(sfw.x,sfw.y)));
     asph*=1.0+0.22*smoothstep(0.62,0.9,stone)*near;
   }
-  float ptch=smoothstep(0.66,0.70,fbm(p*0.22+17.)); asph=mix(asph,S3(0.19,0.19,0.19),ptch*0.6);
+  // utility-cut repairs: a few squared-off patches of newer, darker asphalt with a tar seam round them
+  vec2 pcl=p/vec2(11.,7.), pci=floor(pcl), pcf=fract(pcl);
+  float pch=step(0.86,hash21(pci+71.));
+  vec2 pdq=abs(pcf-vec2(0.3+0.4*hash21(pci+3.),0.3+0.4*hash21(pci+9.)))-vec2(0.10+0.14*hash21(pci+5.),0.12+0.14*hash21(pci+13.));
+  float pd=max(pdq.x*11.,pdq.y*7.), pw=max(fwidth(pd),0.004);
+  float ptch=pch*(1.-smoothstep(-pw,pw,pd));
+  asph=mix(asph,asph*0.66,ptch);
+  asph=mix(asph,S3(0.13,0.13,0.13),pch*(1.-smoothstep(0.02,0.045+pw,abs(pd)))*0.75*near);
   float oil=smoothstep(0.72,0.9,fbm(p*0.6+41.)); asph*=1.-0.22*oil;
   col=mix(col,asph,road); bump=mix(bump,0.004*an*near,road); rough=mix(rough,0.86-0.25*oil-0.35*seal*near,road);
   // kerb stone along the sidewalk edge + shadowed gutter

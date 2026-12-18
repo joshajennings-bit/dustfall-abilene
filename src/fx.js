@@ -111,7 +111,7 @@ export const fx = {
     for (let i = 0; i < n; i++) {
       const u = (rnd() - 0.5) * w, v = (rnd() - 0.5) * h;
       const sp = 2 + rnd() * 6;
-      spawn(2, x - nz * u, y + v, z + nx * u, nx * sgn * sp + (rnd() - 0.5) * 2, rnd() * 2.5, nz * sgn * sp + (rnd() - 0.5) * 2, 0.07 + rnd() * 0.13, 0, 1.6 + rnd() * 1.6, 0.9, [1.4, 1.6, 1.8], [0.5, 0.6, 0.7], 0.2, -12);
+      spawn(2, x - nz * u, y + v, z + nx * u, nx * sgn * sp + (rnd() - 0.5) * 2, rnd() * 2.5, nz * sgn * sp + (rnd() - 0.5) * 2, 0.06 + rnd() * 0.12, 0, 1.6 + rnd() * 1.6, 0.9, [0.62, 0.74, 0.80], [0.30, 0.36, 0.40], 0.2, -12);
     }
   },
   pebbles(x, y, z, n, sp, col) {

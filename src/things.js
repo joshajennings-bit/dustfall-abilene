@@ -223,7 +223,7 @@ export const vehicles = {
         v.fuse -= dt; v.burn = Math.min(1, v.burn + dt * 0.45); v.heat = 1; dirty = true;
         if (G.fx) {
           if (rnd() < dt * 26) G.fx.fire(v.x + (rnd() - 0.5) * 1.4, v.y + 0.5 + rnd() * 0.5, v.z + (rnd() - 0.5) * 1.8, 0.8 + rnd() * 0.7);
-          if (rnd() < dt * 7) G.fx.smoke(v.x, v.y + 1.4, v.z, 1.3, true);
+          if (rnd() < dt * 13) G.fx.smoke(v.x + (rnd() - 0.5) * 1.1, v.y + 1.1 + rnd() * 0.7, v.z + (rnd() - 0.5) * 1.6, 0.6 + rnd() * 0.8, rnd() < 0.8);
         }
         if (G.audio && rnd() < dt * 8) G.audio.fire(v.x, v.y, v.z);
         if (v.fuse <= 0) {
@@ -238,7 +238,7 @@ export const vehicles = {
         v.after -= dt; v.heat = Math.min(1, v.after / 8); dirty = true;
         if (G.fx) {
           if (rnd() < dt * 12 * v.heat) G.fx.fire(v.x + (rnd() - 0.5) * 1.2, v.y + 0.4, v.z + (rnd() - 0.5) * 1.6, 0.6 + rnd() * 0.6);
-          if (rnd() < dt * 6) G.fx.smoke(v.x, v.y + 1.2, v.z, 1.5, true);
+          if (rnd() < dt * 11) G.fx.smoke(v.x + (rnd() - 0.5) * 1.1, v.y + 0.9 + rnd() * 0.7, v.z + (rnd() - 0.5) * 1.6, 0.7 + rnd() * 0.8, rnd() < 0.7);
         }
       }
       if (dirty) vehAttr(v);
@@ -274,7 +274,15 @@ function lampGeo() {
   return mergeGeometries([post, colorize(bar, 0.19, 0.26, 0.23), colorize(cap, 0.19, 0.26, 0.23), colorize(fin, 0.19, 0.26, 0.23)]);
 }
 function globeGeo() {
-  const g = new THREE.SphereGeometry(0.25, 12, 9); g.scale(1, 1.22, 1); g.translate(0, 4.26, 0);
+  const g = new THREE.SphereGeometry(0.25, 16, 12); g.scale(1, 1.22, 1);
+  // frosted glass: brightest round the mantle, dimmer and warmer towards the collar and the cap
+  const p = g.attributes.position, c = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const t = p.getY(i) / 0.305, k = 0.62 + 0.38 * Math.exp(-((t - 0.1) * (t - 0.1)) / 0.5);
+    c[i * 3] = 2.3 * k; c[i * 3 + 1] = 1.8 * k * (0.9 + 0.1 * k); c[i * 3 + 2] = 1.1 * k * (0.72 + 0.28 * k);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  g.translate(0, 4.26, 0);
   return g;
 }
 // mast-arm signal: flared base, tapered pole, rising arm with two three-lens heads, a street-name blade and a
@@ -293,8 +301,8 @@ function signalGeo() {
   for (const x of SIG_X) {
     const y = sigHeadY(x);
     gs.push(colorize(new THREE.CylinderGeometry(0.028, 0.028, 0.3, 6).translate(x, y + 0.62, 0), ...steel));       // hanger
-    gs.push(colorize(new RoundedBoxGeometry(0.62, 1.36, 0.035, 2, 0.06).translate(x, y, 0.1), ...blk));           // backplate
-    gs.push(colorize(new RoundedBoxGeometry(0.33, 1.08, 0.25, 2, 0.05).translate(x, y, -0.02), ...yel, 0.05));    // housing
+    gs.push(colorize(new RoundedBoxGeometry(0.62, 1.36, 0.03, 2, 0.06).translate(x, y, -0.075), ...blk));         // backplate, round the front of the housing
+    gs.push(colorize(new RoundedBoxGeometry(0.33, 1.08, 0.27, 2, 0.05).translate(x, y, -0.01), ...yel, 0.05));    // housing
     for (const dy of [0.34, 0, -0.34]) {
       const visor = new THREE.CylinderGeometry(0.142, 0.15, 0.24, 12, 1, true, -Math.PI * 0.72, Math.PI * 1.44);   // open underneath
       visor.rotateX(Math.PI / 2); visor.translate(x, y + dy, -0.25);
@@ -448,7 +456,7 @@ export function buildProps(scene) {
 
   const mk = (geo, mat, n) => { const im = new THREE.InstancedMesh(geo, mat, Math.max(n, 1)); im.count = n; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; scene.add(im); return im; };
   PM.lamp = mk(lampGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 }), lamps.length);
-  PM.globe = mk(globeGeo(), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.75, 1.1) }), lamps.length);
+  PM.globe = mk(globeGeo(), new THREE.MeshBasicMaterial({ vertexColors: true }), lamps.length);
   PM.globe.castShadow = false; PM.globe.receiveShadow = false;
   PM.signal = mk(signalGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.3 }), signals.length);
   PM.sigLight = mk(signalLightGeo(), signalLightMaterial(), signals.length);

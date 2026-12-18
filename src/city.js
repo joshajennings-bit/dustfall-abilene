@@ -443,8 +443,10 @@ function finishGlass(scene) {
   im.count = n;
   im.frustumCulled = false;
   scene.add(im);
-  const arr = im.instanceMatrix.array;
-  let dmin = 1e9, dmax = -1;
+  const arr = im.instanceMatrix.array, aG = g.attributes.aG;
+  aG.setUsage(THREE.DynamicDrawUsage);
+  const broken = new Uint8Array(Math.max(n, 1));
+  let dmin = 1e9, dmax = -1, bmin = 1e9, bmax = -1;
   G.glass = {
     mesh: im,
     count: n,
@@ -456,10 +458,24 @@ function finishGlass(scene) {
       for (let i = 0; i < 12; i++) arr[o + i] = 0;
       arr[o + 13] = -1000;
       if (gi < dmin) dmin = gi; if (gi > dmax) dmax = gi;
-      if (G.fx) G.fx.glass(x, y, z, w, h, nx, nz, bx, by, bz);
-      if (G.audio) G.audio.glass(x, y, z);
+      if (!broken[gi]) {
+        if (G.fx) G.fx.glass(x, y, z, w, h, nx, nz, bx, by, bz);
+        if (G.audio) G.audio.glass(x, y, z);
+      }
+    },
+    // the glass goes but the wall stands: the pane stays as an open, jagged frame onto the room behind it
+    crack(gi, bx, by, bz) {
+      if (broken[gi]) return false;
+      broken[gi] = 1;
+      aG.array[gi * 4 + 2] += 8;
+      if (gi < bmin) bmin = gi; if (gi > bmax) bmax = gi;
+      const o = gi * 16;
+      if (G.fx) G.fx.glass(arr[o + 12], arr[o + 13], arr[o + 14], glassA[gi * 4], glassA[gi * 4 + 1], arr[o + 8], arr[o + 10], bx, by, bz);
+      if (G.audio) G.audio.glass(arr[o + 12], arr[o + 13], arr[o + 14]);
+      return true;
     },
     flush() {
+      if (bmax >= bmin) { aG.addUpdateRange(bmin * 4, (bmax - bmin + 1) * 4); aG.needsUpdate = true; bmin = 1e9; bmax = -1; }
       if (dmax >= dmin) { im.instanceMatrix.addUpdateRange(dmin * 16, (dmax - dmin + 1) * 16); im.instanceMatrix.needsUpdate = true; dmin = 1e9; dmax = -1; }
     },
   };

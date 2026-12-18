@@ -84,12 +84,12 @@ void main(){
   c+=texture2D(tBloom,vUv).rgb*uBloom;
   gl_FragColor=vec4(c,1.0);
   #include <tonemapping_fragment>
-  // grade (display-linear): a touch more contrast and colour, cool shadows against warm light, vignette
+  // grade (display-linear): a touch more contrast and colour, neutral shadows under warm light, vignette
   vec3 g=gl_FragColor.rgb;
   float lum=dot(g,vec3(0.2126,0.7152,0.0722));
   g=mix(vec3(lum),g,1.10);
   g=mix(g,g*g*(3.0-2.0*g),0.12);
-  g*=mix(vec3(0.97,0.99,1.03),vec3(1.03,1.0,0.96),smoothstep(0.0,0.45,lum));
+  g*=mix(vec3(1.0,0.99,0.985),vec3(1.04,1.0,0.94),smoothstep(0.0,0.45,lum));
   vec2 q=vUv-0.5; g*=1.0-dot(q,q)*0.30;
   gl_FragColor.rgb=max(g,vec3(0.0));
   #include <colorspace_fragment>
