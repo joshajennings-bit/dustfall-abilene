@@ -116,10 +116,11 @@ export function buildVehicles(scene) {
       const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (L < 12) continue;
       const ex = (b[0] - a[0]) / L, ez = (b[1] - a[1]) / L;
-      for (let t = 5; t < L - 5; t += 6.4) for (const side of [-1, 1]) {
-        if (R() > 0.3) continue;
+      // one car per marked kerb bay (the ticks sit at 4, 10.4, ... so bay centres are 3.2 further on); busier downtown
+      for (let t = 7.2; t < L - 5; t += 6.4) for (const side of [-1, 1]) {
         const o = r.w / 2 - 1.4;
         const x = a[0] + ex * t - ez * side * o, z = a[1] + ez * t + ex * side * o;
+        if (R() > (Math.hypot(x, z) < 230 ? 0.52 : 0.3)) continue;
         if (Math.hypot(x, z) > 400) continue;
         if (nearIntersection(x, z, 17) || onRail(x, z, 6) || insideBuilding(x, z, 1.5)) continue;
         cand.push([x, z, Math.atan2(ex, ez) + (side > 0 ? Math.PI : 0) + (R() - 0.5) * 0.06]);
@@ -131,7 +132,7 @@ export function buildVehicles(scene) {
     for (const q of p.pts) { minx = Math.min(minx, q[0]); maxx = Math.max(maxx, q[0]); minz = Math.min(minz, q[1]); maxz = Math.max(maxz, q[1]); }
     const alongX = maxx - minx > maxz - minz;
     for (let x = minx + 2.2; x < maxx - 2; x += alongX ? 2.9 : 6.5) for (let z = minz + 2.2; z < maxz - 2; z += alongX ? 6.5 : 2.9) {
-      if (R() > 0.3) continue;
+      if (R() > (Math.hypot(x, z) < 230 ? 0.42 : 0.3)) continue;
       if (Math.hypot(x, z) > 400) continue;
       if (!pointInPoly(x, z, p.pts) || insideBuilding(x, z, 3) || onRoad(x, z, 1) || onRail(x, z, 5)) continue;
       cand.push([x, z, (alongX ? 0 : Math.PI / 2) + (R() < 0.5 ? Math.PI : 0) + (R() - 0.5) * 0.08]);
@@ -139,8 +140,10 @@ export function buildVehicles(scene) {
   }
   // deterministic shuffle + cap
   for (let i = cand.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); const t = cand[i]; cand[i] = cand[j]; cand[j] = t; }
-  for (const c of cand) {
-    if (list.length >= 170) break;
+  // downtown fills first; whatever is left of the budget thins out towards the edge of town
+  const core = cand.filter((c) => Math.hypot(c[0], c[1]) < 240), rest = cand.filter((c) => Math.hypot(c[0], c[1]) >= 240);
+  for (const c of core.concat(rest)) {
+    if (list.length >= 240) break;
     if (!free(c[0], c[1])) continue;
     spots.push(c[0], c[1]);
     const tr = R(), type = tr < 0.30 ? 1 : tr < 0.66 ? 2 : 0;

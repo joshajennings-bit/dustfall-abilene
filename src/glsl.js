@@ -590,10 +590,11 @@ void segSurface(){
       sBump-=0.03*sp;
       // cracks: a warped fracture net, only where the wall took the load, wide in places and hairline in others,
       // with a chipped lighter lip along each side
-      vec2 qw=q*1.05+seed*3.+(vec2(vnoise(q*2.1+seed*7.),vnoise(q*2.1+seed*7.+13.))-0.5)*0.7;
+      vec2 qw=q*1.05+seed*3.+(vec2(vnoise(q*2.1+seed*7.),vnoise(q*2.1+seed*7.+13.))-0.5)*0.7+(vec2(vnoise(q*11.+seed*3.),vnoise(q*11.+seed*3.+7.))-0.5)*0.09;
       float cd=crackV(qw);
-      float wv=0.006+0.06*dmg*vnoise(q*1.3+seed*17.);
+      float wv=0.004+0.034*dmg*vnoise(q*1.3+seed*17.);
       float msk=smoothstep(0.50,0.66,vnoise(q*0.5+seed*5.)+dmg*0.42)*(1.-smoothstep(0.05,0.16,fwidth(cd)));
+      msk*=smoothstep(0.30,0.48,vnoise(q*1.9+seed*29.));   // cracks run a way and stop, they do not close into cells
       float cr=smoothstep(wv,wv*0.4,cd)*msk;
       float chip=smoothstep(wv*4.,wv,cd)*msk*smoothstep(0.35,0.7,vnoise(q*7.+seed*23.));
       sAlbedo=mix(sAlbedo,core*1.15,chip*0.6);
@@ -635,8 +636,8 @@ void groundSurface(){
   vec3 col=dirt; float rough=0.97;
   // gravel ballast
   float bal=smoothstep(0.38,0.62,m.b);
-  vec2 gc=p*8.5; vec2 gi=floor(gc);
-  float gh=hash21(gi);
+  // crushed stone: two octaves of fine noise, not a grid, so it never reads as square tiles
+  float gh=clamp(0.5+1.5*(0.55*vnoise(p*15.)+0.45*vnoise(p*37.+7.)-0.5),0.,1.);
   vec3 gravel=mix(S3(0.36,0.34,0.33),S3(0.66,0.62,0.57),gh)*(0.8+0.25*fbm(p*0.4));
   gravel=mix(S3(0.50,0.47,0.44)*(0.85+0.2*fbm(p*0.4)),gravel,near);
   col=mix(col,gravel,bal); bump=mix(bump,0.02*gh*near,bal);
